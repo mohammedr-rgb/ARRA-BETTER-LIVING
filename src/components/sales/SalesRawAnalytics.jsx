@@ -138,7 +138,7 @@ export default function SalesRawAnalytics() {
     { key: 'onHand', label: 'On hand units', align: 'right', render: row => number(row.onHand) },
     { key: 'tonnage', label: 'Tonnage (formula)', align: 'right', render: row => row.tonnage == null ? 'n/a (map QTY/Box Count)' : number(row.tonnage) },
     { key: 'inventoryValue', label: 'Inventory value (source)', align: 'right', render: row => currency(row.inventoryValue) },
-    { key: 'gemCostValue', label: 'GEM cost value', align: 'right', render: row => row.gemCostValue == null ? 'n/a (cost incomplete)' : currency(row.gemCostValue) },
+    { key: 'gemCostValue', label: 'GEM cost value (source)', align: 'right', render: row => row.gemCostValue == null ? 'n/a (source cost missing)' : currency(row.gemCostValue) },
     { key: 'invoiceValue', label: 'Invoice / gross value', align: 'right', render: row => currency(row.invoiceValue) },
   ]
   const skuColumns = [
@@ -185,7 +185,7 @@ export default function SalesRawAnalytics() {
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
       <div className="orders-header"><div className="orders-title">Platform-wise inventory by month</div><div className="chart-period">One latest stock snapshot per platform and month</div></div>
       <div style={{ color: '#94a3b8', fontSize: 11, lineHeight: 1.6, margin: '0 0 10px' }}>
-        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. Map `tonnageQtyR` to QTY and `tonnageQtyU` to Box Count in each inventory source. GEM cost value = on-hand units × latest mapped Unit Cost from Master PO_Data on or before the snapshot date. Invoice / gross value uses the mapped monthly raw sales field.
+        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. GEM cost value is summed directly from the mapped inventory-source cost field, such as `Cost of Gem Value` in Insta-Inv. Invoice / gross value uses the mapped monthly raw sales field.
       </div>
       <DataTable columns={inventoryMonthlyColumns} rows={analytics.monthlyInventory} pageSize={12} filename="platform_monthly_inventory.csv" emptyMessage="No monthly inventory snapshots are available." />
     </section>

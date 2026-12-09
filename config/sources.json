@@ -92,6 +92,7 @@
         "onHand": "WarehouseQtyAvailable",
         "inTransit": "OpenPoQuantity",
         "inventoryValue": "Stock Value ₹",
+        "gemCostValue": "Cost of Gem Value",
         "daysOnHand": "DaysOnHand",
         "tonnageQtyR": "QTY",
         "tonnageQtyU": "Box Count"
