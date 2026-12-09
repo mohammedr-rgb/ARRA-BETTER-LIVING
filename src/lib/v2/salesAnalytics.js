@@ -260,17 +260,25 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
     p.records++
     inventoryTotals.set(row.platform, p)
   }
-  const poMap = new Map(), poTotals = new Map()
+  const poMap = new Map(), poNameMap = new Map(), poTotals = new Map()
   for (const row of purchaseOrders.filter(item => platform === 'All' || item.platform === platform)) {
     const key = `${row.platform}|${row.sku}`
     const closed = /cancel|reject|rto|closed/i.test(row.status || '')
     const openUnits = closed ? 0 : Math.max(0, (row.poUnits || 0) - (row.deliveredUnits || 0))
-    const agg = poMap.get(key) || { openUnits: 0, openRows: 0, poUnits: 0, deliveredUnits: 0, unitCost: null }
-    if (row.poUnits != null && row.deliveredUnits != null) { agg.openUnits += openUnits; agg.openRows++ }
-    if (row.poUnits != null) agg.poUnits += row.poUnits
-    if (row.deliveredUnits != null) agg.deliveredUnits += row.deliveredUnits
-    if (row.unitCost != null) agg.unitCost = row.unitCost
-    poMap.set(key, agg)
+    const addPoRow = agg => {
+      if (row.poUnits != null && row.deliveredUnits != null) { agg.openUnits += openUnits; agg.openRows++ }
+      if (row.poUnits != null) agg.poUnits += row.poUnits
+      if (row.deliveredUnits != null) agg.deliveredUnits += row.deliveredUnits
+      if (row.unitCost != null) agg.unitCost = row.unitCost
+      return agg
+    }
+    poMap.set(key, addPoRow(poMap.get(key) || { openUnits: 0, openRows: 0, poUnits: 0, deliveredUnits: 0, unitCost: null }))
+    // Master PO_Data has product descriptions but no ASIN/item-code field.
+    // Match exact normalized product names as a fallback for code-keyed sales rows.
+    const nameKey = `${row.platform}|${normalizeSkuName(row.productName)}`
+    if (normalizeSkuName(row.productName)) {
+      poNameMap.set(nameKey, addPoRow(poNameMap.get(nameKey) || { openUnits: 0, openRows: 0, poUnits: 0, deliveredUnits: 0, unitCost: null }))
+    }
     const p = poTotals.get(row.platform) || { openUnits: 0, openRows: 0, poCount: 0, poValue: 0 }
     if (row.poUnits != null && row.deliveredUnits != null) { p.openUnits += openUnits; p.openRows++ }
     p.poCount += row.poId ? 1 : 0; p.poValue += row.poValue || 0
@@ -294,9 +302,12 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
   const skuPerformance = [...bySku.values()].map(row => {
     const key = `${row.platform}|${row.sku}`
     const inventoryRow = inventoryMap.get(key)
+    const namePo = poNameMap.get(`${row.platform}|${normalizeSkuName(row.productName)}`)
+    const skuPo = poMap.get(key)
+    const matchedPo = skuPo || namePo
     return { ...row, asp: row.units ? row.netSales / row.units : null, cities: [...(row.cities || [])].join(', '),
       inventory: inventoryRow ? { ...inventoryRow, onHand: inventoryRow.onHandRows ? inventoryRow.onHand : null, inTransit: inventoryRow.inTransitRows ? inventoryRow.inTransit : null, value: inventoryRow.valueRows ? inventoryRow.value : null } : null,
-      po: poMap.has(key) ? { ...poMap.get(key), openUnits: poMap.get(key).openRows ? poMap.get(key).openUnits : null } : null }
+      po: matchedPo ? { ...matchedPo, openUnits: matchedPo.openRows ? matchedPo.openUnits : null } : null }
   }).sort((a, b) => b.netSales - a.netSales)
   return {
     filteredSales,
