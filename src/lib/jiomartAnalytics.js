@@ -1,8 +1,8 @@
 export function parseMoneyPaise(value) {
   if (value == null || String(value).trim() === '' || /^(-|na)$/i.test(String(value).trim())) return null
-  let text = String(value).trim().replace(/[₹,\s]|Rs\.?/gi, '')
+  let text = String(value).trim()
   const negative = /^\(.*\)$/.test(text)
-  text = text.replace(/[()]/g, '')
+  text = text.replace(/[()]/g, '').replace(/^[^0-9+-]*/, '').replace(/[^0-9.-]/g, '')
   const amount = Number(text)
   return Number.isFinite(amount) ? Math.round(amount * 100) * (negative ? -1 : 1) : null
 }
@@ -41,53 +41,85 @@ const field = (row, key) => String(row?.[key] ?? '').trim()
 const money = (row, key) => parseMoneyPaise(row?.[key]) ?? 0
 
 export function calculateJioMartMetrics({ orders = [], payments = [], costs = [] }) {
-  const orderMap = new Map()
-  for (const order of orders) {
-    const key = field(order, 'orderItemId') || field(order, 'orderId')
-    if (key && !orderMap.has(key)) orderMap.set(key, order)
-  }
+  const orderIds = new Set()
+  const statusesByOrder = new Map()
+  const linesByKey = new Map()
+  const linesByOrder = new Map()
+  const orderByItemId = new Map()
+  orders.forEach((order, index) => {
+    const orderId = field(order, 'orderId') || field(order, 'orderItemId')
+    if (orderId) {
+      orderIds.add(orderId)
+      orderByItemId.set(orderId, orderId)
+      const mappedItemId = field(order, 'orderItemId')
+      if (mappedItemId) orderByItemId.set(mappedItemId, orderId)
+      if (!statusesByOrder.has(orderId)) statusesByOrder.set(orderId, new Set())
+      const status = field(order, 'status').toLowerCase()
+      if (status) statusesByOrder.get(orderId).add(status)
+    }
+    const itemId = field(order, 'orderItemId')
+    const sku = field(order, 'sku')
+    const productName = field(order, 'productName')
+    const lineKey = itemId || [orderId, sku || productName].filter(Boolean).join('|') || `row-${index}`
+    if (linesByKey.has(lineKey)) return
+    const line = { ...order, orderId, sku }
+    linesByKey.set(lineKey, line)
+    if (!linesByOrder.has(orderId)) linesByOrder.set(orderId, [])
+    linesByOrder.get(orderId).push(line)
+  })
   const costBySku = new Map(costs.filter(row => field(row, 'sku')).map(row => [field(row, 'sku').toLowerCase(), row]))
-  const paymentByItem = new Map()
+  const payoutByOrder = new Map()
   for (const payment of payments) {
-    const key = field(payment, 'orderItemId')
-    if (!key) continue
-    if (!paymentByItem.has(key)) paymentByItem.set(key, [])
-    paymentByItem.get(key).push(payment)
+    const paymentKey = field(payment, 'orderItemId')
+    if (!paymentKey) continue
+    const orderId = orderByItemId.get(paymentKey) || paymentKey
+    payoutByOrder.set(orderId, (payoutByOrder.get(orderId) || 0) + money(payment, 'netPayout'))
   }
   const statusCounts = {}
   const skuMap = new Map()
   let gmv = 0, cogs = 0, packaging = 0, missingCostUnits = 0, delivered = 0
-  const seenOrderIds = new Set()
-  for (const order of orderMap.values()) {
-    const id = field(order, 'orderId') || field(order, 'orderItemId')
-    if (id) seenOrderIds.add(id)
-    const status = field(order, 'status').toLowerCase() || 'unknown'
+  for (const id of orderIds) {
+    const statuses = statusesByOrder.get(id) || new Set()
+    const status = statuses.size === 1 ? [...statuses][0] : (statuses.size ? 'mixed' : 'unknown')
     statusCounts[status] = (statusCounts[status] || 0) + 1
     if (status === 'delivered') delivered += 1
-    const qty = parseQuantity(order.qty)
-    const gross = money(order, 'sellingPrice') * qty
-    gmv += gross
-    const sku = field(order, 'sku')
-    const cost = costBySku.get(sku.toLowerCase())
-    if (!cost || parseMoneyPaise(cost.costPrice) == null) missingCostUnits += qty
-    else cogs += (parseMoneyPaise(cost.costPrice) || 0) * qty
-    if (cost) packaging += (parseMoneyPaise(cost.packagingCost) || 0) * qty
-    const itemKey = field(order, 'orderItemId')
-    const orderPayments = paymentByItem.get(itemKey) || []
-    const payout = orderPayments.reduce((sum, row) => sum + money(row, 'netPayout'), 0)
-    const fee = orderPayments.reduce((sum, row) => sum + ['commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds'].reduce((n, key) => n + money(row, key), 0), 0)
-    const product = skuMap.get(sku) || { sku: sku || 'Unmapped', units: 0, orders: 0, gmv: 0, cost: 0, payout: 0, fees: 0 }
-    product.units += qty; product.orders += 1; product.gmv += gross; product.cost += cost ? (parseMoneyPaise(cost.costPrice) || 0) * qty : 0; product.payout += payout; product.fees += fee
-    skuMap.set(sku, product)
+  }
+  for (const [orderId, lines] of linesByOrder) {
+    const orderGross = lines.reduce((sum, order) => {
+      const rawGross = parseMoneyPaise(order.grossAmount)
+      return sum + (rawGross == null ? money(order, 'sellingPrice') * parseQuantity(order.qty) : rawGross)
+    }, 0)
+    const orderPayout = payoutByOrder.get(orderId) || 0
+    const shareByLine = lines.map(order => {
+      const rawGross = parseMoneyPaise(order.grossAmount)
+      return rawGross == null ? money(order, 'sellingPrice') * parseQuantity(order.qty) : rawGross
+    })
+    gmv += orderGross
+    lines.forEach((order, index) => {
+      const lineQty = parseQuantity(order.qty)
+      const gross = shareByLine[index]
+      const sku = field(order, 'sku')
+      const cost = costBySku.get(sku.toLowerCase())
+      const unitCost = parseMoneyPaise(cost?.costPrice)
+      const lineCost = unitCost == null ? 0 : unitCost * lineQty
+      const linePackaging = parseMoneyPaise(cost?.packagingCost) || 0
+      if (unitCost == null) missingCostUnits += lineQty
+      else cogs += lineCost
+      packaging += linePackaging * lineQty
+      const payoutShare = orderGross ? Math.round(orderPayout * gross / orderGross) : Math.round(orderPayout / lines.length)
+      const product = skuMap.get(sku) || { sku: sku || 'Unmapped', units: 0, orders: new Set(), gmv: 0, cost: 0, packaging: 0, payout: 0 }
+      product.units += lineQty; if (orderId) product.orders.add(orderId); product.gmv += gross; product.cost += lineCost; product.packaging += linePackaging * lineQty; product.payout += payoutShare
+      skuMap.set(sku, product)
+    })
   }
   const netPayout = payments.reduce((sum, row) => sum + money(row, 'netPayout'), 0)
   const fees = payments.reduce((sum, row) => sum + ['commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds'].reduce((n, key) => n + money(row, key), 0), 0)
-  const unmatchedPayments = payments.filter(row => field(row, 'orderItemId') && !orderMap.has(field(row, 'orderItemId'))).length
-  const products = [...skuMap.values()].map(row => ({ ...row, estimatedProfit: row.payout - row.cost })).sort((a, b) => b.gmv - a.gmv)
-  return { orderCount: seenOrderIds.size, itemCount: orderMap.size, delivered, deliveryRate: orderMap.size ? delivered / orderMap.size : null, gmv, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
+  const unmatchedPayments = payments.filter(row => field(row, 'orderItemId') && !orderByItemId.has(field(row, 'orderItemId'))).length
+  const products = [...skuMap.values()].map(row => ({ ...row, orders: row.orders.size, estimatedProfit: row.payout - row.cost - row.packaging })).sort((a, b) => b.gmv - a.gmv)
+  return { orderCount: orderIds.size, itemCount: linesByKey.size, delivered, deliveryRate: orderIds.size ? delivered / orderIds.size : null, gmv, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
 }
 
 export function formatINR(paise) {
-  if (paise == null || !Number.isFinite(paise)) return '—'
+  if (paise == null || !Number.isFinite(paise)) return '\u2014'
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(paise / 100)
 }

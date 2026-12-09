@@ -1,0 +1,43 @@
+{
+  "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1vocnshtKn8ezovFFsPr-bOkf7vqDIuhX9RXU3YWI2yQ/edit?usp=sharing",
+  "datasets": {
+    "orders": {
+      "tab": "Main Data",
+      "headerRow": 1,
+      "firstDataRow": 2,
+      "mapping": {
+        "orderId": "Shipment Number",
+        "sku": "Sku",
+        "productName": "Shipment_item",
+        "status": "Status",
+        "qty": "Quantity",
+        "mrp": "MRP",
+        "paymentMode": "Payment_method",
+        "grossAmount": "Final Amount"
+      }
+    },
+    "payments": {
+      "tab": "Payment Data",
+      "headerRow": 1,
+      "firstDataRow": 2,
+      "mapping": {
+        "orderItemId": "Shipment Number",
+        "settlementDate": "Disbursed at",
+        "netPayout": "Disbursement Amount",
+        "utr": "UTR No.",
+        "status": "Disbursement Status"
+      }
+    },
+    "costs": {
+      "tab": "Price working",
+      "headerRow": 1,
+      "firstDataRow": 2,
+      "mapping": {
+        "sku": "Item Code",
+        "costPrice": "Production cost"
+      }
+    }
+  },
+  "dateFormat": "day-first",
+  "settlementCycleDays": 7
+}

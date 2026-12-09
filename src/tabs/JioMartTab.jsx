@@ -71,13 +71,14 @@ export default function JioMartTab() {
       {loading && <div style={{ color: '#94a3b8', padding: 18 }}>Loading configured sheet data…</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
         <Metric label="Orders" value={metrics.orderCount.toLocaleString('en-IN')} detail="Unique order IDs" />
-        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Quantity × unit selling price" />
+        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Sum of mapped raw order amounts" />
         <Metric label="Delivered" value={metrics.delivered.toLocaleString('en-IN')} detail={metrics.deliveryRate == null ? 'No mapped order rows' : `${(metrics.deliveryRate * 100).toFixed(1)}% of mapped items`} />
         <Metric label="Net payout" value={formatINR(metrics.netPayout)} detail="Sum of mapped raw payout amounts" />
         <Metric label="Estimated COGS" value={formatINR(metrics.cogs)} detail="Quantity × mapped unit cost" />
         <Metric label="Estimated profit" value={formatINR(metrics.estimatedProfit)} detail="Net payout − COGS − packaging" />
       </div>
       {metrics.missingCostUnits > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '14px 0' }}>Cost warning: {metrics.missingCostUnits.toLocaleString('en-IN')} units have no mapped cost price. Estimated profit excludes those costs.</div>}
+      {!config.datasets?.costs?.mapping?.packagingCost && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>Packaging cost is not present in the configured cost mapping; estimated profit is before packaging.</div>}
       {metrics.unmatchedPayments > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.unmatchedPayments.toLocaleString('en-IN')} payment records do not match a mapped order item ID.</div>}
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
