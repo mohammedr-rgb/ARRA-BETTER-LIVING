@@ -29,6 +29,11 @@ function Metric({ label, value, detail }) {
   </div>
 }
 
+function formatUnitCost(paise) {
+  if (paise == null || !Number.isFinite(paise)) return '\u2014'
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(paise / 100)
+}
+
 export default function JioMartTab() {
   const [config, setConfig] = useState(loadJioMartConfig)
   const [data, setData] = useState({ orders: [], payments: [], costs: [] })
@@ -93,11 +98,12 @@ export default function JioMartTab() {
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
         <div className="orders-header"><div className="orders-title">Shipment item performance</div><div className="chart-period">Orders, delivered orders, GMV, net payable, COGS, profit, and suggested cost</div></div>
+        <div className="chart-period" style={{ marginTop: 6 }}>Suggested cost/unit is capped to the current unit cost and targets at least 1% profit on net payable after packaging.</div>
         <div style={{ marginTop: 14 }}><DataTable columns={[
           { key: 'productName', label: 'Shipment_item' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'delivered', label: 'Delivered', align: 'right' },
           { key: 'gmv', label: 'GMV', align: 'right', render: row => formatINR(row.gmv) }, { key: 'payout', label: 'Net payable', align: 'right', render: row => formatINR(row.payout) },
           { key: 'cost', label: 'COGS', align: 'right', render: row => formatINR(row.cost) }, { key: 'estimatedProfit', label: 'Estimated profit', align: 'right', render: row => formatINR(row.estimatedProfit) },
-          { key: 'suggestedCost', label: 'Suggested cost / unit', align: 'right', render: row => formatINR(row.suggestedCost) },
+          { key: 'suggestedCost', label: 'Suggested cost / unit', align: 'right', render: row => formatUnitCost(row.suggestedCost) },
         ]} rows={metrics.products} pageSize={15} filename="jiomart_sku_performance.csv" emptyMessage="Configure column mappings to calculate SKU performance." /></div>
       </section>
     </div>

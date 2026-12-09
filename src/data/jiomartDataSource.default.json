@@ -35,8 +35,7 @@
       "firstDataRow": 2,
       "mapping": {
         "sku": "Item Code",
-        "costPrice": "Production cost",
-        "suggestedCost": "Suggested In hand Cost"
+        "costPrice": "Production cost"
       }
     }
   },
