@@ -115,6 +115,7 @@
         "backendOnHand": "backend_inv_qty",
         "tonnageQtyR": "QTY",
         "tonnageQtyU": "Box Count",
+        "gemCostValue": "Total Value ₹",
         "inventoryValue": "Frontend Value ₹"
       }
     },
@@ -134,6 +135,7 @@
         "aged90": "Aged 90+ Days Sellable Units",
         "tonnageQtyR": "QTY",
         "tonnageQtyU": "Box Count",
+        "gemCostValue": "Sellable On-Hand Inventory",
         "inTransit": "Open Purchase Order Quantity",
         "inventoryValue": "Sellable On-Hand Inventory"
       }

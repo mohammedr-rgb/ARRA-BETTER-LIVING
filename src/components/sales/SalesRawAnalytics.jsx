@@ -185,7 +185,7 @@ export default function SalesRawAnalytics() {
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
       <div className="orders-header"><div className="orders-title">Platform-wise inventory by month</div><div className="chart-period">One latest stock snapshot per platform and month</div></div>
       <div style={{ color: '#94a3b8', fontSize: 11, lineHeight: 1.6, margin: '0 0 10px' }}>
-        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. GEM cost value is summed directly from the mapped inventory-source cost field, such as `Cost of Gem Value` in Insta-Inv. Invoice / gross value uses the mapped monthly raw sales field.
+        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. GEM cost value is summed directly from inventory: Insta-Inv `Cost of Gem Value`, Blinkit `Total Value ₹`, and Amazon Vendor `Sellable On-Hand Inventory`. Invoice / gross value uses the mapped monthly raw sales field.
       </div>
       <DataTable columns={inventoryMonthlyColumns} rows={analytics.monthlyInventory} pageSize={12} filename="platform_monthly_inventory.csv" emptyMessage="No monthly inventory snapshots are available." />
     </section>
