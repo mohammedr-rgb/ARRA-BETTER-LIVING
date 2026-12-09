@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { calculateJioMartMetrics, parseMoneyPaise, parseSheetDate } from '../src/lib/jiomartAnalytics.js'
+import { JIOMART_CONFIG_KEY, loadJioMartConfig } from '../src/lib/jiomartConfig.js'
 
 test('parses currency strings and parentheses as negative values in paise', () => {
   assert.equal(parseMoneyPaise('\u20b91,234.56'), 123456)
@@ -11,6 +12,23 @@ test('parses currency strings and parentheses as negative values in paise', () =
 test('parses Indian day-first dates and Google Sheets serial dates', () => {
   assert.equal(parseSheetDate('12/03/2025').toISOString().slice(0, 10), '2025-03-12')
   assert.equal(parseSheetDate(45728).toISOString().slice(0, 10), '2025-03-12')
+})
+
+test('uses the supplied saved-source defaults when browser storage contains only an empty prior setup', () => {
+  const previousStorage = globalThis.localStorage
+  const values = new Map([[JIOMART_CONFIG_KEY, JSON.stringify({ spreadsheetUrl: '', datasets: { orders: { tab: '' } } })]])
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null }
+  try {
+    const config = loadJioMartConfig()
+    assert.match(config.spreadsheetUrl, /1vocnshtKn8ezovFFsPr-bOkf7vqDIuhX9RXU3YWI2yQ/)
+    assert.equal(config.datasets.orders.tab, 'Main Data')
+    assert.equal(config.datasets.payments.tab, 'Payment Data')
+    assert.equal(config.datasets.costs.tab, 'Price working')
+    assert.equal(config.datasets.costs.mapping.sku, 'Item Code')
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  }
 })
 
 test('recomputes order metrics from mapped raw columns and reports missing joins/costs', () => {

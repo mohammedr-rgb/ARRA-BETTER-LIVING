@@ -1,4 +1,4 @@
-import defaultConfig from '../data/jiomartDataSource.default.json'
+import defaultConfig from '../data/jiomartDataSource.default.json' with { type: 'json' }
 
 export const JIOMART_CONFIG_KEY = 'arra_jiomart_data_sources_v1'
 
@@ -14,6 +14,9 @@ export function loadJioMartConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(JIOMART_CONFIG_KEY) || 'null')
     if (!saved || typeof saved !== 'object') return structuredClone(EMPTY_JIOMART_CONFIG)
+    const hasConfiguredSource = Boolean(String(saved.spreadsheetUrl || '').trim())
+      || Object.values(saved.datasets || {}).some(dataset => String(dataset?.tab || '').trim())
+    if (!hasConfiguredSource) return structuredClone(EMPTY_JIOMART_CONFIG)
     return {
       ...structuredClone(EMPTY_JIOMART_CONFIG),
       ...saved,
