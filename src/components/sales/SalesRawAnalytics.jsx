@@ -14,7 +14,6 @@ function readSettings() {
       ...structuredClone(defaultConfig), ...saved,
       platformAliases: { ...defaultConfig.platformAliases, ...(saved.platformAliases || {}) },
       skuMaster: saved.skuMaster || {},
-      unitWeightsKg: saved.unitWeightsKg || {},
       sources: defaultConfig.sources.map(source => ({ ...source, ...(saved.sources?.find(row => row.id === source.id) || {}), mapping: { ...source.mapping, ...(saved.sources?.find(row => row.id === source.id)?.mapping || {}) } })),
     }
   } catch { return structuredClone(defaultConfig) }
@@ -47,7 +46,6 @@ export default function SalesRawAnalytics() {
   const [spreadsheetUrlDraft, setSpreadsheetUrlDraft] = useState(() => readSettings().spreadsheetUrl)
   const [aliasesDraft, setAliasesDraft] = useState(() => JSON.stringify(readSettings().platformAliases, null, 2))
   const [skuDraft, setSkuDraft] = useState(() => JSON.stringify(readSettings().skuMaster || {}, null, 2))
-  const [weightDraft, setWeightDraft] = useState(() => JSON.stringify(readSettings().unitWeightsKg || {}, null, 2))
   const [configError, setConfigError] = useState('')
 
   const refresh = useCallback(async () => {
@@ -66,7 +64,7 @@ export default function SalesRawAnalytics() {
     for (const source of config.sources) {
       const result = rawSources.find(row => row.id === source.id)
       if (!result) continue
-      const options = { aliases: config.platformAliases, skuMaster: config.skuMaster, unitWeightsKg: config.unitWeightsKg }
+      const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
       const mapping = source.mapping || {}
       const normalized = source.kind === 'sales'
         ? normalizeSalesSource(source, result.rows, mapping, options)
@@ -110,8 +108,7 @@ export default function SalesRawAnalytics() {
       const sources = config.sources.map(source => ({ ...source, tab: tabsDrafts[source.id] || source.tab, headerRow: Number(headerRowsDrafts[source.id]) || 1, mapping: JSON.parse(mappingDrafts[source.id] || '{}') }))
       const platformAliases = JSON.parse(aliasesDraft || '{}')
       const skuMaster = JSON.parse(skuDraft || '{}')
-      const unitWeightsKg = JSON.parse(weightDraft || '{}')
-      const next = { ...config, spreadsheetUrl: spreadsheetUrlDraft, sources, platformAliases, skuMaster, unitWeightsKg }
+      const next = { ...config, spreadsheetUrl: spreadsheetUrlDraft, sources, platformAliases, skuMaster }
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(next))
       setConfig(next)
       setConfigError('')
@@ -139,7 +136,7 @@ export default function SalesRawAnalytics() {
   const inventoryMonthlyColumns = [
     { key: 'platform', label: 'Platform' }, { key: 'month', label: 'Month' }, { key: 'snapshotDate', label: 'Snapshot used' },
     { key: 'onHand', label: 'On hand units', align: 'right', render: row => number(row.onHand) },
-    { key: 'tonnage', label: 'Tonnage (t)', align: 'right', render: row => row.tonnage == null ? 'n/a (add kg/unit)' : number(row.tonnage) },
+    { key: 'tonnage', label: 'Tonnage (formula)', align: 'right', render: row => row.tonnage == null ? 'n/a (map QTY/Box Count)' : number(row.tonnage) },
     { key: 'inventoryValue', label: 'Inventory value (source)', align: 'right', render: row => currency(row.inventoryValue) },
     { key: 'gemCostValue', label: 'GEM cost value', align: 'right', render: row => row.gemCostValue == null ? 'n/a (cost incomplete)' : currency(row.gemCostValue) },
     { key: 'invoiceValue', label: 'Invoice / gross value', align: 'right', render: row => currency(row.invoiceValue) },
@@ -188,7 +185,7 @@ export default function SalesRawAnalytics() {
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
       <div className="orders-header"><div className="orders-title">Platform-wise inventory by month</div><div className="chart-period">One latest stock snapshot per platform and month</div></div>
       <div style={{ color: '#94a3b8', fontSize: 11, lineHeight: 1.6, margin: '0 0 10px' }}>
-        Tonnage = on-hand units × kg per unit ÷ 1,000. GEM cost value = on-hand units × latest mapped Unit Cost from Master PO_Data on or before the snapshot date. Invoice / gross value uses the mapped monthly raw sales field. Volume packs need a kg-per-unit mapping; no density assumption is applied.
+        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. Map `tonnageQtyR` to QTY and `tonnageQtyU` to Box Count in each inventory source. GEM cost value = on-hand units × latest mapped Unit Cost from Master PO_Data on or before the snapshot date. Invoice / gross value uses the mapped monthly raw sales field.
       </div>
       <DataTable columns={inventoryMonthlyColumns} rows={analytics.monthlyInventory} pageSize={12} filename="platform_monthly_inventory.csv" emptyMessage="No monthly inventory snapshots are available." />
     </section>
@@ -236,7 +233,6 @@ export default function SalesRawAnalytics() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px,1fr))', gap: 10, marginTop: 10 }}>
         <label style={{ color: '#94a3b8', fontSize: 11 }}>Platform aliases JSON<textarea value={aliasesDraft} onChange={event => setAliasesDraft(event.target.value)} rows={7} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 5, background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} /></label>
         <label style={{ color: '#94a3b8', fontSize: 11 }}>SKU crosswalk JSON<textarea value={skuDraft} onChange={event => setSkuDraft(event.target.value)} rows={7} placeholder={'{ "Amazon Vendor:B0...": "INTERNAL-SKU", "748784": "INTERNAL-SKU" }'} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 5, background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} /></label>
-        <label style={{ color: '#94a3b8', fontSize: 11 }}>Unit weight in kg per inventory unit<textarea value={weightDraft} onChange={event => setWeightDraft(event.target.value)} rows={7} placeholder={'{ "Amazon Vendor:B0...": 5, "normalized product name": 0.5 }'} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 5, background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} /></label>
       </div>
       {configError && <div style={{ color: '#f87171', fontSize: 12, marginTop: 8 }}>{configError}</div>}
       <button onClick={applySettings} style={{ background: '#059669', color: 'white', border: 0, borderRadius: 6, padding: '8px 12px', marginTop: 10, cursor: 'pointer', fontWeight: 700 }}>Save mappings</button>

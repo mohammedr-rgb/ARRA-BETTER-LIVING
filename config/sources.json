@@ -3,7 +3,6 @@
   "features": {
     "rawSalesV2": true
   },
-  "unitWeightsKg": {},
   "platformAliases": {
     "Insta": "Swiggy Instamart",
     "Instamart": "Swiggy Instamart",
@@ -93,7 +92,9 @@
         "onHand": "WarehouseQtyAvailable",
         "inTransit": "OpenPoQuantity",
         "inventoryValue": "Stock Value ₹",
-        "daysOnHand": "DaysOnHand"
+        "daysOnHand": "DaysOnHand",
+        "tonnageQtyR": "QTY",
+        "tonnageQtyU": "Box Count"
       }
     },
     {
@@ -111,6 +112,8 @@
         "warehouse": "backend_facility_name",
         "onHand": "frontend_inv_qty",
         "backendOnHand": "backend_inv_qty",
+        "tonnageQtyR": "QTY",
+        "tonnageQtyU": "Box Count",
         "inventoryValue": "Frontend Value ₹"
       }
     },
@@ -128,6 +131,8 @@
         "onHand": "Sellable On Hand Units",
         "unsellable": "Unsellable On-Hand Units",
         "aged90": "Aged 90+ Days Sellable Units",
+        "tonnageQtyR": "QTY",
+        "tonnageQtyU": "Box Count",
         "inTransit": "Open Purchase Order Quantity",
         "inventoryValue": "Sellable On-Hand Inventory"
       }

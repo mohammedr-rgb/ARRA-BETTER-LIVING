@@ -52,15 +52,63 @@ export function normalizeSkuName(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
 }
 
-function packWeightKg(productName) {
-  const match = String(productName || '').match(/(?:^|\b)(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|g|gm|gms|grams?)\b/i)
-  if (!match) return null
-  const amount = Number(match[1])
-  return /^(g|gm|gms|gram|grams)$/i.test(match[2]) ? amount / 1000 : amount
+const TONNAGE_FACTORS = {
+  "GEM'S GOLD Cold Pressed Groundnut oil 500.0 ml": 9.1,
+  "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr": 9.1,
+  "GEM'S GOLD Cold Pressed Groundnut oil Bottle 2.0 ltr": 1.82,
+  "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr": 9.1,
+  "GEM'S GOLD Dosa Spray 200.0 ml": 4.55,
+  "Gem's Gold Groundnut Oil Reusable Spray 200.0 ml": 4.55,
+  "N.t.h Gold Groundnut Oil Reusable Spray 200.0 ml": 4.55,
+  "GEM'S GOLD Cold Pressed Groundnut oil Can 5.0 ltr": 4.55,
+  "GEM'S GOLD Physically Refined Sunflower oil Can 5.0 ltr": 4.55,
+  "GEM'S GOLD Cold Pressed Mustard oil Bottle 1.0 ltr": 9.1,
+  "GEM'S GOLD Physically Refined Sunflower oil Bottle1.0 ltr": 9.1,
+  "GEM'S GOLD Physically Refined Sunflower oil Bottle 1.0 ltr": 9.1,
+  "GEM'S GOLD Nithyam Gopuram Lamp Oil Bottle 1.0 ltr": 9.1,
+  "NTH Cold Pressed Extra Virgin Olive Oil Spray 200.0 ml": 4.55,
+  "NTH Cold Pressed Extra Virgin Olive Oil Bottle 1.0 ltr": 9.1,
+  "NTH Cold Pressed Extra Virgin Coconut Oil Spray 200.0 ml": 4.55,
+  "NTH Cold Pressed Extra Virgin Coconut Oil Bottle 1.0 ltr": 9.1,
+  "NTH Cold Pressed Groundnut Oil Spray 200.0 ml": 4.55,
+  "GEM'S GOLD Cold Pressed Mustard oil Can 5.0 ltr": 4.55,
+  "GEM'S GOLD Physically Refined Sunflower oil Pouch 1.0 ltr": 9.1,
+  "N.t.h Extra Virgin Olive Oil(Bottle) 1 ltr": 9.1,
+  "n.t.h Cold-Pressed Groundnut Oil Cooking Spray(Bottle) 200 ml": 4.55,
+  "N.t.h Unrefined Cold Pressed Sesame Oil(Bottle) 1 ltr": 9.1,
+  "n.t.h Cold Pressed Extra Virgin Olive Oil Spray(Bottle) 200 ml": 9.1,
+  "n.t.h Cold Pressed Groundnut Oil(Bottle) 1 ltr": 9.1,
+  "GEM'S GOLD Cold Pressed Sesame Oil 1.0 ltr": 9.1,
+  "Gem's Gold smoke less Nithyam Puja Oil 1 Ltr": 9.1,
+  "N.t.h Cold Pressed Virgin Coconut Oil 1 Ltr": 9.1,
+  "N.t.h Cold Pressed Virgin Coconut Oil 250ml": 0.2275,
+  "SUPREME HARVEST Cold Pressed Groundnut Oil 500.00 ml": 9.1,
+  "SUPREME HARVEST Cold Pressed Sesame Oil 500.00 ml": 9.1,
+  "SUPREME HARVEST Cold Pressed Sesame Oil (Gingelly) 1.00 ltr": 9.1,
+}
+
+function formulaTonnage(productName, quantityR, quantityU, mapped) {
+  if (!String(productName || '').trim() || !mapped) return null
+  const product = String(productName)
+  const quantity = /2\.0 ltr|5\.0 ltr|250ml/.test(product) ? quantityR : quantityU
+  return (quantity ?? 0) * (TONNAGE_FACTORS[product.trim()] ?? 0)
 }
 
 function rowHasContent(row) {
   return Object.entries(row || {}).some(([key, value]) => key !== '__sourceRow' && String(value ?? '').trim() !== '')
+}
+
+function mappedCell(row, header) {
+  if (!header) return undefined
+  if (Object.hasOwn(row || {}, header)) return row[header]
+  const normalizedHeader = normalizeSkuName(header)
+  const match = Object.keys(row || {}).find(key => normalizeSkuName(key) === normalizedHeader)
+  return match ? row[match] : undefined
+}
+
+function hasMappedHeader(row, header) {
+  if (!header) return false
+  return Object.hasOwn(row || {}, header) || Object.keys(row || {}).some(key => normalizeSkuName(key) === normalizeSkuName(header))
 }
 
 function isRepeatedHeader(row, mapping) {
@@ -129,7 +177,7 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
   return { rows: accepted, rejected }
 }
 
-export function normalizeInventorySource(source, rows, mapping = source.mapping, { aliases = {}, skuMaster = {}, unitWeightsKg = {} } = {}) {
+export function normalizeInventorySource(source, rows, mapping = source.mapping, { aliases = {}, skuMaster = {} } = {}) {
   const accepted = []
   let rejected = 0
   for (const raw of rows || []) {
@@ -138,11 +186,11 @@ export function normalizeInventorySource(source, rows, mapping = source.mapping,
     const name = String(raw[mapping.productName] ?? '').trim()
     if (!code && !name) { rejected++; continue }
     const platform = normalizeAlias(source.platform, aliases)
-    const configuredWeight = salesNumber(unitWeightsKg[`${platform}:${code}`] ?? unitWeightsKg[normalizeSkuName(name)])
     accepted.push({
       platform,
       sku: internalSku(platform, code, name, skuMaster),
       productName: name || code,
+      formulaProductName: name,
       itemCode: code,
       city: String(raw[mapping.city] ?? '').trim(),
       warehouse: String(raw[mapping.warehouse] ?? '').trim(),
@@ -154,7 +202,9 @@ export function normalizeInventorySource(source, rows, mapping = source.mapping,
       inTransit: salesNumber(raw[mapping.inTransit]),
       inventoryValue: salesNumber(raw[mapping.inventoryValue]),
       daysOnHand: salesNumber(raw[mapping.daysOnHand]),
-      unitWeightKg: configuredWeight ?? salesNumber(raw[mapping.unitWeightKg]) ?? packWeightKg(name),
+      tonnageQtyR: salesNumber(mappedCell(raw, mapping.tonnageQtyR)),
+      tonnageQtyU: salesNumber(mappedCell(raw, mapping.tonnageQtyU)),
+      tonnageFormulaMapped: hasMappedHeader(raw, mapping.tonnageQtyR) && hasMappedHeader(raw, mapping.tonnageQtyU),
     })
   }
   return { rows: accepted, rejected }
@@ -198,7 +248,8 @@ export function autoDetectMapping(headers, kind) {
       productCode: ['asin', 'sku code', 'sku', 'item id'], productName: ['product title', 'sku description', 'item name'],
       snapshotDate: ['date', 'created at'], onHand: ['sellable on hand units', 'frontend inv qty', 'warehouse qty available'],
       inTransit: ['open purchase order quantity', 'open po quantity'], city: ['city'], warehouse: ['facility name', 'backend facility name'],
-      unitWeightKg: ['unit weight kg', 'weight per unit kg', 'net weight kg', 'pack weight kg'],
+      tonnageQtyR: ['tonnage quantity r', 'quantity r', 'special tonnage quantity'],
+      tonnageQtyU: ['tonnage quantity u', 'quantity u', 'default tonnage quantity'],
     },
     'purchase-orders': {
       productName: ['product', 'purchase products'], date: ['po released date', 'date'], platform: ['platform'],
@@ -329,11 +380,13 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
     if ((from && month < from.slice(0, 7)) || (to && month > to.slice(0, 7))) continue
     const key = `${row.platform}|${month}`
     if (row.snapshotDate !== latestInventorySnapshotByMonth.get(key)) continue
-    const agg = monthlyInventoryMap.get(key) || { platform: row.platform, month, snapshotDate: row.snapshotDate, onHand: 0, onHandRows: 0, inventoryValue: 0, inventoryValueRows: 0, gemCostValue: 0, costRows: 0, tonnageKg: 0, weightRows: 0 }
+    const agg = monthlyInventoryMap.get(key) || { platform: row.platform, month, snapshotDate: row.snapshotDate, rows: 0, tonnageValue: 0, tonnageRows: 0, onHand: 0, onHandRows: 0, inventoryValue: 0, inventoryValueRows: 0, gemCostValue: 0, costRows: 0 }
+    agg.rows++
+    const tonnageRow = formulaTonnage(row.formulaProductName, row.tonnageQtyR, row.tonnageQtyU, row.tonnageFormulaMapped)
+    if (tonnageRow != null) { agg.tonnageValue += tonnageRow; agg.tonnageRows++ }
     if (row.onHand != null) {
       agg.onHand += row.onHand
       agg.onHandRows++
-      if (row.unitWeightKg != null) { agg.tonnageKg += row.onHand * row.unitWeightKg; agg.weightRows++ }
       const unitCost = costForInventory(row)
       if (unitCost != null) { agg.gemCostValue += row.onHand * unitCost; agg.costRows++ }
     }
@@ -344,10 +397,10 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
     ...row,
     invoiceValue: invoiceByMonth.get(`${row.platform}|${row.month}`) ?? null,
     onHand: row.onHandRows ? row.onHand : null,
-    tonnage: row.onHandRows && row.weightRows === row.onHandRows ? row.tonnageKg / 1000 : null,
+    tonnage: row.rows && row.tonnageRows === row.rows ? row.tonnageValue : null,
     inventoryValue: row.inventoryValueRows ? row.inventoryValue : null,
     gemCostValue: row.onHandRows && row.costRows === row.onHandRows ? row.gemCostValue : null,
-    weightCoverage: row.onHandRows ? row.weightRows / row.onHandRows : 0,
+    tonnageCoverage: row.rows ? row.tonnageRows / row.rows : 0,
     costCoverage: row.onHandRows ? row.costRows / row.onHandRows : 0,
   })).sort((a, b) => a.month.localeCompare(b.month) || a.platform.localeCompare(b.platform))
   const months = [...new Set(filteredSales.map(row => row.month))].sort()
