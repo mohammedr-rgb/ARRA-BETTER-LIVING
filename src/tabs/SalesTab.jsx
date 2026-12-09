@@ -80,7 +80,10 @@ function SectionCard({ title, subtitle, children, id }) {
 }
 
 export default function SalesTab() {
-  const [showRawSources, setShowRawSources] = useState(() => new URLSearchParams(window.location.search).get('subtab') === 'raw_sources')
+  const [showRawSources, setShowRawSources] = useState(() => {
+    const subtab = new URLSearchParams(window.location.search).get('subtab')
+    return !subtab || subtab === 'raw_sources'
+  })
   const [metrics, setMetrics] = useState(EMPTY_METRICS)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
