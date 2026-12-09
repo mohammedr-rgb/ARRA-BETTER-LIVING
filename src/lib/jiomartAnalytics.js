@@ -83,7 +83,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
     .map(([id, amounts]) => [id, [...amounts].reduce((sum, amount) => sum + amount, 0)]))
   const statusCounts = {}
   const skuMap = new Map()
-  let gmv = 0, netSales = 0, netSalesConflicts = 0, missingNetSales = 0, cogs = 0, packaging = 0, missingCostUnits = 0, delivered = 0
+  let gmv = 0, netSales = 0, netSalesConflicts = 0, missingNetSales = 0, cogs = 0, packaging = 0, missingCostUnits = 0, delivered = 0, deliveredGmv = 0, deliveredPayout = 0
   for (const id of orderIds) {
     const statuses = statusesByOrder.get(id) || new Set()
     const status = statuses.size === 1 ? [...statuses][0] : (statuses.size ? 'mixed' : 'unknown')
@@ -114,6 +114,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       const gross = shareByLine[index]
       const sku = field(order, 'sku')
       const cost = costBySku.get(sku.toLowerCase())
+      const lineMrp = parseMoneyPaise(order.mrp) || 0
       const unitCost = parseMoneyPaise(cost?.costPrice)
       const lineCost = unitCost == null ? 0 : unitCost * lineQty
       const linePackaging = parseMoneyPaise(cost?.packagingCost) || 0
@@ -124,13 +125,20 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       const payoutShare = payable ? (orderGross ? Math.round(orderPayout * gross / orderGross) : Math.round(orderPayout / lines.length)) : 0
       const productName = field(order, 'productName') || sku || 'Unmapped'
       const productKey = productName.toLowerCase()
-      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, payableUnits: 0, orders: new Set(), deliveredOrders: new Set(), gmv: 0, cost: 0, packaging: 0, payout: 0 }
+      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, payableUnits: 0, orders: new Set(), deliveredOrders: new Set(), mrp: 0, gmv: 0, cost: 0, packaging: 0, payout: 0 }
       product.units += lineQty
       if (orderId) {
         product.orders.add(orderId)
         if (field(order, 'status').toLowerCase() === 'delivered') product.deliveredOrders.add(orderId)
       }
       if (payable) product.payableUnits += lineQty
+      product.mrp = Math.max(product.mrp, lineMrp)
+      if (payable && field(order, 'status').toLowerCase() === 'delivered' && gross > 0 && payoutShare > 0) {
+        product.deliveredGmv = (product.deliveredGmv || 0) + gross
+        product.deliveredPayout = (product.deliveredPayout || 0) + payoutShare
+        deliveredGmv += gross
+        deliveredPayout += payoutShare
+      }
       product.gmv += gross; product.cost += payable ? lineCost : 0; product.packaging += payable ? linePackaging * lineQty : 0; product.payout += payoutShare
       skuMap.set(productKey, product)
     })
@@ -138,13 +146,16 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
   const netPayout = netSales
   const fees = payments.reduce((sum, row) => sum + ['commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds'].reduce((n, key) => n + money(row, key), 0), 0)
   const unmatchedPayments = payments.filter(row => field(row, 'orderItemId') && !orderByItemId.has(field(row, 'orderItemId'))).length
+  const deliveredRetention = deliveredGmv > 0 ? deliveredPayout / deliveredGmv : null
   const products = [...skuMap.values()].map(row => {
     const estimatedProfit = row.payout - row.cost - row.packaging
-    const targetProfit = Math.max(100, Math.round(row.payout * 0.01))
-    const maxCostForTarget = row.payableUnits > 0 ? (row.payout - row.packaging - targetProfit) / row.payableUnits : null
+    const retention = row.deliveredGmv > 0 ? row.deliveredPayout / row.deliveredGmv : deliveredRetention
     const currentUnitCost = row.payableUnits > 0 ? row.cost / row.payableUnits : null
-    const suggestedCost = maxCostForTarget == null || maxCostForTarget < 0 ? null : Math.min(currentUnitCost, maxCostForTarget)
-    return { ...row, orders: row.orders.size, delivered: row.deliveredOrders.size, suggestedCost, estimatedProfit }
+    const packagingPerUnit = row.payableUnits > 0 ? row.packaging / row.payableUnits : 0
+    const targetPrice = currentUnitCost == null || !(retention > 0) ? null : Math.ceil(((currentUnitCost + packagingPerUnit) * 1.05 / retention) / 100) * 100
+    const priceCappedByMrp = targetPrice != null && row.mrp > 0 && targetPrice > row.mrp
+    const suggestedPrice = targetPrice == null ? null : (row.mrp > 0 ? Math.min(targetPrice, row.mrp) : targetPrice)
+    return { ...row, orders: row.orders.size, delivered: row.deliveredOrders.size, suggestedPrice, priceCappedByMrp, estimatedProfit }
   }).sort((a, b) => b.gmv - a.gmv)
   return { orderCount: orderIds.size, itemCount: linesByKey.size, delivered, deliveryRate: orderIds.size ? delivered / orderIds.size : null, gmv, netSales, netSalesConflicts, missingNetSales, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
 }
