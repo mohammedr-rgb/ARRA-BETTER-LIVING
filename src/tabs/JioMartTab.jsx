@@ -92,11 +92,12 @@ export default function JioMartTab() {
       </section>
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
-        <div className="orders-header"><div className="orders-title">Shipment item performance</div><div className="chart-period">GMV, units, net payable, and cost from configured raw columns</div></div>
+        <div className="orders-header"><div className="orders-title">Shipment item performance</div><div className="chart-period">Orders, delivered orders, GMV, net payable, COGS, profit, and suggested cost</div></div>
         <div style={{ marginTop: 14 }}><DataTable columns={[
-          { key: 'productName', label: 'Shipment_item' }, { key: 'units', label: 'Units', align: 'right' }, { key: 'orders', label: 'Shipments', align: 'right' },
+          { key: 'productName', label: 'Shipment_item' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'delivered', label: 'Delivered', align: 'right' },
           { key: 'gmv', label: 'GMV', align: 'right', render: row => formatINR(row.gmv) }, { key: 'payout', label: 'Net payable', align: 'right', render: row => formatINR(row.payout) },
           { key: 'cost', label: 'COGS', align: 'right', render: row => formatINR(row.cost) }, { key: 'estimatedProfit', label: 'Estimated profit', align: 'right', render: row => formatINR(row.estimatedProfit) },
+          { key: 'suggestedCost', label: 'Suggested cost / unit', align: 'right', render: row => formatINR(row.suggestedCost) },
         ]} rows={metrics.products} pageSize={15} filename="jiomart_sku_performance.csv" emptyMessage="Configure column mappings to calculate SKU performance." /></div>
       </section>
     </div>

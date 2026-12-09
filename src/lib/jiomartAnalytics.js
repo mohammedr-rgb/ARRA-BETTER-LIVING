@@ -117,6 +117,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       const unitCost = parseMoneyPaise(cost?.costPrice)
       const lineCost = unitCost == null ? 0 : unitCost * lineQty
       const linePackaging = parseMoneyPaise(cost?.packagingCost) || 0
+      const suggestedUnitCost = parseMoneyPaise(cost?.suggestedCost)
       const payable = payoutByOrder.has(orderId)
       if (payable && unitCost == null) missingCostUnits += lineQty
       else if (payable) cogs += lineCost
@@ -124,15 +125,21 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       const payoutShare = payable ? (orderGross ? Math.round(orderPayout * gross / orderGross) : Math.round(orderPayout / lines.length)) : 0
       const productName = field(order, 'productName') || sku || 'Unmapped'
       const productKey = productName.toLowerCase()
-      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, orders: new Set(), gmv: 0, cost: 0, packaging: 0, payout: 0 }
-      product.units += lineQty; if (orderId) product.orders.add(orderId); product.gmv += gross; product.cost += payable ? lineCost : 0; product.packaging += payable ? linePackaging * lineQty : 0; product.payout += payoutShare
+      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, orders: new Set(), deliveredOrders: new Set(), suggestedCostTotal: 0, suggestedCostUnits: 0, gmv: 0, cost: 0, packaging: 0, payout: 0 }
+      product.units += lineQty
+      if (orderId) {
+        product.orders.add(orderId)
+        if (field(order, 'status').toLowerCase() === 'delivered') product.deliveredOrders.add(orderId)
+      }
+      if (suggestedUnitCost != null) { product.suggestedCostTotal += suggestedUnitCost * lineQty; product.suggestedCostUnits += lineQty }
+      product.gmv += gross; product.cost += payable ? lineCost : 0; product.packaging += payable ? linePackaging * lineQty : 0; product.payout += payoutShare
       skuMap.set(productKey, product)
     })
   }
   const netPayout = netSales
   const fees = payments.reduce((sum, row) => sum + ['commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds'].reduce((n, key) => n + money(row, key), 0), 0)
   const unmatchedPayments = payments.filter(row => field(row, 'orderItemId') && !orderByItemId.has(field(row, 'orderItemId'))).length
-  const products = [...skuMap.values()].map(row => ({ ...row, orders: row.orders.size, estimatedProfit: row.payout - row.cost - row.packaging })).sort((a, b) => b.gmv - a.gmv)
+  const products = [...skuMap.values()].map(row => ({ ...row, orders: row.orders.size, delivered: row.deliveredOrders.size, suggestedCost: row.suggestedCostUnits ? row.suggestedCostTotal / row.suggestedCostUnits : null, estimatedProfit: row.payout - row.cost - row.packaging })).sort((a, b) => b.gmv - a.gmv)
   return { orderCount: orderIds.size, itemCount: linesByKey.size, delivered, deliveryRate: orderIds.size ? delivered / orderIds.size : null, gmv, netSales, netSalesConflicts, missingNetSales, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
 }
 
