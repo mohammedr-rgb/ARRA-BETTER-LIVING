@@ -35,7 +35,7 @@ test('uses the supplied saved-source defaults when browser storage contains only
 test('recomputes order metrics from mapped raw columns and reports missing joins/costs', () => {
   const metrics = calculateJioMartMetrics({
     orders: [
-      { orderId: 'O1', orderItemId: 'I1', sku: 'SKU1', qty: '2', sellingPrice: '100', grossAmount: '180', status: 'Delivered' },
+      { orderId: 'O1', orderItemId: 'I1', sku: 'SKU1', qty: '2', sellingPrice: '100', grossAmount: '180', netSalesAmount: '150', status: 'Delivered' },
       { orderId: 'O2', orderItemId: 'I2', sku: 'SKU2', qty: '1', sellingPrice: '50', status: 'Cancelled' },
     ],
     payments: [{ orderItemId: 'I1', netPayout: '180', commission: '10' }, { orderItemId: 'IX', netPayout: '20' }],
@@ -43,17 +43,17 @@ test('recomputes order metrics from mapped raw columns and reports missing joins
   })
   assert.equal(metrics.orderCount, 2)
   assert.equal(metrics.gmv, 23000)
-  assert.equal(metrics.netPayout, 20000)
+  assert.equal(metrics.netPayout, 15000)
   assert.equal(metrics.cogs, 8000)
-  assert.equal(metrics.missingCostUnits, 1)
+  assert.equal(metrics.missingCostUnits, 0)
   assert.equal(metrics.unmatchedPayments, 1)
 })
 
 test('keeps multiple SKU lines for one shipment and allocates payout by raw gross amount', () => {
   const metrics = calculateJioMartMetrics({
     orders: [
-      { orderId: 'S1', sku: 'A', qty: '2', grossAmount: '100', status: 'Delivered' },
-      { orderId: 'S1', sku: 'B', qty: '1', grossAmount: '50', status: 'Delivered' },
+      { orderId: 'S1', sku: 'A', qty: '2', grossAmount: '100', netSalesAmount: '135', status: 'Delivered' },
+      { orderId: 'S1', sku: 'B', qty: '1', grossAmount: '50', netSalesAmount: '135', status: 'Delivered' },
     ],
     payments: [{ orderItemId: 'S1', netPayout: '135' }],
     costs: [{ sku: 'A', costPrice: '30' }, { sku: 'B', costPrice: '40' }],
@@ -75,10 +75,29 @@ test('counts each shipment net amount once while summing distinct amounts within
       { orderId: 'S1', sku: 'B', qty: '1', grossAmount: '30', netSalesAmount: '20' },
       { orderId: 'S2', sku: 'C', qty: '1', grossAmount: '40', netSalesAmount: '10' },
     ],
+    payments: [{ orderItemId: 'S1' }, { orderItemId: 'S2' }],
   })
   assert.equal(metrics.orderCount, 2)
   assert.equal(metrics.gmv, 17000)
   assert.equal(metrics.netSales, 8000)
+  assert.equal(metrics.netPayout, 8000)
   assert.equal(metrics.netSalesConflicts, 1)
   assert.equal(metrics.missingNetSales, 0)
+})
+
+test('uses unique Main Data net amounts for payable shipments, not repeated disbursement rows', () => {
+  const metrics = calculateJioMartMetrics({
+    orders: [
+      { orderId: 'S1', sku: 'A', qty: '2', grossAmount: '100', netSalesAmount: '75' },
+      { orderId: 'S2', sku: 'B', qty: '1', grossAmount: '50', netSalesAmount: '25' },
+    ],
+    payments: [
+      { orderItemId: 'S1', netPayout: '75' },
+      { orderItemId: 'S1', netPayout: '75' },
+    ],
+    costs: [{ sku: 'A', costPrice: '10' }, { sku: 'B', costPrice: '20' }],
+  })
+  assert.equal(metrics.netPayout, 7500)
+  assert.equal(metrics.cogs, 2000)
+  assert.equal(metrics.estimatedProfit, 5500)
 })

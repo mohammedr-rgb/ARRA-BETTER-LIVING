@@ -71,18 +71,17 @@ export default function JioMartTab() {
       {loading && <div style={{ color: '#94a3b8', padding: 18 }}>Loading configured sheet data…</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
         <Metric label="Orders" value={metrics.orderCount.toLocaleString('en-IN')} detail="Unique order IDs" />
-        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Unique shipment/SKU lines from Final Amount" />
-        <Metric label="Net sales" value={formatINR(metrics.netSales)} detail="Distinct mapped net amounts counted once per shipment" />
+        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Final Amount across unique shipment/SKU lines" />
         <Metric label="Delivered" value={metrics.delivered.toLocaleString('en-IN')} detail={metrics.deliveryRate == null ? 'No mapped order rows' : `${(metrics.deliveryRate * 100).toFixed(1)}% of orders`} />
-        <Metric label="Net payout" value={formatINR(metrics.netPayout)} detail="Sum of mapped raw payout amounts" />
-        <Metric label="Estimated COGS" value={formatINR(metrics.cogs)} detail="Quantity × mapped unit cost" />
-        <Metric label="Estimated profit" value={formatINR(metrics.estimatedProfit)} detail="Net payout − COGS − packaging" />
+        <Metric label="Net payable" value={formatINR(metrics.netPayout)} detail="Net Amount counted once per unique shipment" />
+        <Metric label="Estimated COGS" value={formatINR(metrics.cogs)} detail="Cost for unique lines with a Payment Data shipment" />
+        <Metric label="Estimated profit" value={formatINR(metrics.estimatedProfit)} detail="Net payable − eligible COGS − packaging" />
       </div>
       {metrics.missingCostUnits > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '14px 0' }}>Cost warning: {metrics.missingCostUnits.toLocaleString('en-IN')} units have no mapped cost price. Estimated profit excludes those costs.</div>}
       {!config.datasets?.costs?.mapping?.packagingCost && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>Packaging cost is not present in the configured cost mapping; estimated profit is before packaging.</div>}
       {metrics.unmatchedPayments > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.unmatchedPayments.toLocaleString('en-IN')} payment records do not match a mapped order item ID.</div>}
       {metrics.netSalesConflicts > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.netSalesConflicts.toLocaleString('en-IN')} shipments have multiple distinct net amounts; each distinct amount is counted once.</div>}
-      {metrics.missingNetSales > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.missingNetSales.toLocaleString('en-IN')} unique shipments have no mapped net amount.</div>}
+      {metrics.missingNetSales > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.missingNetSales.toLocaleString('en-IN')} Payment Data shipments have no mapped net amount in Main Data.</div>}
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
         <div className="orders-header"><div className="orders-title">Status breakdown</div><div className="chart-period">Counts use unique shipment IDs</div></div>
@@ -96,7 +95,7 @@ export default function JioMartTab() {
         <div className="orders-header"><div className="orders-title">SKU performance</div><div className="chart-period">GMV, units, payout, and cost from configured raw columns</div></div>
         <div style={{ marginTop: 14 }}><DataTable columns={[
           { key: 'sku', label: 'SKU' }, { key: 'units', label: 'Units', align: 'right' }, { key: 'orders', label: 'Items', align: 'right' },
-          { key: 'gmv', label: 'GMV', align: 'right', render: row => formatINR(row.gmv) }, { key: 'payout', label: 'Net payout', align: 'right', render: row => formatINR(row.payout) },
+          { key: 'gmv', label: 'GMV', align: 'right', render: row => formatINR(row.gmv) }, { key: 'payout', label: 'Net payable', align: 'right', render: row => formatINR(row.payout) },
           { key: 'cost', label: 'COGS', align: 'right', render: row => formatINR(row.cost) }, { key: 'estimatedProfit', label: 'Estimated profit', align: 'right', render: row => formatINR(row.estimatedProfit) },
         ]} rows={metrics.products} pageSize={15} filename="jiomart_sku_performance.csv" emptyMessage="Configure column mappings to calculate SKU performance." /></div>
       </section>
