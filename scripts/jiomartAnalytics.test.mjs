@@ -25,6 +25,7 @@ test('uses the supplied saved-source defaults when browser storage contains only
     assert.equal(config.datasets.payments.tab, 'Payment Data')
     assert.equal(config.datasets.costs.tab, 'Price working')
     assert.equal(config.datasets.costs.mapping.sku, 'Item Code')
+    assert.equal(config.datasets.orders.mapping.netSalesAmount, 'Net Amount (Invoice value minus TCS,TDS and SI)')
   } finally {
     if (previousStorage === undefined) delete globalThis.localStorage
     else globalThis.localStorage = previousStorage
@@ -64,4 +65,20 @@ test('keeps multiple SKU lines for one shipment and allocates payout by raw gros
   assert.equal(metrics.netPayout, 13500)
   assert.equal(metrics.products.find(row => row.sku === 'A').payout, 9000)
   assert.equal(metrics.products.find(row => row.sku === 'B').payout, 4500)
+})
+
+test('counts each shipment net amount once while summing distinct amounts within a shipment', () => {
+  const metrics = calculateJioMartMetrics({
+    orders: [
+      { orderId: 'S1', sku: 'A', qty: '1', grossAmount: '100', netSalesAmount: '50' },
+      { orderId: 'S1', sku: 'A', qty: '1', grossAmount: '100', netSalesAmount: '50' },
+      { orderId: 'S1', sku: 'B', qty: '1', grossAmount: '30', netSalesAmount: '20' },
+      { orderId: 'S2', sku: 'C', qty: '1', grossAmount: '40', netSalesAmount: '10' },
+    ],
+  })
+  assert.equal(metrics.orderCount, 2)
+  assert.equal(metrics.gmv, 17000)
+  assert.equal(metrics.netSales, 8000)
+  assert.equal(metrics.netSalesConflicts, 1)
+  assert.equal(metrics.missingNetSales, 0)
 })

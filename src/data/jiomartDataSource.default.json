@@ -13,7 +13,8 @@
         "qty": "Quantity",
         "mrp": "MRP",
         "paymentMode": "Payment_method",
-        "grossAmount": "Final Amount"
+        "grossAmount": "Final Amount",
+        "netSalesAmount": "Net Amount (Invoice value minus TCS,TDS and SI)"
       }
     },
     "payments": {

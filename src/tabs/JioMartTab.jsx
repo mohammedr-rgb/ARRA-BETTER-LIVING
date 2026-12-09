@@ -71,8 +71,9 @@ export default function JioMartTab() {
       {loading && <div style={{ color: '#94a3b8', padding: 18 }}>Loading configured sheet data…</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
         <Metric label="Orders" value={metrics.orderCount.toLocaleString('en-IN')} detail="Unique order IDs" />
-        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Sum of mapped raw order amounts" />
-        <Metric label="Delivered" value={metrics.delivered.toLocaleString('en-IN')} detail={metrics.deliveryRate == null ? 'No mapped order rows' : `${(metrics.deliveryRate * 100).toFixed(1)}% of mapped items`} />
+        <Metric label="Gross merchandise value" value={formatINR(metrics.gmv)} detail="Unique shipment/SKU lines from Final Amount" />
+        <Metric label="Net sales" value={formatINR(metrics.netSales)} detail="Distinct mapped net amounts counted once per shipment" />
+        <Metric label="Delivered" value={metrics.delivered.toLocaleString('en-IN')} detail={metrics.deliveryRate == null ? 'No mapped order rows' : `${(metrics.deliveryRate * 100).toFixed(1)}% of orders`} />
         <Metric label="Net payout" value={formatINR(metrics.netPayout)} detail="Sum of mapped raw payout amounts" />
         <Metric label="Estimated COGS" value={formatINR(metrics.cogs)} detail="Quantity × mapped unit cost" />
         <Metric label="Estimated profit" value={formatINR(metrics.estimatedProfit)} detail="Net payout − COGS − packaging" />
@@ -80,9 +81,11 @@ export default function JioMartTab() {
       {metrics.missingCostUnits > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '14px 0' }}>Cost warning: {metrics.missingCostUnits.toLocaleString('en-IN')} units have no mapped cost price. Estimated profit excludes those costs.</div>}
       {!config.datasets?.costs?.mapping?.packagingCost && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>Packaging cost is not present in the configured cost mapping; estimated profit is before packaging.</div>}
       {metrics.unmatchedPayments > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.unmatchedPayments.toLocaleString('en-IN')} payment records do not match a mapped order item ID.</div>}
+      {metrics.netSalesConflicts > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.netSalesConflicts.toLocaleString('en-IN')} shipments have multiple distinct net amounts; each distinct amount is counted once.</div>}
+      {metrics.missingNetSales > 0 && <div style={{ color: '#fbbf24', fontSize: 13, margin: '8px 0' }}>{metrics.missingNetSales.toLocaleString('en-IN')} unique shipments have no mapped net amount.</div>}
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
-        <div className="orders-header"><div className="orders-title">Status breakdown</div><div className="chart-period">Counts use mapped order item IDs</div></div>
+        <div className="orders-header"><div className="orders-title">Status breakdown</div><div className="chart-period">Counts use unique shipment IDs</div></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
           {Object.entries(metrics.statusCounts).map(([status, count]) => <div key={status} style={{ border: '1px solid #334155', borderRadius: 8, padding: '8px 12px', color: '#cbd5e1' }}>{status}: <strong>{count.toLocaleString('en-IN')}</strong></div>)}
           {!Object.keys(metrics.statusCounts).length && <div style={{ color: '#64748b' }}>Map the raw order status column in Settings to see status totals.</div>}

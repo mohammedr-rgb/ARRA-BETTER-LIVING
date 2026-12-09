@@ -46,6 +46,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
   const linesByKey = new Map()
   const linesByOrder = new Map()
   const orderByItemId = new Map()
+  const netAmountsByOrder = new Map()
   orders.forEach((order, index) => {
     const orderId = field(order, 'orderId') || field(order, 'orderItemId')
     if (orderId) {
@@ -56,6 +57,11 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       if (!statusesByOrder.has(orderId)) statusesByOrder.set(orderId, new Set())
       const status = field(order, 'status').toLowerCase()
       if (status) statusesByOrder.get(orderId).add(status)
+      const netAmount = parseMoneyPaise(order.netSalesAmount)
+      if (netAmount != null) {
+        if (!netAmountsByOrder.has(orderId)) netAmountsByOrder.set(orderId, new Set())
+        netAmountsByOrder.get(orderId).add(netAmount)
+      }
     }
     const itemId = field(order, 'orderItemId')
     const sku = field(order, 'sku')
@@ -77,12 +83,18 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
   }
   const statusCounts = {}
   const skuMap = new Map()
-  let gmv = 0, cogs = 0, packaging = 0, missingCostUnits = 0, delivered = 0
+  let gmv = 0, netSales = 0, netSalesConflicts = 0, missingNetSales = 0, cogs = 0, packaging = 0, missingCostUnits = 0, delivered = 0
   for (const id of orderIds) {
     const statuses = statusesByOrder.get(id) || new Set()
     const status = statuses.size === 1 ? [...statuses][0] : (statuses.size ? 'mixed' : 'unknown')
     statusCounts[status] = (statusCounts[status] || 0) + 1
     if (status === 'delivered') delivered += 1
+    const netAmounts = netAmountsByOrder.get(id) || new Set()
+    if (!netAmounts.size) missingNetSales += 1
+    else {
+      netSales += [...netAmounts].reduce((sum, amount) => sum + amount, 0)
+      if (netAmounts.size > 1) netSalesConflicts += 1
+    }
   }
   for (const [orderId, lines] of linesByOrder) {
     const orderGross = lines.reduce((sum, order) => {
@@ -116,7 +128,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
   const fees = payments.reduce((sum, row) => sum + ['commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds'].reduce((n, key) => n + money(row, key), 0), 0)
   const unmatchedPayments = payments.filter(row => field(row, 'orderItemId') && !orderByItemId.has(field(row, 'orderItemId'))).length
   const products = [...skuMap.values()].map(row => ({ ...row, orders: row.orders.size, estimatedProfit: row.payout - row.cost - row.packaging })).sort((a, b) => b.gmv - a.gmv)
-  return { orderCount: orderIds.size, itemCount: linesByKey.size, delivered, deliveryRate: orderIds.size ? delivered / orderIds.size : null, gmv, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
+  return { orderCount: orderIds.size, itemCount: linesByKey.size, delivered, deliveryRate: orderIds.size ? delivered / orderIds.size : null, gmv, netSales, netSalesConflicts, missingNetSales, cogs, packaging, fees, netPayout, estimatedProfit: netPayout - cogs - packaging, missingCostUnits, unmatchedPayments, statusCounts, products }
 }
 
 export function formatINR(paise) {

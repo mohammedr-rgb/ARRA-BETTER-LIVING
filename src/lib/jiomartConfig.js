@@ -3,7 +3,7 @@ import defaultConfig from '../data/jiomartDataSource.default.json' with { type: 
 export const JIOMART_CONFIG_KEY = 'arra_jiomart_data_sources_v1'
 
 export const JIOMART_DATASETS = [
-  { id: 'orders', label: 'Orders dataset', fields: ['orderId', 'orderItemId', 'sku', 'productName', 'category', 'orderDate', 'status', 'qty', 'sellingPrice', 'grossAmount', 'mrp', 'discount', 'city', 'state', 'paymentMode', 'cancelReason', 'cancelledBy'] },
+  { id: 'orders', label: 'Orders dataset', fields: ['orderId', 'orderItemId', 'sku', 'productName', 'category', 'orderDate', 'status', 'qty', 'sellingPrice', 'grossAmount', 'netSalesAmount', 'mrp', 'discount', 'city', 'state', 'paymentMode', 'cancelReason', 'cancelledBy'] },
   { id: 'payments', label: 'Settlement dataset', fields: ['settlementDate', 'orderItemId', 'grossAmount', 'commission', 'fixedFee', 'collectionFee', 'shippingFee', 'reverseShippingFee', 'gstOnFees', 'tcs', 'tds', 'adjustments', 'netPayout', 'utr', 'status'] },
   { id: 'costs', label: 'Cost master dataset', fields: ['sku', 'costPrice', 'gstPct', 'packagingCost'] },
 ]
