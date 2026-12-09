@@ -92,9 +92,9 @@ export default function JioMartTab() {
       </section>
 
       <section className="recent-orders" style={{ padding: 18, marginTop: 18 }}>
-        <div className="orders-header"><div className="orders-title">SKU performance</div><div className="chart-period">GMV, units, payout, and cost from configured raw columns</div></div>
+        <div className="orders-header"><div className="orders-title">Shipment item performance</div><div className="chart-period">GMV, units, net payable, and cost from configured raw columns</div></div>
         <div style={{ marginTop: 14 }}><DataTable columns={[
-          { key: 'sku', label: 'SKU' }, { key: 'units', label: 'Units', align: 'right' }, { key: 'orders', label: 'Items', align: 'right' },
+          { key: 'productName', label: 'Shipment_item' }, { key: 'units', label: 'Units', align: 'right' }, { key: 'orders', label: 'Shipments', align: 'right' },
           { key: 'gmv', label: 'GMV', align: 'right', render: row => formatINR(row.gmv) }, { key: 'payout', label: 'Net payable', align: 'right', render: row => formatINR(row.payout) },
           { key: 'cost', label: 'COGS', align: 'right', render: row => formatINR(row.cost) }, { key: 'estimatedProfit', label: 'Estimated profit', align: 'right', render: row => formatINR(row.estimatedProfit) },
         ]} rows={metrics.products} pageSize={15} filename="jiomart_sku_performance.csv" emptyMessage="Configure column mappings to calculate SKU performance." /></div>

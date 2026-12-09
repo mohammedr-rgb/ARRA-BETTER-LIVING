@@ -122,9 +122,11 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       else if (payable) cogs += lineCost
       if (payable) packaging += linePackaging * lineQty
       const payoutShare = payable ? (orderGross ? Math.round(orderPayout * gross / orderGross) : Math.round(orderPayout / lines.length)) : 0
-      const product = skuMap.get(sku) || { sku: sku || 'Unmapped', units: 0, orders: new Set(), gmv: 0, cost: 0, packaging: 0, payout: 0 }
+      const productName = field(order, 'productName') || sku || 'Unmapped'
+      const productKey = productName.toLowerCase()
+      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, orders: new Set(), gmv: 0, cost: 0, packaging: 0, payout: 0 }
       product.units += lineQty; if (orderId) product.orders.add(orderId); product.gmv += gross; product.cost += payable ? lineCost : 0; product.packaging += payable ? linePackaging * lineQty : 0; product.payout += payoutShare
-      skuMap.set(sku, product)
+      skuMap.set(productKey, product)
     })
   }
   const netPayout = netSales
