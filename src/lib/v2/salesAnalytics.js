@@ -52,6 +52,13 @@ export function normalizeSkuName(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
 }
 
+function packWeightKg(productName) {
+  const match = String(productName || '').match(/(?:^|\b)(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|g|gm|gms|grams?)\b/i)
+  if (!match) return null
+  const amount = Number(match[1])
+  return /^(g|gm|gms|gram|grams)$/i.test(match[2]) ? amount / 1000 : amount
+}
+
 function rowHasContent(row) {
   return Object.entries(row || {}).some(([key, value]) => key !== '__sourceRow' && String(value ?? '').trim() !== '')
 }
@@ -122,7 +129,7 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
   return { rows: accepted, rejected }
 }
 
-export function normalizeInventorySource(source, rows, mapping = source.mapping, { aliases = {}, skuMaster = {} } = {}) {
+export function normalizeInventorySource(source, rows, mapping = source.mapping, { aliases = {}, skuMaster = {}, unitWeightsKg = {} } = {}) {
   const accepted = []
   let rejected = 0
   for (const raw of rows || []) {
@@ -131,6 +138,7 @@ export function normalizeInventorySource(source, rows, mapping = source.mapping,
     const name = String(raw[mapping.productName] ?? '').trim()
     if (!code && !name) { rejected++; continue }
     const platform = normalizeAlias(source.platform, aliases)
+    const configuredWeight = salesNumber(unitWeightsKg[`${platform}:${code}`] ?? unitWeightsKg[normalizeSkuName(name)])
     accepted.push({
       platform,
       sku: internalSku(platform, code, name, skuMaster),
@@ -146,6 +154,7 @@ export function normalizeInventorySource(source, rows, mapping = source.mapping,
       inTransit: salesNumber(raw[mapping.inTransit]),
       inventoryValue: salesNumber(raw[mapping.inventoryValue]),
       daysOnHand: salesNumber(raw[mapping.daysOnHand]),
+      unitWeightKg: configuredWeight ?? salesNumber(raw[mapping.unitWeightKg]) ?? packWeightKg(name),
     })
   }
   return { rows: accepted, rejected }
@@ -189,6 +198,7 @@ export function autoDetectMapping(headers, kind) {
       productCode: ['asin', 'sku code', 'sku', 'item id'], productName: ['product title', 'sku description', 'item name'],
       snapshotDate: ['date', 'created at'], onHand: ['sellable on hand units', 'frontend inv qty', 'warehouse qty available'],
       inTransit: ['open purchase order quantity', 'open po quantity'], city: ['city'], warehouse: ['facility name', 'backend facility name'],
+      unitWeightKg: ['unit weight kg', 'weight per unit kg', 'net weight kg', 'pack weight kg'],
     },
     'purchase-orders': {
       productName: ['product', 'purchase products'], date: ['po released date', 'date'], platform: ['platform'],
@@ -284,6 +294,62 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
     p.poCount += row.poId ? 1 : 0; p.poValue += row.poValue || 0
     poTotals.set(row.platform, p)
   }
+  const invoiceByMonth = new Map([...byMonth.values()].map(row => [`${row.platform}|${row.month}`, row.grossValue]))
+  const poCostsByKey = new Map()
+  for (const po of purchaseOrders) {
+    if (po.unitCost == null) continue
+    for (const key of [`${po.platform}|${po.sku}`, `${po.platform}|name:${normalizeSkuName(po.productName)}`]) {
+      const rows = poCostsByKey.get(key) || []
+      rows.push(po)
+      poCostsByKey.set(key, rows)
+    }
+  }
+  for (const rows of poCostsByKey.values()) rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+  const costForInventory = row => {
+    const keys = [`${row.platform}|${row.sku}`, `${row.platform}|name:${normalizeSkuName(row.productName)}`]
+    for (const key of keys) {
+      const match = (poCostsByKey.get(key) || []).find(po => !po.date || po.date <= row.snapshotDate)
+      if (match) return match.unitCost
+    }
+    return null
+  }
+  const latestInventorySnapshotByMonth = new Map()
+  for (const row of inventory) {
+    if (!row.snapshotDate || (platform !== 'All' && row.platform !== platform)) continue
+    const month = row.snapshotDate.slice(0, 7)
+    if ((from && month < from.slice(0, 7)) || (to && month > to.slice(0, 7))) continue
+    const key = `${row.platform}|${month}`
+    const current = latestInventorySnapshotByMonth.get(key)
+    if (!current || row.snapshotDate > current) latestInventorySnapshotByMonth.set(key, row.snapshotDate)
+  }
+  const monthlyInventoryMap = new Map()
+  for (const row of inventory) {
+    if (!row.snapshotDate || (platform !== 'All' && row.platform !== platform)) continue
+    const month = row.snapshotDate.slice(0, 7)
+    if ((from && month < from.slice(0, 7)) || (to && month > to.slice(0, 7))) continue
+    const key = `${row.platform}|${month}`
+    if (row.snapshotDate !== latestInventorySnapshotByMonth.get(key)) continue
+    const agg = monthlyInventoryMap.get(key) || { platform: row.platform, month, snapshotDate: row.snapshotDate, onHand: 0, onHandRows: 0, inventoryValue: 0, inventoryValueRows: 0, gemCostValue: 0, costRows: 0, tonnageKg: 0, weightRows: 0 }
+    if (row.onHand != null) {
+      agg.onHand += row.onHand
+      agg.onHandRows++
+      if (row.unitWeightKg != null) { agg.tonnageKg += row.onHand * row.unitWeightKg; agg.weightRows++ }
+      const unitCost = costForInventory(row)
+      if (unitCost != null) { agg.gemCostValue += row.onHand * unitCost; agg.costRows++ }
+    }
+    if (row.inventoryValue != null) { agg.inventoryValue += row.inventoryValue; agg.inventoryValueRows++ }
+    monthlyInventoryMap.set(key, agg)
+  }
+  const monthlyInventory = [...monthlyInventoryMap.values()].map(row => ({
+    ...row,
+    invoiceValue: invoiceByMonth.get(`${row.platform}|${row.month}`) ?? null,
+    onHand: row.onHandRows ? row.onHand : null,
+    tonnage: row.onHandRows && row.weightRows === row.onHandRows ? row.tonnageKg / 1000 : null,
+    inventoryValue: row.inventoryValueRows ? row.inventoryValue : null,
+    gemCostValue: row.onHandRows && row.costRows === row.onHandRows ? row.gemCostValue : null,
+    weightCoverage: row.onHandRows ? row.weightRows / row.onHandRows : 0,
+    costCoverage: row.onHandRows ? row.costRows / row.onHandRows : 0,
+  })).sort((a, b) => a.month.localeCompare(b.month) || a.platform.localeCompare(b.platform))
   const months = [...new Set(filteredSales.map(row => row.month))].sort()
   const latestMonth = months.at(-1), previousMonth = months.at(-2)
   const latestByPlatform = new Map([...byMonth.values()].filter(row => row.month === latestMonth).map(row => [row.platform, row]))
@@ -317,6 +383,7 @@ export function calculateSalesAnalytics({ sales = [], inventory = [], purchaseOr
     byMonth: [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month) || a.platform.localeCompare(b.platform)),
     skuPerformance,
     inventoryTotals: [...inventoryTotals.entries()].map(([platform, values]) => ({ platform, ...values, onHand: values.onHandRows ? values.onHand : null, inTransit: values.inTransitRows ? values.inTransit : null, value: values.valueRows ? values.value : null })),
+    monthlyInventory,
     poTotals: [...poTotals.entries()].map(([platform, values]) => ({ platform, ...values, openUnits: values.openRows ? values.openUnits : null })),
   }
 }

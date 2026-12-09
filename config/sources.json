@@ -3,6 +3,7 @@
   "features": {
     "rawSalesV2": true
   },
+  "unitWeightsKg": {},
   "platformAliases": {
     "Insta": "Swiggy Instamart",
     "Instamart": "Swiggy Instamart",
