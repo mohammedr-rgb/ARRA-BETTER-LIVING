@@ -45,21 +45,16 @@ test('keeps valid source rows and rejects repeated headers and totals in memory'
   assert.equal(result.rejected.total, 1)
 })
 
-test('aggregates platform and SKU performance, month growth, latest inventory snapshot, and open PO units', () => {
+test('aggregates sales by platform, month, and SKU', () => {
   const result = calculateSalesAnalytics({
     sales: [
       { platform: 'Blinkit', sku: 'SKU-A', productName: 'Oil 1L', itemCode: '100', date: '2026-06-05', month: '2026-06', units: 2, grossValue: 500, netSales: 400 },
       { platform: 'Blinkit', sku: 'SKU-A', productName: 'Oil 1L', itemCode: '100', date: '2026-07-05', month: '2026-07', units: 3, grossValue: 750, netSales: 600 },
     ],
-    inventory: [
-      { platform: 'Blinkit', sku: 'SKU-A', snapshotDate: '2026-07-01', onHand: 15, inventoryValue: 3000, inTransit: 2 },
-      { platform: 'Blinkit', sku: 'SKU-A', snapshotDate: '2026-08-01', onHand: 8, inventoryValue: 1600, inTransit: 1 },
-    ],
-    purchaseOrders: [{ platform: 'Blinkit', sku: 'SKU-A', poId: 'PO-1', poUnits: 20, deliveredUnits: 12, unitCost: 200, poValue: 4000 }],
   })
   assert.equal(result.total.netSales, 1000)
   assert.equal(result.total.units, 5)
   assert.equal(result.platforms[0].momGrowth, 0.5)
-  assert.equal(result.skuPerformance[0].inventory.onHand, 8)
-  assert.equal(result.skuPerformance[0].po.openUnits, 8)
+  assert.equal(result.skuPerformance[0].units, 5)
+  assert.equal(result.skuPerformance[0].netSales, 1000)
 })

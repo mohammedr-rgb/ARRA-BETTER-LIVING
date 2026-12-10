@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { DataTable } from '../DataTable'
 import defaultConfig from '../../../config/sources.json'
-import { autoDetectMapping, calculateSalesAnalytics, normalizeInventorySource, normalizePoSource, normalizeSalesSource, normalizeSkuName } from '../../lib/v2/salesAnalytics'
+import { autoDetectMapping, calculateSalesAnalytics, normalizeSalesSource, normalizeSkuName } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
 const SETTINGS_KEY = 'arra_sales_raw_settings_v1'
@@ -60,20 +60,14 @@ export default function SalesRawAnalytics() {
   useEffect(() => { refresh() }, [refresh])
 
   const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], purchaseOrders: [], health: [] }
+    const data = { sales: [], health: [] }
     for (const source of config.sources) {
       const result = rawSources.find(row => row.id === source.id)
       if (!result) continue
       const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
       const mapping = source.mapping || {}
-      const normalized = source.kind === 'sales'
-        ? normalizeSalesSource(source, result.rows, mapping, options)
-        : source.kind === 'inventory'
-          ? normalizeInventorySource(source, result.rows, mapping, options)
-          : normalizePoSource(source, result.rows, mapping, options)
-      if (source.kind === 'sales') data.sales.push(...normalized.rows)
-      else if (source.kind === 'inventory') data.inventory.push(...normalized.rows)
-      else data.purchaseOrders.push(...normalized.rows)
+      const normalized = normalizeSalesSource(source, result.rows, mapping, options)
+      data.sales.push(...normalized.rows)
       data.health.push({ source, ...result, rawCount: result.rows.length, accepted: normalized.rows.length, rejected: normalized.rejected })
     }
     return data
@@ -82,13 +76,10 @@ export default function SalesRawAnalytics() {
   const dates = useMemo(() => sourceData.sales.map(row => row.date).sort(), [sourceData.sales])
   const platforms = useMemo(() => [...new Set(sourceData.sales.map(row => row.platform))].sort(), [sourceData.sales])
   const categories = useMemo(() => [...new Set(sourceData.sales.map(row => row.category).filter(Boolean))].sort(), [sourceData.sales])
-  const filteredSourceData = useMemo(() => ({
-    ...sourceData,
-    sales: sourceData.sales.filter(row => (categoryFilter === 'All' || row.category === categoryFilter)
+  const filteredSales = useMemo(() => sourceData.sales.filter(row => (categoryFilter === 'All' || row.category === categoryFilter)
       && (!cityFilter || row.city.toLowerCase().includes(cityFilter.toLowerCase()))
-      && (!skuSearch || `${row.productName} ${row.itemCode}`.toLowerCase().includes(skuSearch.toLowerCase()))),
-  }), [sourceData, categoryFilter, cityFilter, skuSearch])
-  const analytics = useMemo(() => calculateSalesAnalytics({ ...filteredSourceData, from, to, platform: platformFilter }), [filteredSourceData, from, to, platformFilter])
+      && (!skuSearch || `${row.productName} ${row.itemCode}`.toLowerCase().includes(skuSearch.toLowerCase()))), [sourceData.sales, categoryFilter, cityFilter, skuSearch])
+  const analytics = useMemo(() => calculateSalesAnalytics({ sales: filteredSales, from, to, platform: platformFilter }), [filteredSales, from, to, platformFilter])
   const activeSource = config.sources.find(source => source.id === selectedSource)
   const activeSourceData = rawSources.find(source => source.id === selectedSource)
   const previewRows = activeSourceData?.rows?.slice(0, 5) || []
@@ -133,21 +124,11 @@ export default function SalesRawAnalytics() {
     { key: 'grossValue', label: 'Gross value', align: 'right', render: row => currency(row.grossValue) },
     { key: 'latestMonth', label: 'Latest month' }, { key: 'momGrowth', label: 'MoM net sales', align: 'right', render: row => row.momGrowth == null ? 'n/a' : `${(row.momGrowth * 100).toFixed(1)}%` },
   ]
-  const inventoryMonthlyColumns = [
-    { key: 'platform', label: 'Platform' }, { key: 'month', label: 'Month' }, { key: 'snapshotDate', label: 'Snapshot used' },
-    { key: 'onHand', label: 'On hand units', align: 'right', render: row => number(row.onHand) },
-    { key: 'tonnage', label: 'Tonnage (formula)', align: 'right', render: row => row.tonnage == null ? 'n/a (map QTY/Box Count)' : number(row.tonnage) },
-    { key: 'inventoryValue', label: 'Inventory value (source)', align: 'right', render: row => currency(row.inventoryValue) },
-    { key: 'gemCostValue', label: 'GEM cost value (source)', align: 'right', render: row => row.gemCostValue == null ? 'n/a (source cost missing)' : currency(row.gemCostValue) },
-    { key: 'invoiceValue', label: 'Invoice / gross value', align: 'right', render: row => currency(row.invoiceValue) },
-  ]
   const skuColumns = [
     { key: 'productName', label: 'Product' }, { key: 'platform', label: 'Platform' }, { key: 'itemCode', label: 'Platform item code' },
     { key: 'units', label: 'Units', align: 'right', render: row => number(row.units) },
     { key: 'netSales', label: 'Net sales', align: 'right', render: row => row.missingNetRows ? `${currency(row.netSales)}*` : currency(row.netSales) },
     { key: 'asp', label: 'ASP', align: 'right', render: row => currency(row.asp) },
-    { key: 'inventory', label: 'On hand', align: 'right', render: row => row.inventory ? number(row.inventory.onHand) : 'n/a (no SKU match)' },
-    { key: 'po', label: 'Open PO units', align: 'right', render: row => row.po ? number(row.po.openUnits) : 'n/a' },
   ]
   const unmappedColumns = [
     { key: 'platform', label: 'Platform' }, { key: 'itemCode', label: 'Unmapped item code' }, { key: 'productName', label: 'Product name' },
@@ -156,7 +137,7 @@ export default function SalesRawAnalytics() {
   return <div>
     <section style={{ ...cardStyle, marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div><div style={{ color: '#f8fafc', fontWeight: 700 }}>Raw platform sales analytics</div><div style={{ color: '#94a3b8', fontSize: 12, marginTop: 4 }}>Swiggy Instamart, Amazon Vendor, and Blinkit with inventory and PO context. Google Sheets access is read-only.</div></div>
+        <div><div style={{ color: '#f8fafc', fontWeight: 700 }}>Raw platform sales analytics</div><div style={{ color: '#94a3b8', fontSize: 12, marginTop: 4 }}>Swiggy Instamart, Amazon Vendor, and Blinkit sales from configured raw sheets. Google Sheets access is read-only.</div></div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span style={{ color: '#64748b', fontSize: 11 }}>{lastSynced ? `Last synced ${new Date(lastSynced).toLocaleString()}` : 'Not synced yet'}</span><button onClick={refresh} disabled={loading} style={{ background: '#2563eb', border: 0, borderRadius: 7, padding: '8px 12px', color: 'white', fontWeight: 700, cursor: 'pointer' }}>{loading ? 'Syncing…' : 'Sync now'}</button></div>
       </div>
       {sourceData.health.filter(source => source.mode === 'cached').map(source => <div key={source.id} style={{ color: '#fbbf24', fontSize: 12, marginTop: 8 }}>Offline/cached data for {source.source.tab}: {source.error}</div>)}
@@ -183,14 +164,6 @@ export default function SalesRawAnalytics() {
     </div>
 
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
-      <div className="orders-header"><div className="orders-title">Platform-wise inventory by month</div><div className="chart-period">One latest stock snapshot per platform and month</div></div>
-      <div style={{ color: '#94a3b8', fontSize: 11, lineHeight: 1.6, margin: '0 0 10px' }}>
-        Tonnage follows the supplied product formula: products matching “2.0 ltr”, “5.0 ltr”, or “250ml” use QTY; other products use Box Count, then multiply by the exact product factor. GEM cost value is summed directly from inventory: Insta-Inv `Cost of Gem Value`, Blinkit `Total Value ₹`, and Amazon Vendor `Sellable On-Hand Inventory`. Invoice / gross value uses the mapped monthly raw sales field.
-      </div>
-      <DataTable columns={inventoryMonthlyColumns} rows={analytics.monthlyInventory} pageSize={12} filename="platform_monthly_inventory.csv" emptyMessage="No monthly inventory snapshots are available." />
-    </section>
-
-    <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
       <div className="orders-header"><div className="orders-title">Platform-wise sales</div><div className="chart-period">MoM compares the two latest months available in the selected date range</div></div>
       <DataTable columns={salesColumns} rows={analytics.platforms} pageSize={10} filename="raw_platform_sales.csv" emptyMessage="No sales rows match the selected filters." />
     </section>
@@ -204,13 +177,13 @@ export default function SalesRawAnalytics() {
     </section>
 
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
-      <div className="orders-header"><div className="orders-title">SKU performance</div><div className="chart-period">Internal SKU match is required to join inventory and PO context</div></div>
+      <div className="orders-header"><div className="orders-title">SKU performance</div><div className="chart-period">Sales, units, and average selling price from configured raw columns</div></div>
       <DataTable columns={skuColumns} rows={analytics.skuPerformance} pageSize={15} filename="raw_sku_performance.csv" emptyMessage="No SKU performance rows are available." />
     </section>
 
     <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>
       <div className="orders-header"><div className="orders-title">Data health</div><div className="chart-period">Rows are filtered in memory; source sheets are never modified</div></div>
-      <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}><thead><tr style={{ color: '#94a3b8', textAlign: 'left' }}>{['Sheet', 'Platform', 'Status', 'Rows read', 'Rows accepted', 'Rows rejected', 'Last sync'].map(label => <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead><tbody>{sourceData.health.map(row => <tr key={row.id} style={{ borderTop: '1px solid #334155', color: '#cbd5e1' }}><td style={{ padding: 8 }}>{row.source.tab}</td><td style={{ padding: 8 }}>{row.source.platform || 'Shared PO data'}</td><td style={{ padding: 8, color: row.mode === 'live' ? '#4ade80' : row.mode === 'cached' ? '#fbbf24' : '#f87171' }}>{row.mode}</td><td style={{ padding: 8 }}>{number(row.rawCount)}</td><td style={{ padding: 8 }}>{number(row.accepted)}</td><td style={{ padding: 8 }}>{number(typeof row.rejected === 'number' ? row.rejected : Object.values(row.rejected || {}).reduce((sum, count) => sum + count, 0))}</td><td style={{ padding: 8 }}>{row.syncedAt ? new Date(row.syncedAt).toLocaleString() : 'n/a'}</td></tr>)}</tbody></table></div>
+      <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}><thead><tr style={{ color: '#94a3b8', textAlign: 'left' }}>{['Sheet', 'Platform', 'Status', 'Rows read', 'Rows accepted', 'Rows rejected', 'Last sync'].map(label => <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead><tbody>{sourceData.health.map(row => <tr key={row.id} style={{ borderTop: '1px solid #334155', color: '#cbd5e1' }}><td style={{ padding: 8 }}>{row.source.tab}</td><td style={{ padding: 8 }}>{row.source.platform}</td><td style={{ padding: 8, color: row.mode === 'live' ? '#4ade80' : row.mode === 'cached' ? '#fbbf24' : '#f87171' }}>{row.mode}</td><td style={{ padding: 8 }}>{number(row.rawCount)}</td><td style={{ padding: 8 }}>{number(row.accepted)}</td><td style={{ padding: 8 }}>{number(typeof row.rejected === 'number' ? row.rejected : Object.values(row.rejected || {}).reduce((sum, count) => sum + count, 0))}</td><td style={{ padding: 8 }}>{row.syncedAt ? new Date(row.syncedAt).toLocaleString() : 'n/a'}</td></tr>)}</tbody></table></div>
     </section>
 
     {unmappedItems.length > 0 && <section className="recent-orders" style={{ padding: 16, marginBottom: 16 }}>

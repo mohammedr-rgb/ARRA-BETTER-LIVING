@@ -1,8 +1,6 @@
 {
   "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/edit",
-  "features": {
-    "rawSalesV2": true
-  },
+  "features": { "rawSalesV2": true },
   "platformAliases": {
     "Insta": "Swiggy Instamart",
     "Instamart": "Swiggy Instamart",
@@ -73,91 +71,6 @@
         "units": "qty_sold",
         "grossValue": "Invoice value",
         "netSales": "Final Net"
-      }
-    },
-    {
-      "id": "insta-inventory",
-      "tab": "Insta-Inv",
-      "kind": "inventory",
-      "headerRow": 1,
-      "platform": "Swiggy Instamart",
-      "dateFormat": "day-first",
-      "mapping": {
-        "productCode": "SkuCode",
-        "productName": "SkuDescription",
-        "snapshotDate": "Date",
-        "city": "City",
-        "warehouse": "FacilityName",
-        "category": "BusinessCategory",
-        "onHand": "WarehouseQtyAvailable",
-        "inTransit": "OpenPoQuantity",
-        "inventoryValue": "Stock Value ₹",
-        "gemCostValue": "Cost of Gem Value",
-        "daysOnHand": "DaysOnHand",
-        "tonnageQtyR": "QTY",
-        "tonnageQtyU": "Box Count"
-      }
-    },
-    {
-      "id": "blinkit-inventory",
-      "tab": "Blinkit-Inv",
-      "kind": "inventory",
-      "headerRow": 1,
-      "platform": "Blinkit",
-      "dateFormat": "month-first",
-      "mapping": {
-        "productCode": "item_id",
-        "productName": "item_name",
-        "snapshotDate": "created_at",
-        "city": "City",
-        "warehouse": "backend_facility_name",
-        "onHand": "frontend_inv_qty",
-        "backendOnHand": "backend_inv_qty",
-        "tonnageQtyR": "QTY",
-        "tonnageQtyU": "Box Count",
-        "gemCostValue": "Total Value ₹",
-        "inventoryValue": "Frontend Value ₹"
-      }
-    },
-    {
-      "id": "amazon-inventory",
-      "tab": "Amazon Vendor-Inv",
-      "kind": "inventory",
-      "headerRow": 1,
-      "platform": "Amazon Vendor",
-      "dateFormat": "month-first",
-      "mapping": {
-        "productCode": "ASIN",
-        "productName": "Product Title",
-        "snapshotDate": "Date",
-        "onHand": "Sellable On Hand Units",
-        "unsellable": "Unsellable On-Hand Units",
-        "aged90": "Aged 90+ Days Sellable Units",
-        "tonnageQtyR": "QTY",
-        "tonnageQtyU": "Box Count",
-        "gemCostValue": "Sellable On-Hand Inventory",
-        "inTransit": "Open Purchase Order Quantity",
-        "inventoryValue": "Sellable On-Hand Inventory"
-      }
-    },
-    {
-      "id": "master-po",
-      "tab": "Master PO_Data",
-      "kind": "purchase-orders",
-      "headerRow": 1,
-      "platform": "",
-      "dateFormat": "month-first",
-      "mapping": {
-        "productName": "Product",
-        "date": "PO Released Date(MM-DD-YYYY)",
-        "platform": "Platform",
-        "city": "City ",
-        "poId": "PO Number",
-        "status": "Status",
-        "poUnits": "PO Qty",
-        "deliveredUnits": "Delivered QTY",
-        "unitCost": "Unit Cost",
-        "poValue": "PO Value with Tax"
       }
     }
   ]
