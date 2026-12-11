@@ -11,14 +11,13 @@ import {
   calculateQCommerceDashboard,
   normalizeCompetitorSource,
   normalizeInventorySource,
-  normalizeMasterPoRows,
   normalizeParitySource,
   normalizeSalesSource,
 } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
-const SETTINGS_KEY = 'arra_sales_raw_settings_v4'
-const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v3'
+const SETTINGS_KEY = 'arra_sales_raw_settings_v5'
+const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v4'
 
 const CITY_LINE_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#f87171', '#a855f7', '#ec4899']
 
@@ -174,24 +173,13 @@ export default function SalesRawAnalytics() {
   useEffect(() => { refresh() }, [refresh])
 
   const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], masterPoRows: [], competitors: [], parity: [], health: [] }
-    let masterPoCatalog = null
+    const data = { sales: [], inventory: [], competitors: [], parity: [], health: [] }
     for (const source of config.sources) {
       const result = rawSources.find(row => row.id === source.id)
       if (!result) continue
       const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
       const mapping = source.mapping || {}
-      if (source.kind === 'master_po') {
-        masterPoCatalog = normalizeMasterPoRows(result.rows, mapping, options)
-        data.masterPoRows = masterPoCatalog.rows
-        data.health.push({
-          source,
-          ...result,
-          rawCount: result.rows.length,
-          accepted: masterPoCatalog.rows.length,
-          latestDate: `${masterPoCatalog.specsBySig.size} products mapped`,
-        })
-      } else if (source.kind === 'competitor') {
+      if (source.kind === 'competitor') {
         const normalized = normalizeCompetitorSource(source, result.rows, mapping)
         data.competitors.push(...normalized.rows)
         data.health.push({
@@ -232,7 +220,7 @@ export default function SalesRawAnalytics() {
         })
       }
     }
-    return { ...data, masterPoCatalog }
+    return data
   }, [config, rawSources])
 
   const dateBounds = useMemo(() => {
@@ -262,7 +250,6 @@ export default function SalesRawAnalytics() {
   const dashboard = useMemo(() => calculateQCommerceDashboard({
     sales: sourceData.sales,
     inventory: sourceData.inventory,
-    masterPoCatalog: sourceData.masterPoCatalog,
     competitors: sourceData.competitors,
     parity: sourceData.parity,
     from: effectiveRange.from,
@@ -385,7 +372,8 @@ export default function SalesRawAnalytics() {
     },
     { key: 'grossSales', label: 'GMV', align: 'right', accessor: r => r.grossSales, render: r => currency(r.grossSales) },
     { key: 'netRevenue', label: 'Net Revenue', align: 'right', accessor: r => r.netRevenue, render: r => <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</span> },
-    { key: 'invoiceCostTotal', label: 'PO Invoice Cost', align: 'right', accessor: r => r.invoiceCostTotal, render: r => r.hasInvoiceCost ? currency(r.invoiceCostTotal) : '—' },
+    { key: 'invoiceCostTotal', label: 'Invoice Cost', align: 'right', accessor: r => r.invoiceCostTotal, render: r => r.hasInvoiceCost ? currency(r.invoiceCostTotal) : '—' },
+    { key: 'purchaseCostTotal', label: 'GEM / Purchase Cost', align: 'right', accessor: r => r.purchaseCostTotal, render: r => r.purchaseCostTotal > 0 ? currency(r.purchaseCostTotal) : '—' },
     {
       key: 'netVsInvoice',
       label: 'Net P&L vs Inv',
@@ -518,7 +506,7 @@ export default function SalesRawAnalytics() {
     },
     {
       key: 'netVsInvoice',
-      label: 'PO Cost & Net P&L',
+      label: 'Invoice Cost & Net P&L',
       align: 'right',
       accessor: r => r.netVsInvoice ?? -99999999,
       render: r => {
@@ -652,7 +640,7 @@ export default function SalesRawAnalytics() {
     },
     {
       key: 'invoiceCostTotal',
-      label: 'PO Invoice Cost',
+      label: 'Invoice Cost',
       align: 'right',
       accessor: r => r.invoiceCostTotal ?? -1,
       render: r => r.invoiceCostTotal == null
@@ -660,7 +648,11 @@ export default function SalesRawAnalytics() {
         : (
           <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             <div>{currency(r.invoiceCostTotal)}</div>
-            {r.invCostPerUnit != null && <div style={{ fontSize: 10, color: '#64748b' }}>{currency(r.invCostPerUnit)}/u</div>}
+            {r.invCostPerUnit != null && (
+              <div style={{ fontSize: 10, color: '#64748b' }}>
+                {currency(r.invCostPerUnit)}/u{r.purchCostPerUnit != null ? ` · GEM ${currency(r.purchCostPerUnit)}/u` : ''}
+              </div>
+            )}
           </div>
         ),
     },
@@ -905,25 +897,26 @@ export default function SalesRawAnalytics() {
         />
       </div>
 
-      {/* Master PO Invoice Cost, Derived Tonnage/Boxes & Loss Summary Strip */}
+      {/* Sheet Invoice Cost, GEM/Purchase Cost, Derived Tonnage/Boxes & Loss Summary Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
         <StatCard
-          label="Net vs Master PO Invoice Cost"
+          label="Net vs Sheet Invoice Cost"
           icon="🧾"
           color={netPnlColor}
           value={kpis.netVsInvoice != null ? `${kpis.netVsInvoice >= 0 ? '+' : ''}${currency(kpis.netVsInvoice)}` : '—'}
           valueColor={netPnlColor}
           change={kpis.invoiceCostTotal != null
-            ? `PO Invoice Cost: ${currency(kpis.invoiceCostTotal)} (${kpis.netVsInvoicePct >= 0 ? '+' : ''}${kpis.netVsInvoicePct?.toFixed(1)}%)`
-            : 'Matching against Master PO_Data…'}
+            ? `Invoice Cost: ${currency(kpis.invoiceCostTotal)} (${kpis.netVsInvoicePct >= 0 ? '+' : ''}${kpis.netVsInvoicePct?.toFixed(1)}%)`
+            : 'Loading sheet invoice cost…'}
           changeColor="#94a3b8"
           tooltip={kpis.invoiceCostTotal != null ? (
             <div style={{ minWidth: 240 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Master PO Economics</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Sales Sheet Cost Breakdown</div>
               <TooltipRow label="GMV" value={currency(kpis.grossSales)} />
               <TooltipRow label="Net Revenue" value={currency(kpis.netRevenue)} valueColor="#38bdf8" />
-              <TooltipRow label="PO Invoice Cost" value={currency(kpis.invoiceCostTotal)} />
-              {kpis.purchaseCostTotal != null && <TooltipRow label="PO Purchase Cost" value={currency(kpis.purchaseCostTotal)} />}
+              <TooltipRow label="Sheet Invoice Cost" value={currency(kpis.invoiceCostTotal)} />
+              {kpis.purchaseCostTotal != null && <TooltipRow label="GEM / Purchase Cost" value={currency(kpis.purchaseCostTotal)} />}
+              {kpis.netVsPurchase != null && <TooltipRow label="Net vs Purchase Cost" value={currency(kpis.netVsPurchase)} valueColor={kpis.netVsPurchase >= 0 ? '#4ade80' : '#f87171'} />}
               <TooltipRow label="GMV vs Invoice" value={currency(kpis.gmvVsInvoice)} valueColor={kpis.gmvVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
               <TooltipRow label="Net vs Invoice" value={currency(kpis.netVsInvoice)} valueColor={netPnlColor} />
             </div>
@@ -934,7 +927,7 @@ export default function SalesRawAnalytics() {
           icon="⚖️"
           color="#14b8a6"
           value={`${number(kpis.totalTonnageKg, 0)} KG`}
-          change={`${(kpis.totalTonnageKg / 1000).toFixed(2)} MT · ${number(kpis.totalBoxes, 0)} boxes (from PO specs)`}
+          change={`${(kpis.totalTonnageKg / 1000).toFixed(2)} MT · ${number(kpis.totalBoxes, 0)} boxes`}
         />
         <StatCard
           label="Loss SKUs & Sales Alerts"
@@ -1223,13 +1216,13 @@ export default function SalesRawAnalytics() {
         </section>
       </div>
 
-      {/* Platform-Wise Comparison vs Master PO Invoice Cost */}
+      {/* Platform-Wise Comparison vs Sheet Invoice & GEM Cost */}
       <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
           <div>
             <div className="orders-title">Platform-Wise Sales &amp; Margin Comparison</div>
             <div className="chart-period">
-              GMV, Net Revenue, Master PO Invoice Cost (by invoice date), derived Tonnage &amp; Boxes, and {dashboard.momentumLabel} momentum
+              GMV, Net Revenue, Sheet Invoice &amp; GEM/Purchase Cost, derived Tonnage &amp; Boxes, and {dashboard.momentumLabel} momentum
             </div>
           </div>
         </div>
@@ -1248,7 +1241,7 @@ export default function SalesRawAnalytics() {
           <div>
             <div className="orders-title">City-Wise Sales Growth, Offers/Discounts &amp; Competitor Cost Planner</div>
             <div className="chart-period">
-              City sales trend ({dashboard.momentumLabel}), loss-making city root causes, offer burn vs. competitor shelf prices, and max PO cost suggestions
+              City sales trend ({dashboard.momentumLabel}), loss-making city root causes, offer burn vs. competitor shelf prices, and max invoice cost suggestions
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1358,7 +1351,7 @@ export default function SalesRawAnalytics() {
           <div>
             <div className="orders-title">SKU-Level Action Grid &amp; Loss Fix Planner</div>
             <div className="chart-period">
-              Matched across Master PO_Data, Sales &amp; Inventory · Target price &amp; max invoice cost aim for +5% profit over invoice cost
+              Sales sheet costs, inventory &amp; DOI · Target price &amp; max invoice cost aim for +5% profit over sheet invoice cost
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

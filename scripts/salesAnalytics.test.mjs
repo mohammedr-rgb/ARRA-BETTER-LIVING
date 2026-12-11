@@ -8,7 +8,6 @@ import {
   normalizeCityName,
   normalizeCompetitorSource,
   normalizeInventorySource,
-  normalizeMasterPoRows,
   normalizeParitySource,
   normalizeSalesSource,
   salesDate,
@@ -148,45 +147,20 @@ test('matches mismatched product names across Master PO_Data and platform sales 
   assert.equal(can5LSig.signature, poCan5LSig.signature)
 })
 
-test('uses invoice-date-effective Master PO unit cost, derives tonnage/boxes, diagnoses loss, and flags drops', () => {
-  const catalog = normalizeMasterPoRows([
-    {
-      Platform: 'Swiggy',
-      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
-      'PO Qty': '100',
-      Tonnage: "91.0 KG'S",
-      'Box Count': '10',
-      MRP: '315',
-      'Unit Cost': '180',
-      'Purchase Cost': '160',
-      'Invoice Date (MM-DD-YYYY)': '10-15-2026',
-    },
-    {
-      Platform: 'Swiggy',
-      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
-      'PO Qty': '100',
-      Tonnage: "91.0 KG'S",
-      'Box Count': '10',
-      MRP: '315',
-      'Unit Cost': '215',
-      'Purchase Cost': '175',
-      'Invoice Date (MM-DD-YYYY)': '12-01-2026',
-    },
-  ], {}, { aliases: { Swiggy: 'Swiggy Instamart' } })
-
+test('uses sales sheet invoice cost and GEM/purchase cost, derives tonnage/boxes, diagnoses loss, and flags drops', () => {
   const dashboard = calculateQCommerceDashboard({
-    masterPoCatalog: catalog,
     from: '2026-12-01',
     to: '2026-12-07',
     sales: [
       // Previous week in Chennai (high volume -> drop alert in current week)
-      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-11-26', units: 40, grossValue: 12600, netSales: 10000, offerValue: 0 },
-      // Current week: sold at heavy loss vs Dec invoice cost ₹215/unit
-      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2600, netSales: 1600, offerValue: 600 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-11-26', units: 40, grossValue: 12600, netSales: 10000, invoiceCost: 7200, gemCost: 6400, purchaseCost: 6400, offerValue: 0 },
+      // Current week: sold at heavy loss vs sheet invoice cost ₹2150 (₹215/unit) and GEM cost ₹1750
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2600, netSales: 1600, invoiceCost: 2150, gemCost: 1750, purchaseCost: 1750, offerValue: 600 },
     ],
   })
 
   assert.equal(dashboard.kpis.invoiceCostTotal, 2150)
+  assert.equal(dashboard.kpis.purchaseCostTotal, 1750)
   assert.equal(dashboard.kpis.netVsInvoice, -550)
   assert.ok(Math.abs(dashboard.kpis.totalTonnageKg - 9.1) < 0.01)
   assert.equal(dashboard.kpis.totalBoxes, 1)
@@ -204,20 +178,7 @@ test('uses invoice-date-effective Master PO unit cost, derives tonnage/boxes, di
   assert.equal(diag.breakEvenPrice, 240)
 })
 
-test('analyzes loss-making cities with offers, competitor prices, and suggests max PO invoice cost', () => {
-  const catalog = normalizeMasterPoRows([
-    {
-      Platform: 'Swiggy',
-      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
-      'PO Qty': '100',
-      Tonnage: "91.0 KG'S",
-      'Box Count': '10',
-      MRP: '275',
-      'Unit Cost': '205',
-      'Invoice Date (MM-DD-YYYY)': '12-01-2026',
-    },
-  ], {}, { aliases: { Swiggy: 'Swiggy Instamart' } })
-
+test('analyzes loss-making cities with sheet invoice costs, offers, competitor prices, and suggests max invoice cost', () => {
   const competitors = normalizeCompetitorSource({ dateFormat: 'year-first' }, [
     { Date: '2026-12-07', City: 'CHENNAI', Product: 'Pouch 1 L', Brand: 'Gem', Price: '₹235' },
     { Date: '2026-12-07', City: 'CHENNAI', Product: 'Pouch 1 L', Brand: 'VVD', Price: '₹210' },
@@ -229,13 +190,12 @@ test('analyzes loss-making cities with offers, competitor prices, and suggests m
   ]).rows
 
   const dashboard = calculateQCommerceDashboard({
-    masterPoCatalog: catalog,
     competitors,
     parity,
     from: '2026-12-01',
     to: '2026-12-07',
     sales: [
-      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2750, netSales: 1700, offerValue: 550 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2750, netSales: 1700, invoiceCost: 2050, gemCost: 1780, purchaseCost: 1780, offerValue: 550 },
     ],
   })
 
@@ -250,6 +210,6 @@ test('analyzes loss-making cities with offers, competitor prices, and suggests m
   assert.ok(chennai.suggestedMaxInvoiceCost < 205)
   assert.ok(chennai.costReductionNeeded > 0)
   assert.match(chennai.cityRootCause, /VVD undercuts/i)
-  assert.match(chennai.citySuggestion, /PO Invoice Cost/i)
+  assert.match(chennai.citySuggestion, /Invoice Cost/i)
   assert.ok(dashboard.alerts.some(a => a.type === 'Loss-Making Cities'))
 })

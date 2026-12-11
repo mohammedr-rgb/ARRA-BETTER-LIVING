@@ -3,11 +3,10 @@ import {
   buildCityCompetitorProfile,
   diagnoseCityGrowthAndFix,
   diagnoseLossAndFix,
-  normalizeMasterPoRows,
-  resolveSalePoEconomics,
+  resolveSaleSheetEconomics,
 } from './masterPoAnalytics.js'
 
-export { normalizeAlias, normalizeMasterPoRows, salesDate, salesNumber }
+export { normalizeAlias, salesDate, salesNumber }
 
 export function normalizeSkuName(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
@@ -152,6 +151,8 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       units: salesNumber(raw[mapping.units]),
       grossValue: salesNumber(raw[mapping.grossValue]),
       invoiceValue: mapping.invoiceValue ? salesNumber(raw[mapping.invoiceValue]) : null,
+      invoiceCost: mapping.invoiceCost ? salesNumber(raw[mapping.invoiceCost]) : null,
+      invoiceUnitCost: mapping.invoiceUnitCost ? salesNumber(raw[mapping.invoiceUnitCost]) : null,
       netSales: netPrimary ?? netFallback,
       offerValue: mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null,
       gemCost: mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null,
@@ -392,7 +393,6 @@ function summarizeSalesSlice(rows) {
 export function calculateQCommerceDashboard({
   sales = [],
   inventory = [],
-  masterPoCatalog = null,
   competitors = [],
   parity = [],
   from = '',
@@ -534,7 +534,7 @@ export function calculateQCommerceDashboard({
     momentumPrevByCity.set(c, (momentumPrevByCity.get(c) || 0) + net)
   }
 
-  // Zone 2, 3, 4 & Platform/PO aggregation
+  // Zone 2, 3, 4 & Sheet Economics aggregation
   const dailyMap = new Map()
   const platformMap = new Map()
   const cityMap = new Map()
@@ -543,11 +543,12 @@ export function calculateQCommerceDashboard({
 
   let totalInvoiceCost = 0
   let totalPurchaseCost = 0
+  let totalGemCost = 0
   let invoiceCostUnits = 0
   let purchaseCostUnits = 0
+  let gemCostUnits = 0
   let totalTonnageKg = 0
   let totalBoxes = 0
-  let matchedPoRows = 0
 
   for (const row of filteredSales) {
     const gross = row.grossValue ?? row.netSales ?? 0
@@ -556,10 +557,10 @@ export function calculateQCommerceDashboard({
     const units = row.units ?? 0
     const offer = row.offerValue != null ? row.offerValue : (row.invoiceValue != null ? Math.max(0, gross - row.invoiceValue) : 0)
 
-    const econ = resolveSalePoEconomics(row, masterPoCatalog)
-    if (econ.matchedToPo) matchedPoRows++
+    const econ = resolveSaleSheetEconomics(row)
     const rowInvCost = econ.invoiceCostTotal ?? 0
     const rowPurchCost = econ.purchaseCostTotal ?? 0
+    const rowGemCost = econ.gemCostTotal ?? 0
     if (econ.invoiceCostTotal != null) {
       totalInvoiceCost += econ.invoiceCostTotal
       invoiceCostUnits += units
@@ -567,6 +568,10 @@ export function calculateQCommerceDashboard({
     if (econ.purchaseCostTotal != null) {
       totalPurchaseCost += econ.purchaseCostTotal
       purchaseCostUnits += units
+    }
+    if (econ.gemCostTotal != null) {
+      totalGemCost += econ.gemCostTotal
+      gemCostUnits += units
     }
     totalTonnageKg += econ.derivedTonnageKg
     totalBoxes += econ.derivedBoxes
@@ -640,6 +645,7 @@ export function calculateQCommerceDashboard({
       pAgg.hasInvoiceCost = true
     }
     if (econ.purchaseCostTotal != null) pAgg.purchaseCostTotal += rowPurchCost
+    if (econ.gemCostTotal != null) pAgg.gemCostTotal = (pAgg.gemCostTotal || 0) + rowGemCost
     pAgg.unitsSold += units
     pAgg.orders += orders
     pAgg.tonnageKg += econ.derivedTonnageKg
@@ -722,7 +728,6 @@ export function calculateQCommerceDashboard({
         productName: row.productName,
         canonicalName: econ.canonicalName,
         signature: econ.signature,
-        matchedToPo: econ.matchedToPo,
         category: row.category,
         unitsSold: 0,
         grossSales: 0,
@@ -733,9 +738,11 @@ export function calculateQCommerceDashboard({
         invoiceCostUnits: 0,
         purchaseCostTotal: 0,
         purchaseCostUnits: 0,
+        gemCostTotal: 0,
+        gemCostUnits: 0,
         derivedTonnageKg: 0,
         derivedBoxes: 0,
-        poMrp: econ.poMrp,
+        poMrp: null,
       }
       skuMap.set(skuKey, sAgg)
     }
@@ -752,9 +759,12 @@ export function calculateQCommerceDashboard({
       sAgg.purchaseCostTotal += econ.purchaseCostTotal
       sAgg.purchaseCostUnits += units
     }
+    if (econ.gemCostTotal != null) {
+      sAgg.gemCostTotal += econ.gemCostTotal
+      sAgg.gemCostUnits += units
+    }
     sAgg.derivedTonnageKg += econ.derivedTonnageKg
     sAgg.derivedBoxes += econ.derivedBoxes
-    if (econ.poMrp && !sAgg.poMrp) sAgg.poMrp = econ.poMrp
   }
 
   // Ensure inventory-only SKUs (e.g. stocked out with 0 sales in period) also appear in Action Grid
@@ -768,7 +778,6 @@ export function calculateQCommerceDashboard({
         productName: inv.productName,
         canonicalName: inv.productName,
         signature: '',
-        matchedToPo: false,
         category: '',
         unitsSold: 0,
         grossSales: 0,
@@ -779,6 +788,8 @@ export function calculateQCommerceDashboard({
         invoiceCostUnits: 0,
         purchaseCostTotal: 0,
         purchaseCostUnits: 0,
+        gemCostTotal: 0,
+        gemCostUnits: 0,
         derivedTonnageKg: 0,
         derivedBoxes: 0,
         poMrp: null,
@@ -844,7 +855,7 @@ export function calculateQCommerceDashboard({
       focusReason = `${c.stockoutRate.toFixed(1)}% of nodes stocked out`
     } else if (c.netVsInvoice != null && c.netVsInvoice < 0) {
       focusStatus = 'Focus: Margin Loss'
-      focusReason = `Net below PO invoice cost by ₹${Math.round(Math.abs(c.netVsInvoice)).toLocaleString('en-IN')}`
+      focusReason = `Net below invoice cost by ₹${Math.round(Math.abs(c.netVsInvoice)).toLocaleString('en-IN')}`
     } else if (c.netRevenue >= medianCityRev && (c.cityGrowthPct == null || c.cityGrowthPct > -10)) {
       focusStatus = 'Performing'
       focusReason = c.cityGrowthPct != null && c.cityGrowthPct > 0
@@ -890,8 +901,11 @@ export function calculateQCommerceDashboard({
       netPerUnit: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
       invCostPerUnit: hasInvoiceCost && row.unitsSold > 0 ? row.invoiceCostTotal / row.unitsSold : null,
       purchCostPerUnit: row.purchaseCostUnits > 0 && row.unitsSold > 0 ? row.purchaseCostTotal / row.unitsSold : null,
+      gemCostPerUnit: row.gemCostUnits > 0 && row.unitsSold > 0 ? row.gemCostTotal / row.unitsSold : null,
       invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
       purchaseCostTotal: row.purchaseCostUnits > 0 ? row.purchaseCostTotal : null,
+      gemCostTotal: row.gemCostUnits > 0 ? row.gemCostTotal : null,
+      netVsPurchase: row.purchaseCostUnits > 0 ? row.netRevenue - row.purchaseCostTotal : null,
       ...diagnosis,
       dailyRunRate,
       currentStock,
@@ -938,7 +952,7 @@ export function calculateQCommerceDashboard({
       id: 'margin-loss',
       severity: 'danger',
       type: 'Invoice Cost Loss',
-      title: `${lossSkus.length} SKU-channel${lossSkus.length > 1 ? 's' : ''} losing ₹${Math.round(totalLossAmount).toLocaleString('en-IN')} vs PO Invoice Cost`,
+      title: `${lossSkus.length} SKU-channel${lossSkus.length > 1 ? 's' : ''} losing ₹${Math.round(totalLossAmount).toLocaleString('en-IN')} vs Sheet Invoice Cost`,
       detail: `Worst: ${worst.canonicalName} (${worst.platform}) — ${worst.lossRootCause}`,
     })
   }
@@ -971,14 +985,15 @@ export function calculateQCommerceDashboard({
     amazonSourceableOosPct,
     invoiceCostTotal: invoiceCostUnits > 0 ? totalInvoiceCost : null,
     purchaseCostTotal: purchaseCostUnits > 0 ? totalPurchaseCost : null,
+    gemCostTotal: gemCostUnits > 0 ? totalGemCost : null,
     netVsInvoice,
     netVsInvoicePct,
+    netVsPurchase: purchaseCostUnits > 0 ? currentSummary.netRevenue - totalPurchaseCost : null,
     gmvVsInvoice: invoiceCostUnits > 0 ? currentSummary.grossSales - totalInvoiceCost : null,
     totalTonnageKg,
     totalBoxes,
     lossSkuCount: lossSkus.length,
     totalLossAmount,
-    matchedPoRows,
     oosByPlatform: [...oosByPlatform.values()].map(p => ({
       ...p,
       stockoutRate: p.nodes > 0 ? (p.oosNodes / p.nodes) * 100 : 0,
@@ -1012,7 +1027,7 @@ export function calculateQCommerceDashboard({
       id: 'loss-cities',
       severity: 'danger',
       type: 'Loss-Making Cities',
-      title: `${lossCities.length} cit${lossCities.length > 1 ? 'ies' : 'y'} below PO Invoice Cost`,
+      title: `${lossCities.length} cit${lossCities.length > 1 ? 'ies' : 'y'} below Sheet Invoice Cost`,
       detail: `Worst: ${worstCity.city} (${Math.round(worstCity.netVsInvoice).toLocaleString('en-IN')}) — ${worstCity.cityRootCause}`,
     })
   }

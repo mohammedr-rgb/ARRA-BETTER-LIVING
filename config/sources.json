@@ -35,7 +35,8 @@
         "cluster": "postalCode",
         "units": "grossUnits",
         "grossValue": "grossSales",
-        "invoiceValue": "Invoice value",
+        "invoiceCost": "Invoice final",
+        "invoiceUnitCost": "Invoice value",
         "netSales": "Final net",
         "netSalesFallback": "netSales",
         "offerValue": "Offer Value",
@@ -62,10 +63,12 @@
         "storeId": "STORE_ID",
         "units": "UNITS_SOLD",
         "grossValue": "GMV",
-        "invoiceValue": "Inv Sold",
+        "invoiceCost": "Inv Sold",
+        "invoiceUnitCost": "Inv",
         "netSales": "Final Net",
         "offerValue": "Offer",
-        "gemCost": "Gem Sold"
+        "gemCost": "Gem Sold",
+        "purchaseCost": "Gem Sold"
       }
     },
     {
@@ -84,9 +87,11 @@
         "units": "qty_sold",
         "grossValue": "mrp",
         "invoiceValue": "Invoice value",
+        "invoiceCost": "Actual invoice",
         "netSales": "Final Net",
         "offerValue": "OFFER VALUE",
-        "gemCost": "Gem Sold"
+        "gemCost": "Gem Sold",
+        "purchaseCost": "PRD"
       }
     },
     {
@@ -143,26 +148,6 @@
         "oosPct": "Sourceable Product OOS %",
         "openPoQty": "Open Purchase Order Quantity",
         "unfilledUnits": "Unfilled Customer Ordered Units"
-      }
-    },
-    {
-      "id": "master-po",
-      "tab": "Master PO_Data",
-      "kind": "master_po",
-      "headerRow": 1,
-      "dateFormat": "month-first-auto",
-      "mapping": {
-        "platform": "Platform",
-        "productName": "Product",
-        "poQty": "PO Qty",
-        "tonnage": "Tonnage",
-        "boxCount": "Box Count",
-        "mrp": "MRP",
-        "unitCost": "Unit Cost",
-        "purchaseCost": "Purchase Cost",
-        "invoiceDate": "Invoice Date (MM-DD-YYYY)",
-        "poReleasedDate": "PO Released Date(MM-DD-YYYY)",
-        "city": "City"
       }
     },
     {

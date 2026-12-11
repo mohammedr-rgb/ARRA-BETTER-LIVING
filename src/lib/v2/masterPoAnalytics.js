@@ -1,5 +1,3 @@
-import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
-
 function cleanProductText(value) {
   return String(value || '')
     .replace(/Ã¢â‚¬â„¢|â€™|’/g, "'")
@@ -45,6 +43,15 @@ function detectPackForm(text, volumeMl, oil) {
   return 'bottle'
 }
 
+const PACK_SPEC_BY_ML = {
+  5000: { kgPerUnit: 4.55, unitsPerBox: 4 },
+  2000: { kgPerUnit: 1.82, unitsPerBox: 10 },
+  1000: { kgPerUnit: 0.91, unitsPerBox: 10 },
+  500: { kgPerUnit: 0.455, unitsPerBox: 20 },
+  250: { kgPerUnit: 0.2275, unitsPerBox: 24 },
+  200: { kgPerUnit: 0.182, unitsPerBox: 24 },
+}
+
 export function buildCanonicalProductSignature(name, variant = '') {
   const joined = cleanProductText(`${name || ''} ${variant || ''}`)
   const brand = detectBrand(joined)
@@ -61,159 +68,29 @@ export function buildCanonicalProductSignature(name, variant = '') {
   }
 }
 
-export function normalizeMasterPoRows(rows, mapping = {}, { aliases = {} } = {}) {
-  const specsMap = new Map()
-  const costsByPlatformSig = new Map()
-  const costsBySig = new Map()
-  const accepted = []
-
-  for (const raw of rows || []) {
-    const productName = String(raw[mapping.productName || 'Product'] ?? '').trim()
-    if (!productName || productName.toLowerCase() === 'product') continue
-    const platform = normalizeAlias(raw[mapping.platform || 'Platform'], aliases)
-    const sigInfo = buildCanonicalProductSignature(productName)
-    const sig = sigInfo.signature
-
-    const invoiceDate = salesDate(raw[mapping.invoiceDate || 'Invoice Date (MM-DD-YYYY)'], 'month-first-auto')
-    const poReleasedDate = salesDate(raw[mapping.poReleasedDate || 'PO Released Date(MM-DD-YYYY)'], 'month-first-auto')
-    const effectiveDate = invoiceDate || poReleasedDate || ''
-
-    const unitCost = salesNumber(raw[mapping.unitCost || 'Unit Cost'])
-    const purchaseCost = salesNumber(raw[mapping.purchaseCost || 'Purchase Cost'])
-    const mrp = salesNumber(raw[mapping.mrp || 'MRP'])
-    const poQty = salesNumber(raw[mapping.poQty || 'PO Qty'])
-    const tonnageKg = salesNumber(raw[mapping.tonnage || 'Tonnage'])
-    const boxCount = salesNumber(raw[mapping.boxCount || 'Box Count'])
-
-    const spec = specsMap.get(sig) || {
-      signature: sig,
-      canonicalName: productName,
-      volumeMl: sigInfo.volumeMl,
-      tonnageSum: 0,
-      tonnageQtySum: 0,
-      boxSum: 0,
-      boxQtySum: 0,
-      latestMrp: null,
-      latestPurchaseCost: null,
-      latestPurchaseDate: '',
-    }
-    if (poQty > 0 && tonnageKg > 0) {
-      spec.tonnageSum += tonnageKg
-      spec.tonnageQtySum += poQty
-    }
-    if (poQty > 0 && boxCount > 0) {
-      spec.boxSum += boxCount
-      spec.boxQtySum += poQty
-    }
-    if (mrp > 0) spec.latestMrp = mrp
-    if (purchaseCost > 0 && (!spec.latestPurchaseDate || effectiveDate >= spec.latestPurchaseDate)) {
-      spec.latestPurchaseCost = purchaseCost
-      spec.latestPurchaseDate = effectiveDate
-    }
-    specsMap.set(sig, spec)
-
-    if (unitCost > 0) {
-      const entry = {
-        date: effectiveDate,
-        hasInvoiceDate: Boolean(invoiceDate),
-        unitCost,
-        purchaseCost: purchaseCost > 0 ? purchaseCost : null,
-        mrp: mrp > 0 ? mrp : null,
-      }
-      if (platform) {
-        const key = `${platform}|${sig}`
-        if (!costsByPlatformSig.has(key)) costsByPlatformSig.set(key, [])
-        costsByPlatformSig.get(key).push(entry)
-      }
-      if (!costsBySig.has(sig)) costsBySig.set(sig, [])
-      costsBySig.get(sig).push(entry)
-    }
-
-    accepted.push({
-      platform,
-      productName,
-      signature: sig,
-      invoiceDate,
-      poReleasedDate,
-      unitCost,
-      purchaseCost,
-      mrp,
-      poQty,
-      tonnageKg,
-      boxCount,
-    })
-  }
-
-  const sortEntries = list => list.sort((a, b) => {
-    if (a.hasInvoiceDate !== b.hasInvoiceDate) return a.hasInvoiceDate ? -1 : 1
-    return (a.date || '').localeCompare(b.date || '')
-  })
-  for (const list of costsByPlatformSig.values()) sortEntries(list)
-  for (const list of costsBySig.values()) sortEntries(list)
-
-  const specsBySig = new Map()
-  for (const [sig, spec] of specsMap.entries()) {
-    const derivedKgPerUnit = spec.tonnageQtySum > 0
-      ? spec.tonnageSum / spec.tonnageQtySum
-      : (spec.volumeMl > 0 ? (spec.volumeMl * 0.91) / 1000 : 0)
-    const derivedUnitsPerBox = spec.boxSum > 0 ? spec.boxQtySum / spec.boxSum : null
-    specsBySig.set(sig, {
-      signature: sig,
-      canonicalName: spec.canonicalName,
-      kgPerUnit: derivedKgPerUnit,
-      unitsPerBox: derivedUnitsPerBox,
-      latestMrp: spec.latestMrp,
-      latestPurchaseCost: spec.latestPurchaseCost,
-    })
-  }
-
-  return { rows: accepted, specsBySig, costsByPlatformSig, costsBySig }
-}
-
-function pickDateEffectiveCost(entries, saleDate) {
-  if (!entries?.length) return null
-  const invoiced = entries.filter(e => e.hasInvoiceDate && e.date)
-  const pool = invoiced.length ? invoiced : entries
-  if (!saleDate) return pool[pool.length - 1]
-  let match = null
-  for (const entry of pool) {
-    if (!entry.date || entry.date <= saleDate) match = entry
-    else break
-  }
-  return match || pool[0]
-}
-
-export function resolveSalePoEconomics(sale, masterPoCatalog) {
+export function resolveSaleSheetEconomics(sale) {
   const sigInfo = buildCanonicalProductSignature(sale.productName, sale.variant)
-  const sig = sigInfo.signature
-  const spec = masterPoCatalog?.specsBySig?.get(sig) || null
-  const platEntries = masterPoCatalog?.costsByPlatformSig?.get(`${sale.platform}|${sig}`)
-  const globalEntries = masterPoCatalog?.costsBySig?.get(sig)
-  const costEntry = pickDateEffectiveCost(platEntries, sale.date) || pickDateEffectiveCost(globalEntries, sale.date)
-
   const units = sale.units ?? 0
-  const fallbackUnitInvoice = units > 0 && sale.invoiceValue != null ? sale.invoiceValue / units : null
-  const poInvoiceUnitCost = costEntry?.unitCost ?? fallbackUnitInvoice
-  const poPurchaseUnitCost = costEntry?.purchaseCost ?? spec?.latestPurchaseCost
-    ?? (units > 0 && sale.purchaseCost != null ? sale.purchaseCost / units : null)
-    ?? (units > 0 && sale.gemCost != null ? sale.gemCost / units : null)
+  const invoiceCostTotal = sale.invoiceCost != null
+    ? sale.invoiceCost
+    : (sale.invoiceUnitCost != null && units > 0 ? sale.invoiceUnitCost * units : null)
+  const gemCostTotal = sale.gemCost ?? sale.purchaseCost ?? null
+  const purchaseCostTotal = sale.purchaseCost ?? sale.gemCost ?? null
 
-  const kgPerUnit = spec?.kgPerUnit ?? (sigInfo.volumeMl > 0 ? (sigInfo.volumeMl * 0.91) / 1000 : 0)
-  const unitsPerBox = spec?.unitsPerBox ?? (sigInfo.volumeMl === 5000 ? 4 : sigInfo.volumeMl === 200 ? 24 : sigInfo.volumeMl === 500 ? 20 : 10)
+  const spec = PACK_SPEC_BY_ML[sigInfo.volumeMl] || null
+  const kgPerUnit = spec ? spec.kgPerUnit : (sigInfo.volumeMl > 0 ? (sigInfo.volumeMl * 0.91) / 1000 : 0)
+  const unitsPerBox = spec ? spec.unitsPerBox : 10
 
   return {
-    signature: sig,
-    canonicalName: spec?.canonicalName || sale.productName,
-    matchedToPo: Boolean(spec || costEntry),
-    poInvoiceUnitCost,
-    poPurchaseUnitCost,
-    poMrp: costEntry?.mrp ?? spec?.latestMrp ?? null,
+    signature: sigInfo.signature,
+    canonicalName: sale.variant ? `${sale.productName} (${sale.variant})` : sale.productName,
     kgPerUnit,
     unitsPerBox,
     derivedTonnageKg: units * kgPerUnit,
     derivedBoxes: unitsPerBox > 0 ? units / unitsPerBox : 0,
-    invoiceCostTotal: poInvoiceUnitCost != null ? units * poInvoiceUnitCost : null,
-    purchaseCostTotal: poPurchaseUnitCost != null ? units * poPurchaseUnitCost : null,
+    invoiceCostTotal,
+    gemCostTotal,
+    purchaseCostTotal,
   }
 }
 
@@ -417,7 +294,6 @@ export function diagnoseCityGrowthAndFix(cityRow, compProfile = null, momentumLa
     ? ((gemBenchPrice - compLowestPrice) / compLowestPrice) * 100
     : null
 
-  // Max offer % of GMV that keeps net margin >= +5% over PO invoice cost
   let suggestedOfferCapPct = null
   if (gross > 0 && invCostTotal != null) {
     const platformTake = Math.max(0, gross - net - offerTotal)
@@ -425,7 +301,6 @@ export function diagnoseCityGrowthAndFix(cityRow, compProfile = null, momentumLa
     suggestedOfferCapPct = Math.max(0, Math.min(40, (headroom / gross) * 100))
   }
 
-  // Competitive target price & max landed PO invoice cost/unit (to stay competitive + earn +5% margin)
   let suggestedTargetPrice = null
   if (isLossCity && invCostPerUnit != null && retentionRatio > 0) {
     suggestedTargetPrice = Math.ceil((invCostPerUnit * 1.05) / retentionRatio)
@@ -454,21 +329,21 @@ export function diagnoseCityGrowthAndFix(cityRow, compProfile = null, momentumLa
     const lossRs = Math.round(Math.abs(netVsInvoice)).toLocaleString('en-IN')
     if (compLowestPrice > 0 && gemBenchPrice > compLowestPrice * 1.03) {
       cityRootCause = `${compLowestBrand} undercuts at ₹${Math.round(compLowestPrice)} vs Gem ₹${Math.round(gemBenchPrice)} (+${compPriceGapPct.toFixed(1)}% gap), forcing ${offerPctOfGmv.toFixed(1)}% offer burn → ₹${lossRs} loss`
-      citySuggestion = `Target shelf price ₹${Math.round(compLowestPrice)} with offers ≤ ${capText}; cut PO Invoice Cost to ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u${costReductionNeeded > 0 ? ` (-₹${costReductionNeeded.toFixed(0)}/u)` : ''}`
+      citySuggestion = `Target shelf price ₹${Math.round(compLowestPrice)} with offers ≤ ${capText}; cut Invoice Cost to ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u${costReductionNeeded > 0 ? ` (-₹${costReductionNeeded.toFixed(0)}/u)` : ''}`
     } else if (offerPctOfGmv >= 12 || totalDeductionPct >= 30) {
       cityRootCause = `Heavy promo & fee burn (${offerPctOfGmv.toFixed(1)}% offer, ${totalDeductionPct.toFixed(1)}% total deduction) pulls net below invoice cost by ₹${lossRs}`
       citySuggestion = compLowestPrice > 0 && gemBenchPrice < compLowestPrice
         ? `Gem is ₹${Math.round(compLowestPrice - gemBenchPrice)} cheaper than ${compLowestBrand}; lift avg price toward ₹${Math.min(suggestedTargetPrice || compLowestPrice, Math.round(compLowestPrice))} & cap offers at ${capText}`
         : `Cap offers at ${capText} (target price ₹${suggestedTargetPrice ?? '—'}/u) or lower Invoice Cost to ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u`
     } else {
-      cityRootCause = `PO invoice cost (₹${invCostPerUnit?.toFixed(0) ?? '—'}/u) exceeds net realization (₹${netPerUnit?.toFixed(0) ?? '—'}/u) → ₹${lossRs} loss`
-      citySuggestion = `Reduce landed PO Invoice Cost to ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u or lift selling price to ₹${suggestedTargetPrice ?? '—'}/u`
+      cityRootCause = `Invoice cost (₹${invCostPerUnit?.toFixed(0) ?? '—'}/u) exceeds net realization (₹${netPerUnit?.toFixed(0) ?? '—'}/u) → ₹${lossRs} loss`
+      citySuggestion = `Reduce Invoice Cost to ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u or lift selling price to ₹${suggestedTargetPrice ?? '—'}/u`
     }
   } else if (cityRow.focusStatus === 'Focus: Sales Drop') {
     const dropPct = Math.abs(cityRow.cityGrowthPct || 0).toFixed(1)
     if ((cityRow.stockoutRate != null && cityRow.stockoutRate >= 20) || (compProfile?.instaOosCount || 0) > 0) {
       cityRootCause = `-${dropPct}% drop (${momentumLabel}) linked to stockouts (${cityRow.stockoutRate != null ? cityRow.stockoutRate.toFixed(0) + '% node OOS' : `${compProfile.instaOosCount} Instamart OOS`})`
-      citySuggestion = `Expedite replenishment POs for OOS nodes; keep offers ≤ ${capText}`
+      citySuggestion = `Expedite replenishment for OOS nodes; keep offers ≤ ${capText}`
     } else if (compLowestPrice > 0 && gemBenchPrice > compLowestPrice * 1.03) {
       cityRootCause = `-${dropPct}% drop; ${compLowestBrand} cheaper at ₹${Math.round(compLowestPrice)} vs Gem ₹${Math.round(gemBenchPrice)}`
       citySuggestion = `Run targeted discount up to ${capText} to match ₹${Math.round(compLowestPrice)}; hold Invoice Cost ≤ ₹${suggestedMaxInvoiceCost ?? '—'}/u`
@@ -478,7 +353,7 @@ export function diagnoseCityGrowthAndFix(cityRow, compProfile = null, momentumLa
     }
   } else if (cityRow.focusStatus === 'Focus: Stockouts') {
     cityRootCause = `${cityRow.stockoutRate?.toFixed(1)}% dark-store/warehouse nodes at 0 stock`
-    citySuggestion = `Rebalance stock & increase PO allocation; hold promos at ${offerPctOfGmv.toFixed(1)}%`
+    citySuggestion = `Rebalance stock & increase replenishment allocation; hold promos at ${offerPctOfGmv.toFixed(1)}%`
   } else if (cityRow.cityGrowthPct != null && cityRow.cityGrowthPct > 0) {
     cityRootCause = `Growing +${cityRow.cityGrowthPct.toFixed(1)}% (${momentumLabel}) with positive net margin`
     citySuggestion = compLowestPrice > 0 && gemBenchPrice < compLowestPrice * 0.95
