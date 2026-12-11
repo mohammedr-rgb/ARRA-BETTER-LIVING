@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import defaultConfig from '../../../config/sources.json'
 import { DataTable } from '../DataTable'
-import { StatCard } from '../ui'
-import { buildDemandAndInventoryPlan } from '../../lib/v2/demandPlanning'
+import { CSVButton, StatCard } from '../ui'
+import { buildDemandAndInventoryPlan, buildDetailedPlanCsvLines } from '../../lib/v2/demandPlanning'
 import { normalizeInventorySource, normalizeSalesSource } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
@@ -174,7 +174,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       label: 'Product / SKU',
       accessor: r => r.canonicalName,
       render: r => (
-        <div style={{ maxWidth: 260 }}>
+        <div style={{ maxWidth: 250 }}>
           <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName}>
             {r.canonicalName}
           </div>
@@ -185,32 +185,33 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       ),
     },
     {
-      key: 'w3Units',
-      label: '3-Month Sales Trend',
+      key: 'avgMonthlySalesQty',
+      label: 'Avg Monthly Sales (Qty & KG)',
       align: 'right',
-      accessor: r => r.w3Units,
+      accessor: r => r.avgMonthlySalesQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ color: '#cbd5e1', fontSize: 11 }}>
-            {number(r.w1Units)} → {number(r.w2Units)} → <strong style={{ color: '#f8fafc' }}>{number(r.w3Units)}</strong>
-          </div>
-          {r.trendPct != null && (
-            <div style={{ fontSize: 10, fontWeight: 700, color: r.trendPct >= 0 ? '#4ade80' : '#f87171' }}>
-              {r.trendPct >= 0 ? '▲' : '▼'} {Math.abs(r.trendPct).toFixed(1)}% vs prior 2m avg
-            </div>
-          )}
+          <div style={{ fontWeight: 700, color: '#4ade80' }}>{number(r.avgMonthlySalesQty, 0)} u/mo</div>
+          <div style={{ fontSize: 10, color: '#cbd5e1' }}>{number(r.avgMonthlySalesTonnageKg, 1)} KG/mo</div>
         </div>
       ),
     },
     {
       key: 'forecast30dDemand',
-      label: '30d Forecast & Run Rate',
+      label: '30d Forecast (Qty & KG)',
       align: 'right',
       accessor: r => r.forecast30dDemand,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           <div style={{ fontWeight: 700, color: '#38bdf8' }}>{number(r.forecast30dDemand)} u</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>{number(r.dailyRunRate, 1)} u/day</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            {number(r.forecastTonnageKg, 1)} KG
+            {r.trendPct != null && (
+              <span style={{ marginLeft: 5, fontWeight: 700, color: r.trendPct >= 0 ? '#4ade80' : '#f87171' }}>
+                ({r.trendPct >= 0 ? '▲' : '▼'}{Math.abs(r.trendPct).toFixed(0)}%)
+              </span>
+            )}
+          </div>
         </div>
       ),
     },
@@ -221,7 +222,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       accessor: r => r.stockHoldQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: r.stockHoldQty === 0 ? '#f87171' : '#f1f5f9' }}>{number(r.stockHoldQty)}</div>
+          <div style={{ fontWeight: 700, color: r.stockHoldQty === 0 ? '#f87171' : '#f1f5f9' }}>{number(r.stockHoldQty)} u</div>
           <div style={{ fontSize: 10, color: r.daysOnStockHold != null && r.daysOnStockHold < 14 ? '#facc15' : '#64748b' }}>
             {r.daysOnStockHold != null ? `${r.daysOnStockHold.toFixed(1)}d hold` : '—'}
           </div>
@@ -235,7 +236,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       accessor: r => r.openPoQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ color: '#cbd5e1', fontWeight: 600 }}>In: {number(r.incomingPoQty)}</div>
+          <div style={{ color: '#cbd5e1', fontWeight: 600 }}>In: {number(r.incomingPoQty)} u</div>
           {r.noStockBacklogQty > 0 ? (
             <div style={{ fontSize: 10, color: '#f87171', fontWeight: 700 }}>No Stock: {number(r.noStockBacklogQty)}</div>
           ) : (
@@ -245,32 +246,26 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       ),
     },
     {
-      key: 'netPosition',
-      label: 'Net Position',
-      align: 'right',
-      accessor: r => r.netPosition,
-      render: r => <span style={{ color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>{number(r.netPosition)}</span>,
-    },
-    {
       key: 'planQty',
       label: `Production Plan (${targetCoverDays}d Cover)`,
       align: 'right',
       accessor: r => r.planQty,
-      render: r => (
-        <span style={{ fontWeight: 800, fontSize: 13, color: r.planQty > 0 ? '#3b82f6' : '#64748b', fontVariantNumeric: 'tabular-nums' }}>
-          {number(r.planQty)}
-        </span>
-      ),
-    },
-    {
-      key: 'planTonnageKg',
-      label: 'Plan Boxes & Tonnage',
-      align: 'right',
-      accessor: r => r.planTonnageKg,
       render: r => r.planQty > 0 ? (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ color: '#f1f5f9', fontWeight: 600 }}>{number(r.planBoxes)} boxes</div>
-          <div style={{ fontSize: 10, color: '#eab308' }}>{number(r.planTonnageKg, 1)} KG</div>
+          <div style={{ fontWeight: 800, fontSize: 13, color: '#3b82f6' }}>{number(r.planQty)} u</div>
+          <div style={{ fontSize: 10, color: '#eab308' }}>{number(r.planBoxes)} boxes · {number(r.planTonnageKg, 1)} KG</div>
+        </div>
+      ) : <span style={{ color: '#64748b' }}>0</span>,
+    },
+    {
+      key: 'normalBoxCount',
+      label: 'Box Split (Normal / White)',
+      align: 'right',
+      accessor: r => r.normalBoxCount + r.whiteBoxCount,
+      render: r => r.planQty > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 11 }}>
+          <div style={{ color: '#4ade80' }}>Normal: {number(r.normalBoxCount)}b ({number(r.normalBoxQty)}u)</div>
+          <div style={{ color: '#cbd5e1' }}>White: {number(r.whiteBoxCount)}b ({number(r.whiteBoxQty)}u)</div>
         </div>
       ) : '—',
     },
@@ -411,9 +406,9 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       <section className="recent-orders" style={{ padding: 20, marginBottom: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
-            <div className="orders-title">Demand Planning &amp; Production Plan</div>
+            <div className="orders-title">Demand Planning &amp; Production Plan (Summary)</div>
             <div className="chart-period">
-              3-Month Sales Trend ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Inventory Hold (Insta, Blinkit, Amazon) · Open POs (Master PO &amp; Consultant Working)
+              3-Month Sales ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Inventory Hold · Open POs · Full city/platform details in ⬇ Download Plan
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -432,26 +427,32 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
               value={planSearch}
               onChange={e => setPlanSearch(e.target.value)}
               placeholder="Search SKU or platform…"
-              style={{ ...controlStyle, minWidth: 190 }}
+              style={{ ...controlStyle, minWidth: 180 }}
             />
             <button
               type="button"
               onClick={refresh}
               disabled={loading}
-              style={{ background: '#2563eb', border: 0, borderRadius: 8, padding: '7px 12px', color: '#fff', fontSize: 12, fontWeight: 700, cursor: loading ? 'wait' : 'pointer' }}
+              style={{ background: '#2563eb', border: 0, borderRadius: 8, padding: '8px 12px', color: '#fff', fontSize: 12, fontWeight: 700, cursor: loading ? 'wait' : 'pointer' }}
             >
               {loading ? 'Syncing…' : '↻ Sync Live Feeds'}
             </button>
+            <CSVButton
+              makeRows={() => buildDetailedPlanCsvLines(plan)}
+              filename="production_plan_detailed.csv"
+            >
+              ⬇ Download Plan
+            </CSVButton>
           </div>
         </div>
 
-        <div className="stats-grid" style={{ marginTop: 0, marginBottom: 14 }}>
+        <div className="stats-grid" style={{ marginTop: 0, marginBottom: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
           <StatCard
             label="Recommended Production Qty"
             icon="🏭"
             color="#3b82f6"
             value={number(plan.totals.planQty)}
-            change={`Against ${number(plan.totals.forecast30dDemand)} u 30d demand forecast`}
+            change={`Against ${number(plan.totals.forecast30dDemand)} u (${number(plan.totals.forecastTonnageKg, 0)} KG) 30d forecast`}
           />
           <StatCard
             label="Production Tonnage"
@@ -465,15 +466,56 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
             icon="📦"
             color="#a855f7"
             value={number(plan.totals.planBoxes)}
-            change="Derived from Master PO pack specs"
+            change={`Normal: ${number(plan.totals.normalBoxCount)} · White: ${number(plan.totals.whiteBoxCount)}`}
+          />
+          <StatCard
+            label="Avg Monthly Sales Qty"
+            icon="📈"
+            color="#22c55e"
+            value={number(plan.totals.avgMonthlySalesQty, 0)}
+            change={`${number(plan.totals.avgMonthlySalesTonnageKg, 0)} KG avg/mo (3-month avg)`}
+          />
+          <StatCard
+            label="Avg Monthly Sales Tonnage"
+            icon="⚖️"
+            color="#10b981"
+            value={`${number(plan.totals.avgMonthlySalesTonnageKg, 0)} KG`}
+            change={`${(plan.totals.avgMonthlySalesTonnageKg / 1000).toFixed(2)} MT avg monthly weight`}
           />
           <StatCard
             label="Stock Hold + Open POs"
             icon="🚚"
-            color="#22c55e"
+            color="#38bdf8"
             value={number(plan.totals.stockHoldQty + plan.totals.incomingPoQty)}
             change={`Hold: ${number(plan.totals.stockHoldQty)} · In-Transit/Open: ${number(plan.totals.incomingPoQty)}${plan.totals.noStockBacklogQty > 0 ? ` · Backlog: ${number(plan.totals.noStockBacklogQty)}` : ''}`}
           />
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          {plan.boxTypeSummary.map(bt => {
+            const color = bt.boxType === 'Normal Box' ? '#22c55e' : '#38bdf8'
+            return (
+              <span
+                key={bt.boxType}
+                title={bt.citiesRule}
+                style={{
+                  display: 'inline-block',
+                  padding: '5px 12px',
+                  borderRadius: 20,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background: `${color}1a`,
+                  color,
+                  border: `1px solid ${color}40`,
+                }}
+              >
+                {bt.boxType}: {number(bt.planBoxes)} boxes · {number(bt.planQty)} qty · {number(bt.planTonnageKg, 0)} KG
+                <span style={{ color: '#94a3b8', fontWeight: 500, marginLeft: 6 }}>
+                  ({bt.boxType === 'Normal Box' ? 'Chennai, Coimbatore, TN, Bangalore, Hyderabad' : 'Other Cities'})
+                </span>
+              </span>
+            )
+          })}
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>

@@ -3,15 +3,15 @@ import { num, uniqueByPO, sumField, csvEscape, parseMMDDDate, MONTH_NAMES } from
 import { TooltipRow, StatCard } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import { PONumberLink } from '../components/PONumberLink'
+import { boxTypeForLocation } from '../lib/v2/demandPlanning'
 
 function getBoxType(row) {
-  const platform = (row['Platform'] || '').trim().toLowerCase()
-  const city = (row['City'] || '').trim().toLowerCase()
-  if (platform === 'swiggy') {
-    if (city === 'chennai' || city === 'coimbatore') return 'Standard Box'
-    return 'White Box'
-  }
-  return 'Standard Box'
+  return boxTypeForLocation({
+    platform: row['Platform'] || '',
+    city: row['City'] ?? row['City '] ?? row['CITY'] ?? '',
+    state: row['State'] ?? '',
+    facilityName: row['FacilityName'] || '',
+  })
 }
 
 const PRIORITY_STYLE = {

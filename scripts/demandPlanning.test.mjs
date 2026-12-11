@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDemandAndInventoryPlan, normalizeMasterPoForPlanning } from '../src/lib/v2/demandPlanning.js'
+import {
+  boxTypeForLocation,
+  buildDemandAndInventoryPlan,
+  buildDetailedPlanCsvLines,
+  normalizeMasterPoForPlanning,
+} from '../src/lib/v2/demandPlanning.js'
 
 const ALIASES = {
   Swiggy: 'Swiggy Instamart',
@@ -82,14 +87,15 @@ test('computes 3-month trend demand forecast, net production plan, and platform 
       },
     ],
     salesRows: [
-      // Swiggy Pouch 1L growing: W1=200, W2=250, W3=300 -> weighted ~260 * trend boost
-      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', date: '2026-10-01', units: 200 },
-      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', date: '2026-11-01', units: 250 },
-      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', date: '2026-12-05', units: 300 },
-      // Blinkit Bottle 1L steady: W1=90, W2=90, W3=90
-      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", date: '2026-10-01', units: 90 },
-      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", date: '2026-11-01', units: 90 },
-      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", date: '2026-12-05', units: 90 },
+      // Swiggy Pouch 1L growing across Chennai (Normal Box) & Mumbai (White Box)
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', state: 'Tamil Nadu', date: '2026-10-01', units: 200 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Bangalore', state: 'Karnataka', date: '2026-11-01', units: 150 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Mumbai', state: 'Maharashtra', date: '2026-11-01', units: 100 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Hyderabad', state: 'Telangana', date: '2026-12-05', units: 300 },
+      // Blinkit Bottle 1L steady: W1=90, W2=90, W3=90 (Pune = White Box)
+      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Pune', state: 'Maharashtra', date: '2026-10-01', units: 90 },
+      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Pune', state: 'Maharashtra', date: '2026-11-01', units: 90 },
+      { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Pune', state: 'Maharashtra', date: '2026-12-05', units: 90 },
     ],
     inventoryRows: [
       { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", stockQty: 90 },
@@ -116,4 +122,32 @@ test('computes 3-month trend demand forecast, net production plan, and platform 
   assert.ok(plan.totals.planQty > 0)
   assert.ok(plan.totals.planBoxes > 0)
   assert.ok(plan.totals.planTonnageKg > 0)
+  assert.ok(plan.totals.avgMonthlySalesQty > 0)
+  assert.ok(plan.totals.avgMonthlySalesTonnageKg > 0)
+  assert.ok(plan.totals.normalBoxQty > 0)
+  assert.ok(plan.totals.whiteBoxQty > 0)
+  assert.equal(plan.totals.normalBoxQty + plan.totals.whiteBoxQty, plan.totals.planQty)
+  assert.ok(plan.detailedPlanRows.length >= 4)
+
+  const csvText = buildDetailedPlanCsvLines(plan).join('\n')
+  assert.match(csvText, /BOX TYPE SUMMARY/)
+  assert.match(csvText, /Normal Box/)
+  assert.match(csvText, /White Box/)
+  assert.match(csvText, /DETAILED PLATFORM, CITY & BOX TYPE BREAKDOWN/)
+  assert.match(csvText, /Avg Monthly Sales Tonnage \(KG\)/)
+})
+
+test('classifies Normal Box vs White Box uniformly across cities and Amazon Vendor', () => {
+  for (const platform of ['Swiggy', 'Swiggy Instamart', 'Amazon Vendor', 'Blinkit']) {
+    assert.equal(boxTypeForLocation({ platform, city: 'Chennai' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'COIMBATORE' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'BENGALURU ' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Bangalore' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Hyderabad' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Salem' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Kanchipuram', state: 'TAMIL NADU' }), 'Normal Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Mumbai', state: 'Maharashtra' }), 'White Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'GURGAON -HARYANA' }), 'White Box')
+    assert.equal(boxTypeForLocation({ platform, city: 'Kolkata' }), 'White Box')
+  }
 })
