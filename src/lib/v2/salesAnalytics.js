@@ -1,59 +1,7 @@
-export function salesNumber(value) {
-  if (value == null || String(value).trim() === '' || /^(-|na|n\/a)$/i.test(String(value).trim())) return null
-  const text = String(value).trim()
-  const negative = /^\(.*\)$/.test(text)
-  const cleaned = text.replace(/[₹%]/g, '').replace(/\b(?:rs|inr)\b\.?/gi, '').replace(/[(),\s]/g, '')
-  const parsed = Number(cleaned.replace(/[^0-9.+-]/g, ''))
-  return Number.isFinite(parsed) ? parsed * (negative ? -1 : 1) : null
-}
+import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
+import { diagnoseLossAndFix, normalizeMasterPoRows, resolveSalePoEconomics } from './masterPoAnalytics.js'
 
-export function salesDate(value, format = 'day-first') {
-  if (value == null || String(value).trim() === '') return null
-  if (typeof value === 'number' && value > 20000 && value < 80000) {
-    return new Date(Date.UTC(1899, 11, 30) + value * 86400000).toISOString().slice(0, 10)
-  }
-  const text = String(value).trim()
-  const serial = Number(text)
-  if (/^\d+(?:\.\d+)?$/.test(text) && serial > 20000 && serial < 80000) {
-    return new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10)
-  }
-  const iso = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
-  if (iso) return validDate(+iso[1], +iso[2], +iso[3])
-  const numeric = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/)
-  if (numeric) {
-    const a = +numeric[1], b = +numeric[2], year = +numeric[3] < 100 ? 2000 + +numeric[3] : +numeric[3]
-    if (format === 'month-first-auto') {
-      if (a > 12 && b <= 12) return validDate(year, b, a)
-      return validDate(year, a, b)
-    }
-    if (format === 'day-first-auto') {
-      if (b > 12 && a <= 12) return validDate(year, a, b)
-      return validDate(year, b, a)
-    }
-    return format === 'month-first' ? validDate(year, a, b) : validDate(year, b, a)
-  }
-  const namedParts = text.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})$/i)
-  if (namedParts) {
-    const month = new Date(`${namedParts[2]} 1, 2000`).getMonth() + 1
-    return validDate(Number(namedParts[3]), month, Number(namedParts[1]))
-  }
-  const parsedDate = new Date(text)
-  return Number.isNaN(parsedDate.getTime()) ? null : parsedDate.toISOString().slice(0, 10)
-}
-
-function validDate(year, month, day) {
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-    ? date.toISOString().slice(0, 10) : null
-}
-
-export function normalizeAlias(value, aliases = {}) {
-  const text = String(value || '').trim()
-  if (!text) return ''
-  const key = text.toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ')
-  const entry = Object.entries(aliases).find(([alias]) => alias.toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ') === key)
-  return entry?.[1] || text
-}
+export { normalizeAlias, normalizeMasterPoRows, salesDate, salesNumber }
 
 export function normalizeSkuName(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
@@ -137,6 +85,12 @@ function isTotalRow(row, mapping) {
   return !code && /^(grand\s+)?total(?:\s+sales)?$/i.test(name)
 }
 
+function validDate(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? date.toISOString().slice(0, 10) : null
+}
+
 function sourceDate(row, source, mapping) {
   if (mapping.date) return salesDate(row[mapping.date], source.dateFormat)
   if (mapping.dateDay && mapping.dateMonth && mapping.dateYear) {
@@ -179,6 +133,7 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       sku: internalSku(platform, code, name, skuMaster),
       itemCode: code,
       productName: name || code,
+      variant: mapping.variant ? String(raw[mapping.variant] ?? '').trim() : '',
       category: String(raw[mapping.category] ?? '').trim(),
       city,
       state: String(raw[mapping.state] ?? '').trim(),
@@ -189,6 +144,9 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       grossValue: salesNumber(raw[mapping.grossValue]),
       invoiceValue: mapping.invoiceValue ? salesNumber(raw[mapping.invoiceValue]) : null,
       netSales: netPrimary ?? netFallback,
+      offerValue: mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null,
+      gemCost: mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null,
+      purchaseCost: mapping.purchaseCost ? salesNumber(raw[mapping.purchaseCost]) : null,
     })
   }
   return { rows: accepted, rejected }
@@ -392,6 +350,7 @@ function summarizeSalesSlice(rows) {
 export function calculateQCommerceDashboard({
   sales = [],
   inventory = [],
+  masterPoCatalog = null,
   from = '',
   to = '',
   platform = 'All',
@@ -418,14 +377,25 @@ export function calculateQCommerceDashboard({
     && (!effectiveTo || row.date <= effectiveTo)
   )
 
-  // Previous equal-length window for delta badges
-  let prevSummary = null
+  // Previous equal-length window for period delta badges; fallback to trailing 7d vs prior 7d when viewing "All"
+  let prevRows = []
+  let momentumCurrentRows = filteredSales
+  let momentumPrevRows = []
+  let momentumLabel = 'vs preceding period'
   if (effectiveFrom && effectiveTo && (from || to)) {
     const prevTo = shiftIsoDate(effectiveFrom, -1)
     const prevFrom = shiftIsoDate(effectiveFrom, -activeDays)
-    const prevRows = baseSales.filter(row => row.date >= prevFrom && row.date <= prevTo)
-    if (prevRows.length > 0) prevSummary = summarizeSalesSlice(prevRows)
+    prevRows = baseSales.filter(row => row.date >= prevFrom && row.date <= prevTo)
+    momentumPrevRows = prevRows
+  } else if (effectiveTo && activeDays >= 14) {
+    const cur7From = shiftIsoDate(effectiveTo, -6)
+    const prev7To = shiftIsoDate(cur7From, -1)
+    const prev7From = shiftIsoDate(cur7From, -7)
+    momentumCurrentRows = baseSales.filter(row => row.date >= cur7From && row.date <= effectiveTo)
+    momentumPrevRows = baseSales.filter(row => row.date >= prev7From && row.date <= prev7To)
+    momentumLabel = 'last 7d vs prior 7d'
   }
+  const prevSummary = prevRows.length > 0 ? summarizeSalesSlice(prevRows) : null
 
   const currentSummary = summarizeSalesSlice(filteredSales)
 
@@ -504,45 +474,58 @@ export function calculateQCommerceDashboard({
     ? amazonOosValues.reduce((s, v) => s + v, 0) / amazonOosValues.length
     : null
 
-  const kpis = {
-    grossSales: currentSummary.grossSales,
-    netRevenue: currentSummary.netRevenue,
-    discountRate: currentSummary.grossSales > 0
-      ? ((currentSummary.grossSales - currentSummary.netRevenue) / currentSummary.grossSales) * 100
-      : null,
-    totalOrders: currentSummary.totalOrders,
-    totalUnits: currentSummary.totalUnits,
-    orderLines: currentSummary.orderLines,
-    aov: currentSummary.aov,
-    netAov: currentSummary.netAov,
-    stockoutRate,
-    stockedOutNodes,
-    totalInvNodes,
-    totalStockUnits,
-    amazonSourceableOosPct,
-    oosByPlatform: [...oosByPlatform.values()].map(p => ({
-      ...p,
-      stockoutRate: p.nodes > 0 ? (p.oosNodes / p.nodes) * 100 : 0,
-    })),
-    deltas: prevSummary ? {
-      grossSales: pctDelta(currentSummary.grossSales, prevSummary.grossSales),
-      netRevenue: pctDelta(currentSummary.netRevenue, prevSummary.netRevenue),
-      totalOrders: pctDelta(currentSummary.totalOrders, prevSummary.totalOrders),
-      aov: pctDelta(currentSummary.aov, prevSummary.aov),
-    } : {},
+  // Momentum maps by platform & city for sales-drop alerts and city focus matrix
+  const momentumCurByPlat = new Map(), momentumPrevByPlat = new Map()
+  const momentumCurByCity = new Map(), momentumPrevByCity = new Map()
+  for (const row of momentumCurrentRows) {
+    const net = row.netSales ?? 0
+    momentumCurByPlat.set(row.platform, (momentumCurByPlat.get(row.platform) || 0) + net)
+    const c = row.city || 'Unspecified'
+    momentumCurByCity.set(c, (momentumCurByCity.get(c) || 0) + net)
+  }
+  for (const row of momentumPrevRows) {
+    const net = row.netSales ?? 0
+    momentumPrevByPlat.set(row.platform, (momentumPrevByPlat.get(row.platform) || 0) + net)
+    const c = row.city || 'Unspecified'
+    momentumPrevByCity.set(c, (momentumPrevByCity.get(c) || 0) + net)
   }
 
-  // Zone 2: Daily Trend by Platform (Blinkit vs Amazon Vendor vs Swiggy Instamart)
+  // Zone 2, 3, 4 & Platform/PO aggregation
   const dailyMap = new Map()
+  const platformMap = new Map()
   const cityMap = new Map()
   const clusterMap = new Map()
   const skuMap = new Map()
+
+  let totalInvoiceCost = 0
+  let totalPurchaseCost = 0
+  let invoiceCostUnits = 0
+  let purchaseCostUnits = 0
+  let totalTonnageKg = 0
+  let totalBoxes = 0
+  let matchedPoRows = 0
 
   for (const row of filteredSales) {
     const gross = row.grossValue ?? row.netSales ?? 0
     const net = row.netSales ?? 0
     const orders = row.orders != null ? row.orders : (row.units ?? 0)
     const units = row.units ?? 0
+    const offer = row.offerValue != null ? row.offerValue : (row.invoiceValue != null ? Math.max(0, gross - row.invoiceValue) : 0)
+
+    const econ = resolveSalePoEconomics(row, masterPoCatalog)
+    if (econ.matchedToPo) matchedPoRows++
+    const rowInvCost = econ.invoiceCostTotal ?? 0
+    const rowPurchCost = econ.purchaseCostTotal ?? 0
+    if (econ.invoiceCostTotal != null) {
+      totalInvoiceCost += econ.invoiceCostTotal
+      invoiceCostUnits += units
+    }
+    if (econ.purchaseCostTotal != null) {
+      totalPurchaseCost += econ.purchaseCostTotal
+      purchaseCostUnits += units
+    }
+    totalTonnageKg += econ.derivedTonnageKg
+    totalBoxes += econ.derivedBoxes
 
     // Daily bucket
     let day = dailyMap.get(row.date)
@@ -563,9 +546,13 @@ export function calculateQCommerceDashboard({
         BlinkitOrders: 0,
         'Amazon VendorOrders': 0,
         'Swiggy InstamartOrders': 0,
+        BlinkitTonnage: 0,
+        'Amazon VendorTonnage': 0,
+        'Swiggy InstamartTonnage': 0,
         totalNet: 0,
         totalGross: 0,
         totalOrders: 0,
+        totalTonnage: 0,
       }
       dailyMap.set(row.date, day)
     }
@@ -573,12 +560,47 @@ export function calculateQCommerceDashboard({
       day[row.platform] += net
       day[`${row.platform}Gmv`] += gross
       day[`${row.platform}Orders`] += orders
+      day[`${row.platform}Tonnage`] += econ.derivedTonnageKg
     } else {
       day[row.platform] = (day[row.platform] || 0) + net
     }
     day.totalNet += net
     day.totalGross += gross
     day.totalOrders += orders
+    day.totalTonnage += econ.derivedTonnageKg
+
+    // Platform bucket
+    let pAgg = platformMap.get(row.platform)
+    if (!pAgg) {
+      const pInv = oosByPlatform.get(row.platform)
+      pAgg = {
+        platform: row.platform,
+        grossSales: 0,
+        netRevenue: 0,
+        invoiceCostTotal: 0,
+        hasInvoiceCost: false,
+        purchaseCostTotal: 0,
+        unitsSold: 0,
+        orders: 0,
+        tonnageKg: 0,
+        boxes: 0,
+        cities: new Set(),
+        stockoutRate: pInv && pInv.nodes > 0 ? (pInv.oosNodes / pInv.nodes) * 100 : null,
+      }
+      platformMap.set(row.platform, pAgg)
+    }
+    pAgg.grossSales += gross
+    pAgg.netRevenue += net
+    if (econ.invoiceCostTotal != null) {
+      pAgg.invoiceCostTotal += rowInvCost
+      pAgg.hasInvoiceCost = true
+    }
+    if (econ.purchaseCostTotal != null) pAgg.purchaseCostTotal += rowPurchCost
+    pAgg.unitsSold += units
+    pAgg.orders += orders
+    pAgg.tonnageKg += econ.derivedTonnageKg
+    pAgg.boxes += econ.derivedBoxes
+    if (row.city) pAgg.cities.add(row.city)
 
     // City bucket
     const cityKey = row.city || 'Unspecified'
@@ -589,7 +611,11 @@ export function calculateQCommerceDashboard({
         city: cityKey,
         grossSales: 0,
         netRevenue: 0,
+        invoiceCostTotal: 0,
+        hasInvoiceCost: false,
         orders: 0,
+        tonnageKg: 0,
+        boxes: 0,
         clusters: new Set(),
         platforms: new Set(),
         currentStock: cInv?.stock ?? null,
@@ -600,11 +626,17 @@ export function calculateQCommerceDashboard({
     }
     cAgg.grossSales += gross
     cAgg.netRevenue += net
+    if (econ.invoiceCostTotal != null) {
+      cAgg.invoiceCostTotal += rowInvCost
+      cAgg.hasInvoiceCost = true
+    }
     cAgg.orders += orders
+    cAgg.tonnageKg += econ.derivedTonnageKg
+    cAgg.boxes += econ.derivedBoxes
     cAgg.platforms.add(row.platform)
     if (row.cluster) cAgg.clusters.add(row.cluster)
 
-    // Cluster / Dark-store bucket (prioritize dark-store clusters; group Amazon pincodes at city-node level)
+    // Cluster / Dark-store bucket
     const clusterKey = row.platform === 'Amazon Vendor'
       ? (row.city ? `${row.city} (Amazon Node)` : 'Amazon National')
       : (row.cluster || (row.city ? `${row.city} (City Pool)` : 'Unspecified'))
@@ -618,6 +650,7 @@ export function calculateQCommerceDashboard({
         grossSales: 0,
         netRevenue: 0,
         orders: 0,
+        tonnageKg: 0,
         currentStock: clInv?.stock ?? null,
         oosNodes: clInv?.oosNodes ?? 0,
       }
@@ -626,6 +659,7 @@ export function calculateQCommerceDashboard({
     clAgg.grossSales += gross
     clAgg.netRevenue += net
     clAgg.orders += orders
+    clAgg.tonnageKg += econ.derivedTonnageKg
 
     // SKU Action Grid bucket
     const skuKey = `${row.platform}|${row.sku}`
@@ -637,11 +671,22 @@ export function calculateQCommerceDashboard({
         sku: row.sku,
         itemCode: row.itemCode,
         productName: row.productName,
+        canonicalName: econ.canonicalName,
+        signature: econ.signature,
+        matchedToPo: econ.matchedToPo,
         category: row.category,
         unitsSold: 0,
         grossSales: 0,
         netRevenue: 0,
         orders: 0,
+        offerTotal: 0,
+        invoiceCostTotal: 0,
+        invoiceCostUnits: 0,
+        purchaseCostTotal: 0,
+        purchaseCostUnits: 0,
+        derivedTonnageKg: 0,
+        derivedBoxes: 0,
+        poMrp: econ.poMrp,
       }
       skuMap.set(skuKey, sAgg)
     }
@@ -649,6 +694,18 @@ export function calculateQCommerceDashboard({
     sAgg.grossSales += gross
     sAgg.netRevenue += net
     sAgg.orders += orders
+    sAgg.offerTotal += offer
+    if (econ.invoiceCostTotal != null) {
+      sAgg.invoiceCostTotal += econ.invoiceCostTotal
+      sAgg.invoiceCostUnits += units
+    }
+    if (econ.purchaseCostTotal != null) {
+      sAgg.purchaseCostTotal += econ.purchaseCostTotal
+      sAgg.purchaseCostUnits += units
+    }
+    sAgg.derivedTonnageKg += econ.derivedTonnageKg
+    sAgg.derivedBoxes += econ.derivedBoxes
+    if (econ.poMrp && !sAgg.poMrp) sAgg.poMrp = econ.poMrp
   }
 
   // Ensure inventory-only SKUs (e.g. stocked out with 0 sales in period) also appear in Action Grid
@@ -660,11 +717,22 @@ export function calculateQCommerceDashboard({
         sku: inv.sku,
         itemCode: inv.itemCode,
         productName: inv.productName,
+        canonicalName: inv.productName,
+        signature: '',
+        matchedToPo: false,
         category: '',
         unitsSold: 0,
         grossSales: 0,
         netRevenue: 0,
         orders: 0,
+        offerTotal: 0,
+        invoiceCostTotal: 0,
+        invoiceCostUnits: 0,
+        purchaseCostTotal: 0,
+        purchaseCostUnits: 0,
+        derivedTonnageKg: 0,
+        derivedBoxes: 0,
+        poMrp: null,
       })
     }
   }
@@ -678,14 +746,64 @@ export function calculateQCommerceDashboard({
     ? ((weekendAvgNet - weekdayAvgNet) / weekdayAvgNet) * 100
     : null
 
-  const geoByCity = [...cityMap.values()]
-    .map(c => ({
+  const platformComparison = [...platformMap.values()].map(p => {
+    const netVsInvoice = p.hasInvoiceCost ? p.netRevenue - p.invoiceCostTotal : null
+    const netVsInvoicePct = p.hasInvoiceCost && p.invoiceCostTotal > 0 ? (netVsInvoice / p.invoiceCostTotal) * 100 : null
+    const curM = momentumCurByPlat.get(p.platform) ?? 0
+    const prevM = momentumPrevByPlat.get(p.platform) ?? 0
+    const growthPct = momentumPrevRows.length > 0 && prevM > 0 ? pctDelta(curM, prevM) : null
+    return {
+      ...p,
+      cityCount: p.cities.size,
+      aov: p.orders > 0 ? p.grossSales / p.orders : null,
+      netVsInvoice,
+      netVsInvoicePct,
+      growthPct,
+    }
+  }).sort((a, b) => b.netRevenue - a.netRevenue)
+
+  const geoByCityRaw = [...cityMap.values()].map(c => {
+    const stockout = c.totalNodes > 0 ? (c.oosNodes / c.totalNodes) * 100 : null
+    const netVsInvoice = c.hasInvoiceCost ? c.netRevenue - c.invoiceCostTotal : null
+    const curM = momentumCurByCity.get(c.city) ?? 0
+    const prevM = momentumPrevByCity.get(c.city) ?? 0
+    const cityGrowthPct = momentumPrevRows.length > 0 && prevM > 0 ? pctDelta(curM, prevM) : null
+    return {
       ...c,
       clusterCount: c.clusters.size,
       platforms: [...c.platforms],
-      stockoutRate: c.totalNodes > 0 ? (c.oosNodes / c.totalNodes) * 100 : null,
-    }))
-    .sort((a, b) => b.netRevenue - a.netRevenue)
+      stockoutRate: stockout,
+      netVsInvoice,
+      netVsInvoicePct: c.hasInvoiceCost && c.invoiceCostTotal > 0 ? (netVsInvoice / c.invoiceCostTotal) * 100 : null,
+      prevNetRevenue: prevM || null,
+      cityGrowthPct,
+    }
+  }).sort((a, b) => b.netRevenue - a.netRevenue)
+
+  const medianCityRev = geoByCityRaw.length
+    ? geoByCityRaw[Math.floor(geoByCityRaw.length / 2)].netRevenue
+    : 0
+
+  const geoByCity = geoByCityRaw.map(c => {
+    let focusStatus = 'Watch'
+    let focusReason = 'Steady baseline'
+    if (c.cityGrowthPct != null && c.cityGrowthPct <= -15 && (c.prevNetRevenue || 0) >= 3000) {
+      focusStatus = 'Focus: Sales Drop'
+      focusReason = `Revenue dropped ${Math.abs(c.cityGrowthPct).toFixed(1)}% (${momentumLabel})`
+    } else if (c.stockoutRate != null && c.stockoutRate >= 25) {
+      focusStatus = 'Focus: Stockouts'
+      focusReason = `${c.stockoutRate.toFixed(1)}% of nodes stocked out`
+    } else if (c.netVsInvoice != null && c.netVsInvoice < 0) {
+      focusStatus = 'Focus: Margin Loss'
+      focusReason = `Net below PO invoice cost by ₹${Math.round(Math.abs(c.netVsInvoice)).toLocaleString('en-IN')}`
+    } else if (c.netRevenue >= medianCityRev && (c.cityGrowthPct == null || c.cityGrowthPct > -10)) {
+      focusStatus = 'Performing'
+      focusReason = c.cityGrowthPct != null && c.cityGrowthPct > 0
+        ? `Growing +${c.cityGrowthPct.toFixed(1)}% with healthy stock`
+        : 'High revenue contributor'
+    }
+    return { ...c, focusStatus, focusReason }
+  })
 
   const geoByCluster = [...clusterMap.values()].sort((a, b) => b.netRevenue - a.netRevenue)
 
@@ -706,9 +824,26 @@ export function calculateQCommerceDashboard({
     else if (effectiveDoi != null && effectiveDoi > 45) stockStatus = 'Overstock (>45d)'
     else if (currentStock != null) stockStatus = 'Healthy'
 
+    const hasInvoiceCost = row.invoiceCostUnits > 0
+    const diagnosis = diagnoseLossAndFix({
+      unitsSold: row.unitsSold,
+      grossSales: row.grossSales,
+      netRevenue: row.netRevenue,
+      invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
+      offerTotal: row.offerTotal,
+      poMrp: row.poMrp,
+    })
+
     return {
       ...row,
       asp: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
+      gmvPerUnit: row.unitsSold > 0 ? row.grossSales / row.unitsSold : null,
+      netPerUnit: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
+      invCostPerUnit: hasInvoiceCost && row.unitsSold > 0 ? row.invoiceCostTotal / row.unitsSold : null,
+      purchCostPerUnit: row.purchaseCostUnits > 0 && row.unitsSold > 0 ? row.purchaseCostTotal / row.unitsSold : null,
+      invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
+      purchaseCostTotal: row.purchaseCostUnits > 0 ? row.purchaseCostTotal : null,
+      ...diagnosis,
       dailyRunRate,
       currentStock,
       openPoQty: inv ? inv.openPoQty : null,
@@ -719,11 +854,102 @@ export function calculateQCommerceDashboard({
     }
   }).sort((a, b) => b.unitsSold - a.unitsSold || b.netRevenue - a.netRevenue)
 
+  const lossSkus = skuActionGrid.filter(s => s.isLoss).sort((a, b) => a.netVsInvoice - b.netVsInvoice)
+  const totalLossAmount = lossSkus.reduce((s, r) => s + Math.abs(r.netVsInvoice), 0)
+  const netVsInvoice = invoiceCostUnits > 0 ? currentSummary.netRevenue - totalInvoiceCost : null
+  const netVsInvoicePct = totalInvoiceCost > 0 ? (netVsInvoice / totalInvoiceCost) * 100 : null
+
+  const alerts = []
+  for (const p of platformComparison) {
+    if (p.growthPct != null && p.growthPct <= -10) {
+      alerts.push({
+        id: `drop-plat-${p.platform}`,
+        severity: p.growthPct <= -20 ? 'danger' : 'warn',
+        type: 'Platform Drop',
+        title: `${p.platform} down ${Math.abs(p.growthPct).toFixed(1)}% (${momentumLabel})`,
+        detail: `Current net ${Math.round(p.netRevenue).toLocaleString('en-IN')} · Stockout rate ${p.stockoutRate != null ? p.stockoutRate.toFixed(1) + '%' : '—'}`,
+      })
+    }
+  }
+  const droppingCities = geoByCity
+    .filter(c => c.cityGrowthPct != null && c.cityGrowthPct <= -15 && (c.prevNetRevenue || 0) >= 3000)
+    .slice(0, 3)
+  for (const c of droppingCities) {
+    alerts.push({
+      id: `drop-city-${c.city}`,
+      severity: c.cityGrowthPct <= -25 ? 'danger' : 'warn',
+      type: 'City Drop',
+      title: `${c.city} sales dropped ${Math.abs(c.cityGrowthPct).toFixed(1)}%`,
+      detail: `Focus needed · Stockout ${c.stockoutRate != null ? c.stockoutRate.toFixed(1) + '%' : '—'} · ${c.platforms.join(', ')}`,
+    })
+  }
+  if (lossSkus.length > 0) {
+    const worst = lossSkus[0]
+    alerts.push({
+      id: 'margin-loss',
+      severity: 'danger',
+      type: 'Invoice Cost Loss',
+      title: `${lossSkus.length} SKU-channel${lossSkus.length > 1 ? 's' : ''} losing ₹${Math.round(totalLossAmount).toLocaleString('en-IN')} vs PO Invoice Cost`,
+      detail: `Worst: ${worst.canonicalName} (${worst.platform}) — ${worst.lossRootCause}`,
+    })
+  }
+  const oosTopSkus = skuActionGrid.filter(s => s.stockStatus === 'Out of Stock' || s.stockStatus === 'Critical (<7d)')
+  if (oosTopSkus.length > 0) {
+    alerts.push({
+      id: 'stockout-risk',
+      severity: 'warn',
+      type: 'Stock Risk',
+      title: `${oosTopSkus.length} SKU-channel${oosTopSkus.length > 1 ? 's' : ''} Out of Stock or <7d DOI`,
+      detail: `Top impacted: ${oosTopSkus.slice(0, 2).map(s => `${s.canonicalName} (${s.platform})`).join(', ')}`,
+    })
+  }
+
+  const kpis = {
+    grossSales: currentSummary.grossSales,
+    netRevenue: currentSummary.netRevenue,
+    discountRate: currentSummary.grossSales > 0
+      ? ((currentSummary.grossSales - currentSummary.netRevenue) / currentSummary.grossSales) * 100
+      : null,
+    totalOrders: currentSummary.totalOrders,
+    totalUnits: currentSummary.totalUnits,
+    orderLines: currentSummary.orderLines,
+    aov: currentSummary.aov,
+    netAov: currentSummary.netAov,
+    stockoutRate,
+    stockedOutNodes,
+    totalInvNodes,
+    totalStockUnits,
+    amazonSourceableOosPct,
+    invoiceCostTotal: invoiceCostUnits > 0 ? totalInvoiceCost : null,
+    purchaseCostTotal: purchaseCostUnits > 0 ? totalPurchaseCost : null,
+    netVsInvoice,
+    netVsInvoicePct,
+    gmvVsInvoice: invoiceCostUnits > 0 ? currentSummary.grossSales - totalInvoiceCost : null,
+    totalTonnageKg,
+    totalBoxes,
+    lossSkuCount: lossSkus.length,
+    totalLossAmount,
+    matchedPoRows,
+    oosByPlatform: [...oosByPlatform.values()].map(p => ({
+      ...p,
+      stockoutRate: p.nodes > 0 ? (p.oosNodes / p.nodes) * 100 : 0,
+    })),
+    deltas: prevSummary ? {
+      grossSales: pctDelta(currentSummary.grossSales, prevSummary.grossSales),
+      netRevenue: pctDelta(currentSummary.netRevenue, prevSummary.netRevenue),
+      totalOrders: pctDelta(currentSummary.totalOrders, prevSummary.totalOrders),
+      aov: pctDelta(currentSummary.aov, prevSummary.aov),
+    } : {},
+  }
+
   return {
     effectiveFrom,
     effectiveTo,
     activeDays,
+    momentumLabel,
     kpis,
+    alerts,
+    platformComparison,
     dailyTrend,
     weekendAvgNet,
     weekdayAvgNet,
@@ -731,6 +957,7 @@ export function calculateQCommerceDashboard({
     geoByCity,
     geoByCluster,
     skuActionGrid,
+    lossSkus,
     filteredSales,
     filteredInventory,
   }

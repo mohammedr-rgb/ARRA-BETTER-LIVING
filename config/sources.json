@@ -10,6 +10,7 @@
     "Swiggy Instamart": "Swiggy Instamart",
     "Amazon": "Amazon Vendor",
     "Amazon Vendor": "Amazon Vendor",
+    "Amazon Seller": "Amazon Vendor",
     "AVC": "Amazon Vendor",
     "Blinkit": "Blinkit",
     "Grofers": "Blinkit"
@@ -36,7 +37,10 @@
         "grossValue": "grossSales",
         "invoiceValue": "Invoice value",
         "netSales": "Final net",
-        "netSalesFallback": "netSales"
+        "netSalesFallback": "netSales",
+        "offerValue": "Offer Value",
+        "gemCost": "Gem sold",
+        "purchaseCost": "Purchase cost-Sold"
       }
     },
     {
@@ -49,6 +53,7 @@
       "mapping": {
         "productCode": "ITEM_CODE",
         "productName": "PRODUCT_NAME",
+        "variant": "VARIANT",
         "date": "ORDERED_DATE",
         "category": "L2_CATEGORY",
         "city": "CITY",
@@ -57,7 +62,10 @@
         "storeId": "STORE_ID",
         "units": "UNITS_SOLD",
         "grossValue": "GMV",
-        "netSales": "Final Net"
+        "invoiceValue": "Inv Sold",
+        "netSales": "Final Net",
+        "offerValue": "Offer",
+        "gemCost": "Gem Sold"
       }
     },
     {
@@ -76,7 +84,9 @@
         "units": "qty_sold",
         "grossValue": "mrp",
         "invoiceValue": "Invoice value",
-        "netSales": "Final Net"
+        "netSales": "Final Net",
+        "offerValue": "OFFER VALUE",
+        "gemCost": "Gem Sold"
       }
     },
     {
@@ -133,6 +143,26 @@
         "oosPct": "Sourceable Product OOS %",
         "openPoQty": "Open Purchase Order Quantity",
         "unfilledUnits": "Unfilled Customer Ordered Units"
+      }
+    },
+    {
+      "id": "master-po",
+      "tab": "Master PO_Data",
+      "kind": "master_po",
+      "headerRow": 1,
+      "dateFormat": "month-first-auto",
+      "mapping": {
+        "platform": "Platform",
+        "productName": "Product",
+        "poQty": "PO Qty",
+        "tonnage": "Tonnage",
+        "boxCount": "Box Count",
+        "mrp": "MRP",
+        "unitCost": "Unit Cost",
+        "purchaseCost": "Purchase Cost",
+        "invoiceDate": "Invoice Date (MM-DD-YYYY)",
+        "poReleasedDate": "PO Released Date(MM-DD-YYYY)",
+        "city": "City"
       }
     }
   ]

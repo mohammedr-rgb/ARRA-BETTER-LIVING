@@ -10,12 +10,13 @@ import {
   autoDetectMapping,
   calculateQCommerceDashboard,
   normalizeInventorySource,
+  normalizeMasterPoRows,
   normalizeSalesSource,
 } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
-const SETTINGS_KEY = 'arra_sales_raw_settings_v2'
-const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v1'
+const SETTINGS_KEY = 'arra_sales_raw_settings_v3'
+const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v2'
 
 const PLATFORM_COLORS = {
   Blinkit: '#eab308',
@@ -30,6 +31,14 @@ const STATUS_BADGE = {
   Healthy: { bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.32)' },
   'Overstock (>45d)': { bg: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', border: 'rgba(168, 85, 247, 0.35)' },
   'No Stock Feed': { bg: 'rgba(100, 116, 139, 0.16)', color: '#94a3b8', border: 'rgba(100, 116, 139, 0.3)' },
+}
+
+const FOCUS_BADGE = {
+  Performing: { bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.32)' },
+  'Focus: Sales Drop': { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.35)' },
+  'Focus: Stockouts': { bg: 'rgba(249, 115, 22, 0.16)', color: '#fb923c', border: 'rgba(249, 115, 22, 0.35)' },
+  'Focus: Margin Loss': { bg: 'rgba(234, 179, 8, 0.16)', color: '#facc15', border: 'rgba(234, 179, 8, 0.35)' },
+  Watch: { bg: 'rgba(100, 116, 139, 0.16)', color: '#94a3b8', border: 'rgba(100, 116, 139, 0.3)' },
 }
 
 function readSettings() {
@@ -128,10 +137,10 @@ export default function SalesRawAnalytics() {
   const [cityFilter, setCityFilter] = useState('All')
 
   // Zone-specific controls
-  const [trendMetric, setTrendMetric] = useState('net') // 'net' | 'gmv' | 'orders'
+  const [trendMetric, setTrendMetric] = useState('net') // 'net' | 'gmv' | 'orders' | 'tonnage'
   const [trendChartType, setTrendChartType] = useState('area') // 'area' | 'line'
-  const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster'
-  const [geoMetric, setGeoMetric] = useState('netRevenue') // 'netRevenue' | 'orders'
+  const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster' | 'focus'
+  const [geoMetric, setGeoMetric] = useState('netRevenue') // 'netRevenue' | 'orders' | 'tonnageKg'
   const [skuSearch, setSkuSearch] = useState('')
   const [stockStatusFilter, setStockStatusFilter] = useState('All')
 
@@ -157,13 +166,24 @@ export default function SalesRawAnalytics() {
   useEffect(() => { refresh() }, [refresh])
 
   const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], health: [] }
+    const data = { sales: [], inventory: [], masterPoRows: [], health: [] }
+    let masterPoCatalog = null
     for (const source of config.sources) {
       const result = rawSources.find(row => row.id === source.id)
       if (!result) continue
       const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
       const mapping = source.mapping || {}
-      if (source.kind === 'inventory') {
+      if (source.kind === 'master_po') {
+        masterPoCatalog = normalizeMasterPoRows(result.rows, mapping, options)
+        data.masterPoRows = masterPoCatalog.rows
+        data.health.push({
+          source,
+          ...result,
+          rawCount: result.rows.length,
+          accepted: masterPoCatalog.rows.length,
+          latestDate: `${masterPoCatalog.specsBySig.size} products mapped`,
+        })
+      } else if (source.kind === 'inventory') {
         const normalized = normalizeInventorySource(source, result.rows, mapping, options)
         data.inventory.push(...normalized.latestRows)
         data.health.push({
@@ -171,7 +191,6 @@ export default function SalesRawAnalytics() {
           ...result,
           rawCount: result.rows.length,
           accepted: normalized.latestRows.length,
-          rejected: normalized.rejected,
           latestDate: normalized.latestDate,
         })
       } else {
@@ -182,11 +201,10 @@ export default function SalesRawAnalytics() {
           ...result,
           rawCount: result.rows.length,
           accepted: normalized.rows.length,
-          rejected: normalized.rejected,
         })
       }
     }
-    return data
+    return { ...data, masterPoCatalog }
   }, [config, rawSources])
 
   const dateBounds = useMemo(() => {
@@ -216,36 +234,42 @@ export default function SalesRawAnalytics() {
   const dashboard = useMemo(() => calculateQCommerceDashboard({
     sales: sourceData.sales,
     inventory: sourceData.inventory,
+    masterPoCatalog: sourceData.masterPoCatalog,
     from: effectiveRange.from,
     to: effectiveRange.to,
     platform: platformFilter,
     category: categoryFilter,
     city: cityFilter,
     skuSearch: '',
-  }), [sourceData.sales, sourceData.inventory, effectiveRange, platformFilter, categoryFilter, cityFilter])
+  }), [sourceData, effectiveRange, platformFilter, categoryFilter, cityFilter])
 
   const filteredSkus = useMemo(() => {
     const q = skuSearch.trim().toLowerCase()
     return dashboard.skuActionGrid.filter(row => {
-      if (stockStatusFilter !== 'All' && row.stockStatus !== stockStatusFilter) return false
-      if (q && !`${row.productName} ${row.itemCode} ${row.platform}`.toLowerCase().includes(q)) return false
+      if (stockStatusFilter === 'Loss vs Invoice') {
+        if (!row.isLoss) return false
+      } else if (stockStatusFilter !== 'All' && row.stockStatus !== stockStatusFilter) {
+        return false
+      }
+      if (q && !`${row.productName} ${row.canonicalName} ${row.itemCode} ${row.platform}`.toLowerCase().includes(q)) return false
       return true
     })
   }, [dashboard.skuActionGrid, skuSearch, stockStatusFilter])
 
   const stockStatusCounts = useMemo(() => {
-    const counts = { All: dashboard.skuActionGrid.length }
+    const counts = { All: dashboard.skuActionGrid.length, 'Loss vs Invoice': 0 }
     for (const row of dashboard.skuActionGrid) {
       counts[row.stockStatus] = (counts[row.stockStatus] || 0) + 1
+      if (row.isLoss) counts['Loss vs Invoice']++
     }
     return counts
   }, [dashboard.skuActionGrid])
 
   const geoChartData = useMemo(() => {
-    const rows = geoMode === 'city' ? dashboard.geoByCity : dashboard.geoByCluster
+    const rows = geoMode === 'cluster' ? dashboard.geoByCluster : dashboard.geoByCity
     return rows.slice(0, 12).map(row => ({
       ...row,
-      name: geoMode === 'city' ? row.city : row.cluster,
+      name: geoMode === 'cluster' ? row.cluster : row.city,
     }))
   }, [geoMode, dashboard.geoByCity, dashboard.geoByCluster])
 
@@ -257,6 +281,7 @@ export default function SalesRawAnalytics() {
   const trendSeriesKey = (p) => {
     if (trendMetric === 'gmv') return `${p}Gmv`
     if (trendMetric === 'orders') return `${p}Orders`
+    if (trendMetric === 'tonnage') return `${p}Tonnage`
     return p
   }
 
@@ -290,17 +315,114 @@ export default function SalesRawAnalytics() {
     setMappingDrafts(current => ({ ...current, [activeSource.id]: JSON.stringify(detected, null, 2) }))
   }
 
+  const platformComparisonColumns = [
+    {
+      key: 'platform',
+      label: 'Platform',
+      accessor: r => r.platform,
+      render: r => {
+        const c = PLATFORM_COLORS[r.platform] || '#94a3b8'
+        return <span style={{ fontWeight: 700, color: c }}>{r.platform}</span>
+      },
+    },
+    { key: 'grossSales', label: 'GMV', align: 'right', accessor: r => r.grossSales, render: r => currency(r.grossSales) },
+    { key: 'netRevenue', label: 'Net Revenue', align: 'right', accessor: r => r.netRevenue, render: r => <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</span> },
+    { key: 'invoiceCostTotal', label: 'PO Invoice Cost', align: 'right', accessor: r => r.invoiceCostTotal, render: r => r.hasInvoiceCost ? currency(r.invoiceCostTotal) : '—' },
+    {
+      key: 'netVsInvoice',
+      label: 'Net P&L vs Inv',
+      align: 'right',
+      accessor: r => r.netVsInvoice ?? -99999999,
+      render: r => {
+        if (r.netVsInvoice == null) return '—'
+        const pos = r.netVsInvoice >= 0
+        return (
+          <span style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
+            {pos ? '+' : ''}{currency(r.netVsInvoice)} {r.netVsInvoicePct != null ? `(${r.netVsInvoicePct >= 0 ? '+' : ''}${r.netVsInvoicePct.toFixed(1)}%)` : ''}
+          </span>
+        )
+      },
+    },
+    { key: 'unitsSold', label: 'Units', align: 'right', accessor: r => r.unitsSold, render: r => number(r.unitsSold) },
+    { key: 'tonnageKg', label: 'Tonnage', align: 'right', accessor: r => r.tonnageKg, render: r => `${number(r.tonnageKg, 1)} KG` },
+    { key: 'boxes', label: 'Boxes', align: 'right', accessor: r => r.boxes, render: r => number(r.boxes, 1) },
+    {
+      key: 'growthPct',
+      label: 'Momentum',
+      align: 'right',
+      accessor: r => r.growthPct ?? -999,
+      render: r => r.growthPct == null
+        ? '—'
+        : <span style={{ fontWeight: 700, color: r.growthPct >= 0 ? '#4ade80' : '#f87171' }}>{r.growthPct >= 0 ? '▲' : '▼'} {Math.abs(r.growthPct).toFixed(1)}%</span>,
+    },
+    {
+      key: 'stockoutRate',
+      label: 'OOS %',
+      align: 'right',
+      accessor: r => r.stockoutRate ?? -1,
+      render: r => r.stockoutRate == null ? '—' : <span style={{ color: r.stockoutRate >= 25 ? '#f87171' : r.stockoutRate >= 12 ? '#facc15' : '#4ade80', fontWeight: 700 }}>{r.stockoutRate.toFixed(1)}%</span>,
+    },
+  ]
+
+  const cityFocusColumns = [
+    { key: 'city', label: 'City', accessor: r => r.city, render: r => <strong style={{ color: '#f1f5f9' }}>{r.city}</strong> },
+    { key: 'netRevenue', label: 'Net Revenue', align: 'right', accessor: r => r.netRevenue, render: r => <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</span> },
+    {
+      key: 'cityGrowthPct',
+      label: 'Trend',
+      align: 'right',
+      accessor: r => r.cityGrowthPct ?? -999,
+      render: r => r.cityGrowthPct == null
+        ? '—'
+        : <span style={{ fontWeight: 700, color: r.cityGrowthPct >= 0 ? '#4ade80' : '#f87171' }}>{r.cityGrowthPct >= 0 ? '▲' : '▼'} {Math.abs(r.cityGrowthPct).toFixed(1)}%</span>,
+    },
+    { key: 'tonnageKg', label: 'Tonnage', align: 'right', accessor: r => r.tonnageKg, render: r => `${number(r.tonnageKg, 1)} KG` },
+    { key: 'boxes', label: 'Boxes', align: 'right', accessor: r => r.boxes, render: r => number(r.boxes, 1) },
+    {
+      key: 'netVsInvoice',
+      label: 'Net P&L',
+      align: 'right',
+      accessor: r => r.netVsInvoice ?? -99999999,
+      render: r => r.netVsInvoice == null ? '—' : <span style={{ fontWeight: 700, color: r.netVsInvoice >= 0 ? '#4ade80' : '#f87171' }}>{currency(r.netVsInvoice)}</span>,
+    },
+    {
+      key: 'stockoutRate',
+      label: 'OOS %',
+      align: 'right',
+      accessor: r => r.stockoutRate ?? -1,
+      render: r => r.stockoutRate == null ? '—' : `${r.stockoutRate.toFixed(1)}%`,
+    },
+    {
+      key: 'focusStatus',
+      label: 'Status / Action',
+      accessor: r => r.focusStatus,
+      render: r => {
+        const b = FOCUS_BADGE[r.focusStatus] || FOCUS_BADGE.Watch
+        return (
+          <div>
+            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: b.bg, color: b.color, border: `1px solid ${b.border}` }}>
+              {r.focusStatus}
+            </span>
+            <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>{r.focusReason}</div>
+          </div>
+        )
+      },
+    },
+  ]
+
   const skuColumns = [
     {
       key: 'productName',
       label: 'Product / SKU',
-      accessor: r => r.productName,
+      accessor: r => r.canonicalName || r.productName,
       render: r => (
-        <div style={{ maxWidth: 300 }}>
-          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.productName}>
-            {r.productName}
+        <div style={{ maxWidth: 260 }}>
+          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName || r.productName}>
+            {r.canonicalName || r.productName}
           </div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{r.itemCode || r.sku}</div>
+          <div style={{ fontSize: 10, color: '#64748b', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.productName}>
+            {r.itemCode || r.sku}{r.canonicalName && r.canonicalName !== r.productName ? ` · ${r.productName}` : ''}
+          </div>
         </div>
       ),
     },
@@ -325,11 +447,16 @@ export default function SalesRawAnalytics() {
       render: r => <span style={{ fontWeight: 700, color: '#f8fafc', fontVariantNumeric: 'tabular-nums' }}>{number(r.unitsSold)}</span>,
     },
     {
-      key: 'netRevenue',
-      label: 'Net Revenue',
+      key: 'derivedTonnageKg',
+      label: 'Tonnage / Boxes',
       align: 'right',
-      accessor: r => r.netRevenue,
-      render: r => <span style={{ color: '#38bdf8', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{currency(r.netRevenue)}</span>,
+      accessor: r => r.derivedTonnageKg,
+      render: r => r.unitsSold > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: '#cbd5e1', fontWeight: 600 }}>{number(r.derivedTonnageKg, 1)} KG</div>
+          <div style={{ color: '#64748b', fontSize: 10 }}>{number(r.derivedBoxes, 1)} boxes</div>
+        </div>
+      ) : '—',
     },
     {
       key: 'grossSales',
@@ -337,6 +464,72 @@ export default function SalesRawAnalytics() {
       align: 'right',
       accessor: r => r.grossSales,
       render: r => <span style={{ color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>{currency(r.grossSales)}</span>,
+    },
+    {
+      key: 'netRevenue',
+      label: 'Net Revenue',
+      align: 'right',
+      accessor: r => r.netRevenue,
+      render: r => <span style={{ color: '#38bdf8', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{currency(r.netRevenue)}</span>,
+    },
+    {
+      key: 'invoiceCostTotal',
+      label: 'PO Invoice Cost',
+      align: 'right',
+      accessor: r => r.invoiceCostTotal ?? -1,
+      render: r => r.invoiceCostTotal == null
+        ? <span style={{ color: '#64748b' }}>—</span>
+        : (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div>{currency(r.invoiceCostTotal)}</div>
+            {r.invCostPerUnit != null && <div style={{ fontSize: 10, color: '#64748b' }}>{currency(r.invCostPerUnit)}/u</div>}
+          </div>
+        ),
+    },
+    {
+      key: 'netVsInvoice',
+      label: 'Net P&L vs Inv',
+      align: 'right',
+      accessor: r => r.netVsInvoice ?? -99999999,
+      render: r => {
+        if (r.netVsInvoice == null) return <span style={{ color: '#64748b' }}>—</span>
+        const pos = r.netVsInvoice >= 0
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>{pos ? '+' : ''}{currency(r.netVsInvoice)}</div>
+            {r.netVsInvoicePct != null && <div style={{ fontSize: 10, color: pos ? '#4ade80' : '#fca5a5' }}>{r.netVsInvoicePct >= 0 ? '+' : ''}{r.netVsInvoicePct.toFixed(1)}%</div>}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'lossRootCause',
+      label: 'Root Cause & Fix (to +5% Profit)',
+      accessor: r => r.lossRootCause || '',
+      render: r => {
+        if (!r.isLoss) {
+          return r.netVsInvoice != null
+            ? <span style={{ color: '#4ade80', fontSize: 11, fontWeight: 600 }}>Profitable</span>
+            : <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
+        }
+        return (
+          <div style={{ maxWidth: 270, fontSize: 11, lineHeight: 1.35 }}>
+            <div style={{ color: '#fca5a5', fontWeight: 600 }}>{r.lossRootCause}</div>
+            <div style={{ color: '#cbd5e1', marginTop: 3 }}>
+              {r.suggestedPrice != null && (
+                <span>
+                  Target Price: <strong style={{ color: r.priceExceedsMrp ? '#facc15' : '#4ade80' }}>₹{number(r.suggestedPrice)}/u</strong>
+                  {r.priceExceedsMrp && r.poMrp ? <span style={{ color: '#facc15' }}> (MRP ₹{number(r.poMrp)})</span> : null}
+                </span>
+              )}
+              {r.suggestedPrice != null && r.targetInvoiceCost != null && ' · '}
+              {r.targetInvoiceCost != null && (
+                <span>Max Cost: <strong style={{ color: '#38bdf8' }}>₹{number(r.targetInvoiceCost, 1)}/u</strong></span>
+              )}
+            </div>
+          </div>
+        )
+      },
     },
     {
       key: 'currentStock',
@@ -359,13 +552,6 @@ export default function SalesRawAnalytics() {
       },
     },
     {
-      key: 'openPoQty',
-      label: 'Open PO',
-      align: 'right',
-      accessor: r => r.openPoQty ?? 0,
-      render: r => r.openPoQty == null ? <span style={{ color: '#64748b' }}>—</span> : number(r.openPoQty),
-    },
-    {
       key: 'stockStatus',
       label: 'Inventory Action',
       accessor: r => r.stockStatus,
@@ -382,6 +568,7 @@ export default function SalesRawAnalytics() {
 
   const { kpis } = dashboard
   const stockoutColor = kpis.stockoutRate == null ? '#94a3b8' : kpis.stockoutRate >= 25 ? '#ef4444' : kpis.stockoutRate >= 12 ? '#eab308' : '#22c55e'
+  const netPnlColor = kpis.netVsInvoice == null ? '#94a3b8' : kpis.netVsInvoice >= 0 ? '#22c55e' : '#ef4444'
 
   return (
     <div>
@@ -453,7 +640,7 @@ export default function SalesRawAnalytics() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ color: '#64748b', fontSize: 11 }}>
-            {loading ? 'Syncing 6 sheets…' : lastSynced ? `Synced ${new Date(lastSynced).toLocaleTimeString()}` : 'Not synced'}
+            {loading ? 'Syncing 7 sheets…' : lastSynced ? `Synced ${new Date(lastSynced).toLocaleTimeString()}` : 'Not synced'}
           </span>
           <button
             type="button"
@@ -475,7 +662,7 @@ export default function SalesRawAnalytics() {
       )}
 
       {/* ZONE 1: TOP ROW — EXECUTIVE KPI CARDS */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 14 }}>
         <StatCard
           label="Gross Sales (GMV)"
           icon="🛒"
@@ -540,6 +727,76 @@ export default function SalesRawAnalytics() {
         />
       </div>
 
+      {/* Master PO Invoice Cost, Derived Tonnage/Boxes & Loss Summary Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <StatCard
+          label="Net vs Master PO Invoice Cost"
+          icon="🧾"
+          color={netPnlColor}
+          value={kpis.netVsInvoice != null ? `${kpis.netVsInvoice >= 0 ? '+' : ''}${currency(kpis.netVsInvoice)}` : '—'}
+          valueColor={netPnlColor}
+          change={kpis.invoiceCostTotal != null
+            ? `PO Invoice Cost: ${currency(kpis.invoiceCostTotal)} (${kpis.netVsInvoicePct >= 0 ? '+' : ''}${kpis.netVsInvoicePct?.toFixed(1)}%)`
+            : 'Matching against Master PO_Data…'}
+          changeColor="#94a3b8"
+          tooltip={kpis.invoiceCostTotal != null ? (
+            <div style={{ minWidth: 240 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Master PO Economics</div>
+              <TooltipRow label="GMV" value={currency(kpis.grossSales)} />
+              <TooltipRow label="Net Revenue" value={currency(kpis.netRevenue)} valueColor="#38bdf8" />
+              <TooltipRow label="PO Invoice Cost" value={currency(kpis.invoiceCostTotal)} />
+              {kpis.purchaseCostTotal != null && <TooltipRow label="PO Purchase Cost" value={currency(kpis.purchaseCostTotal)} />}
+              <TooltipRow label="GMV vs Invoice" value={currency(kpis.gmvVsInvoice)} valueColor={kpis.gmvVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
+              <TooltipRow label="Net vs Invoice" value={currency(kpis.netVsInvoice)} valueColor={netPnlColor} />
+            </div>
+          ) : undefined}
+        />
+        <StatCard
+          label="Derived Sales Tonnage & Boxes"
+          icon="⚖️"
+          color="#14b8a6"
+          value={`${number(kpis.totalTonnageKg, 0)} KG`}
+          change={`${(kpis.totalTonnageKg / 1000).toFixed(2)} MT · ${number(kpis.totalBoxes, 0)} boxes (from PO specs)`}
+        />
+        <StatCard
+          label="Loss SKUs & Sales Alerts"
+          icon="🚨"
+          color={kpis.lossSkuCount > 0 ? '#ef4444' : '#22c55e'}
+          value={kpis.lossSkuCount > 0 ? `${kpis.lossSkuCount} Loss SKUs` : '0 Loss SKUs'}
+          valueColor={kpis.lossSkuCount > 0 ? '#f87171' : '#4ade80'}
+          change={kpis.lossSkuCount > 0
+            ? `-${currency(kpis.totalLossAmount)} loss vs Invoice Cost · ${dashboard.alerts.length} alerts`
+            : `${dashboard.alerts.length} active operational alerts`}
+        />
+      </div>
+
+      {/* Automated Alerts Strip (Sales Drops, Invoice Cost Losses, Stockouts) */}
+      {dashboard.alerts.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginBottom: 18 }}>
+          {dashboard.alerts.map(alert => {
+            const isDanger = alert.severity === 'danger'
+            return (
+              <div
+                key={alert.id}
+                style={{
+                  background: isDanger ? 'rgba(239, 68, 68, 0.10)' : 'rgba(234, 179, 8, 0.10)',
+                  border: `1px solid ${isDanger ? 'rgba(239, 68, 68, 0.30)' : 'rgba(234, 179, 8, 0.30)'}`,
+                  borderRadius: 10,
+                  padding: '10px 14px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: isDanger ? '#f87171' : '#facc15' }}>
+                  <span>{isDanger ? '🔴' : '🟡'}</span>
+                  <span>{alert.type}</span>
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', marginTop: 4 }}>{alert.title}</div>
+                <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>{alert.detail}</div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
       {/* ZONES 2 & 3: MIDDLE ROW — CHANNEL & TREND VIEW (LEFT) + GEOGRAPHIC PERFORMANCE (RIGHT) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))', gap: 18, marginBottom: 20 }}>
         {/* ZONE 2: MIDDLE LEFT — CHANNEL & TREND VIEW */}
@@ -564,6 +821,7 @@ export default function SalesRawAnalytics() {
                   { value: 'net', label: 'Net Rev' },
                   { value: 'gmv', label: 'GMV' },
                   { value: 'orders', label: 'Orders' },
+                  { value: 'tonnage', label: 'Tonnage' },
                 ]}
               />
               <ToggleGroup
@@ -585,12 +843,17 @@ export default function SalesRawAnalytics() {
                 <AreaChart data={dashboard.dailyTrend} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
                   <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
-                  <YAxis stroke="#64748b" tick={{ fontSize: 11 }} tickFormatter={v => trendMetric === 'orders' ? number(v) : `₹${(v / 1000).toFixed(0)}k`} />
+                  <YAxis
+                    stroke="#64748b"
+                    tick={{ fontSize: 11 }}
+                    tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
+                  />
                   <ReTooltip
                     content={({ active, payload }) => {
                       if (!active || !payload?.length) return null
                       const row = payload[0].payload
                       const total = activePlatformsInTrend.reduce((s, p) => s + (row[trendSeriesKey(p)] || 0), 0)
+                      const fmtVal = v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v, 1)} KG` : currency(v)
                       return (
                         <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
                           <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
@@ -599,12 +862,12 @@ export default function SalesRawAnalytics() {
                           {activePlatformsInTrend.map(p => (
                             <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#cbd5e1', marginBottom: 3 }}>
                               <span style={{ color: PLATFORM_COLORS[p] }}>{p}</span>
-                              <span style={{ fontWeight: 700 }}>{trendMetric === 'orders' ? number(row[trendSeriesKey(p)]) : currency(row[trendSeriesKey(p)])}</span>
+                              <span style={{ fontWeight: 700 }}>{fmtVal(row[trendSeriesKey(p)])}</span>
                             </div>
                           ))}
                           <div style={{ borderTop: '1px solid #334155', marginTop: 6, paddingTop: 6, display: 'flex', justifyContent: 'space-between', color: '#f8fafc', fontWeight: 700 }}>
                             <span>Total</span>
-                            <span>{trendMetric === 'orders' ? number(total) : currency(total)}</span>
+                            <span>{fmtVal(total)}</span>
                           </div>
                         </div>
                       )
@@ -629,11 +892,16 @@ export default function SalesRawAnalytics() {
                 <LineChart data={dashboard.dailyTrend} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
                   <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
-                  <YAxis stroke="#64748b" tick={{ fontSize: 11 }} tickFormatter={v => trendMetric === 'orders' ? number(v) : `₹${(v / 1000).toFixed(0)}k`} />
+                  <YAxis
+                    stroke="#64748b"
+                    tick={{ fontSize: 11 }}
+                    tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
+                  />
                   <ReTooltip
                     content={({ active, payload }) => {
                       if (!active || !payload?.length) return null
                       const row = payload[0].payload
+                      const fmtVal = v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v, 1)} KG` : currency(v)
                       return (
                         <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
                           <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
@@ -642,7 +910,7 @@ export default function SalesRawAnalytics() {
                           {activePlatformsInTrend.map(p => (
                             <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#cbd5e1', marginBottom: 3 }}>
                               <span style={{ color: PLATFORM_COLORS[p] }}>{p}</span>
-                              <span style={{ fontWeight: 700 }}>{trendMetric === 'orders' ? number(row[trendSeriesKey(p)]) : currency(row[trendSeriesKey(p)])}</span>
+                              <span style={{ fontWeight: 700 }}>{fmtVal(row[trendSeriesKey(p)])}</span>
                             </div>
                           ))}
                         </div>
@@ -667,15 +935,17 @@ export default function SalesRawAnalytics() {
           )}
         </section>
 
-        {/* ZONE 3: MIDDLE RIGHT — GEOGRAPHIC PERFORMANCE */}
+        {/* ZONE 3: MIDDLE RIGHT — GEOGRAPHIC PERFORMANCE & FOCUS CITIES */}
         <section className="chart-card" style={{ padding: 20 }}>
           <div className="chart-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="chart-title">Geographic Performance</div>
               <div className="chart-period">
                 {geoMode === 'city'
-                  ? `Top cities (${dashboard.geoByCity.length} total) · click a bar to filter`
-                  : `Top dark-store & fulfillment clusters (${dashboard.geoByCluster.length} total)`}
+                  ? `Top cities (${dashboard.geoByCity.length} total) · click bar to filter`
+                  : geoMode === 'cluster'
+                    ? `Top dark-store & fulfillment clusters (${dashboard.geoByCluster.length} total)`
+                    : 'Performing cities vs focus cities needing attention'}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -685,20 +955,32 @@ export default function SalesRawAnalytics() {
                 options={[
                   { value: 'city', label: 'Cities' },
                   { value: 'cluster', label: 'Dark-Store Clusters' },
+                  { value: 'focus', label: 'City Focus Matrix' },
                 ]}
               />
-              <ToggleGroup
-                value={geoMetric}
-                onChange={setGeoMetric}
-                options={[
-                  { value: 'netRevenue', label: 'Revenue' },
-                  { value: 'orders', label: 'Orders' },
-                ]}
-              />
+              {geoMode !== 'focus' && (
+                <ToggleGroup
+                  value={geoMetric}
+                  onChange={setGeoMetric}
+                  options={[
+                    { value: 'netRevenue', label: 'Revenue' },
+                    { value: 'orders', label: 'Orders' },
+                    { value: 'tonnageKg', label: 'Tonnage' },
+                  ]}
+                />
+              )}
             </div>
           </div>
 
-          {geoChartData.length === 0 ? (
+          {geoMode === 'focus' ? (
+            <DataTable
+              columns={cityFocusColumns}
+              rows={dashboard.geoByCity}
+              pageSize={6}
+              filename="qcommerce_city_focus_matrix.csv"
+              emptyMessage="No city performance rows available."
+            />
+          ) : geoChartData.length === 0 ? (
             <ChartEmpty icon="🗺️" message={loading ? 'Loading geographic breakdown…' : 'No geographic data for the selected filters'} />
           ) : (
             <ResponsiveContainer width="100%" height={310}>
@@ -708,7 +990,7 @@ export default function SalesRawAnalytics() {
                   type="number"
                   stroke="#64748b"
                   tick={{ fontSize: 11 }}
-                  tickFormatter={v => geoMetric === 'orders' ? number(v) : `₹${(v / 1000).toFixed(0)}k`}
+                  tickFormatter={v => geoMetric === 'orders' ? number(v) : geoMetric === 'tonnageKg' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
                 />
                 <YAxis
                   type="category"
@@ -727,11 +1009,18 @@ export default function SalesRawAnalytics() {
                         <div style={{ color: '#94a3b8' }}>Net Revenue: <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(row.netRevenue)}</span></div>
                         <div style={{ color: '#94a3b8' }}>Gross Sales (GMV): <span style={{ color: '#cbd5e1', fontWeight: 600 }}>{currency(row.grossSales)}</span></div>
                         <div style={{ color: '#94a3b8' }}>Order Volume: <span style={{ color: '#a855f7', fontWeight: 700 }}>{number(row.orders)}</span></div>
-                        {row.currentStock != null && (
-                          <div style={{ color: '#94a3b8' }}>Latest Stock: <span style={{ color: '#4ade80', fontWeight: 600 }}>{number(row.currentStock)} units</span></div>
+                        <div style={{ color: '#94a3b8' }}>Tonnage: <span style={{ color: '#14b8a6', fontWeight: 600 }}>{number(row.tonnageKg, 1)} KG</span></div>
+                        {row.cityGrowthPct != null && (
+                          <div style={{ color: '#94a3b8' }}>Momentum: <span style={{ color: row.cityGrowthPct >= 0 ? '#4ade80' : '#f87171', fontWeight: 700 }}>{row.cityGrowthPct >= 0 ? '+' : ''}{row.cityGrowthPct.toFixed(1)}%</span></div>
+                        )}
+                        {row.netVsInvoice != null && (
+                          <div style={{ color: '#94a3b8' }}>Net P&amp;L vs Inv: <span style={{ color: row.netVsInvoice >= 0 ? '#4ade80' : '#f87171', fontWeight: 700 }}>{currency(row.netVsInvoice)}</span></div>
                         )}
                         {row.stockoutRate != null && (
                           <div style={{ color: '#94a3b8' }}>Node Stockout Rate: <span style={{ color: row.stockoutRate >= 25 ? '#f87171' : '#facc15', fontWeight: 600 }}>{row.stockoutRate.toFixed(1)}%</span></div>
+                        )}
+                        {row.focusStatus && (
+                          <div style={{ color: '#cbd5e1', marginTop: 4, fontSize: 11 }}><strong>{row.focusStatus}</strong>: {row.focusReason}</div>
                         )}
                       </div>
                     )
@@ -739,8 +1028,8 @@ export default function SalesRawAnalytics() {
                 />
                 <Bar
                   dataKey={geoMetric}
-                  name={geoMetric === 'orders' ? 'Order Volume' : 'Net Revenue'}
-                  fill={geoMetric === 'orders' ? '#a855f7' : '#3b82f6'}
+                  name={geoMetric === 'orders' ? 'Order Volume' : geoMetric === 'tonnageKg' ? 'Tonnage (KG)' : 'Net Revenue'}
+                  fill={geoMetric === 'orders' ? '#a855f7' : geoMetric === 'tonnageKg' ? '#14b8a6' : '#3b82f6'}
                   radius={[0, 6, 6, 0]}
                   style={{ cursor: geoMode === 'city' ? 'pointer' : 'default' }}
                   onClick={bar => {
@@ -756,13 +1045,32 @@ export default function SalesRawAnalytics() {
         </section>
       </div>
 
+      {/* Platform-Wise Comparison vs Master PO Invoice Cost */}
+      <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
+        <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+          <div>
+            <div className="orders-title">Platform-Wise Sales &amp; Margin Comparison</div>
+            <div className="chart-period">
+              GMV, Net Revenue, Master PO Invoice Cost (by invoice date), derived Tonnage &amp; Boxes, and {dashboard.momentumLabel} momentum
+            </div>
+          </div>
+        </div>
+        <DataTable
+          columns={platformComparisonColumns}
+          rows={dashboard.platformComparison}
+          pageSize={10}
+          filename="qcommerce_platform_comparison.csv"
+          emptyMessage={loading ? 'Comparing platforms…' : 'No platform metrics for the selected filters.'}
+        />
+      </section>
+
       {/* ZONE 4: BOTTOM TABLE — SKU-LEVEL ACTION GRID */}
       <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
           <div>
-            <div className="orders-title">SKU-Level Action Grid</div>
+            <div className="orders-title">SKU-Level Action Grid &amp; Loss Fix Planner</div>
             <div className="chart-period">
-              Top SKUs across Q-Commerce &amp; E-Commerce · DOI = Current Stock ÷ {dashboard.activeDays}-day avg daily units sold
+              Matched across Master PO_Data, Sales &amp; Inventory · Target price &amp; max invoice cost aim for +5% profit over invoice cost
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -778,11 +1086,13 @@ export default function SalesRawAnalytics() {
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-          {['All', 'Out of Stock', 'Critical (<7d)', 'Low (7-14d)', 'Healthy', 'Overstock (>45d)', 'No Stock Feed'].map(status => {
+          {['All', 'Loss vs Invoice', 'Out of Stock', 'Critical (<7d)', 'Low (7-14d)', 'Healthy', 'Overstock (>45d)', 'No Stock Feed'].map(status => {
             const count = stockStatusCounts[status] || 0
             if (status !== 'All' && count === 0) return null
             const active = stockStatusFilter === status
-            const badge = STATUS_BADGE[status]
+            const badge = status === 'Loss vs Invoice'
+              ? { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.35)' }
+              : STATUS_BADGE[status]
             return (
               <button
                 key={status}
@@ -810,7 +1120,7 @@ export default function SalesRawAnalytics() {
           rows={filteredSkus}
           pageSize={15}
           filename="qcommerce_sku_action_grid.csv"
-          emptyMessage={loading ? 'Loading SKU sales & inventory…' : 'No SKUs match the active filters.'}
+          emptyMessage={loading ? 'Loading SKU sales, PO costs & inventory…' : 'No SKUs match the active filters.'}
         />
       </section>
 
@@ -823,7 +1133,7 @@ export default function SalesRawAnalytics() {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
             <thead>
               <tr style={{ color: '#94a3b8', textAlign: 'left' }}>
-                {['Sheet Tab', 'Kind', 'Platform', 'Status', 'Rows Read', 'Active Rows', 'Latest Snapshot'].map(label => (
+                {['Sheet Tab', 'Kind', 'Platform', 'Status', 'Rows Read', 'Active Rows', 'Latest Snapshot / Notes'].map(label => (
                   <th key={label} style={{ padding: 8 }}>{label}</th>
                 ))}
               </tr>
@@ -832,8 +1142,8 @@ export default function SalesRawAnalytics() {
               {sourceData.health.map(row => (
                 <tr key={row.id} style={{ borderTop: '1px solid #334155', color: '#cbd5e1' }}>
                   <td style={{ padding: 8 }}>{row.source.tab}</td>
-                  <td style={{ padding: 8, textTransform: 'capitalize' }}>{row.source.kind}</td>
-                  <td style={{ padding: 8 }}>{row.source.platform}</td>
+                  <td style={{ padding: 8, textTransform: 'capitalize' }}>{row.source.kind.replace('_', ' ')}</td>
+                  <td style={{ padding: 8 }}>{row.source.platform || 'All'}</td>
                   <td style={{ padding: 8, color: row.mode === 'live' ? '#4ade80' : row.mode === 'cached' ? '#fbbf24' : '#f87171', fontWeight: 600 }}>{row.mode}</td>
                   <td style={{ padding: 8 }}>{number(row.rawCount)}</td>
                   <td style={{ padding: 8 }}>{number(row.accepted)}</td>

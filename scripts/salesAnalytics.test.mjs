@@ -7,10 +7,12 @@ import {
   normalizeAlias,
   normalizeCityName,
   normalizeInventorySource,
+  normalizeMasterPoRows,
   normalizeSalesSource,
   salesDate,
   salesNumber,
 } from '../src/lib/v2/salesAnalytics.js'
+import { buildCanonicalProductSignature, diagnoseLossAndFix } from '../src/lib/v2/masterPoAnalytics.js'
 
 test('parses rupee values, bracketed negatives, missing values, and configured date formats', () => {
   assert.equal(salesNumber('₹1,234.50'), 1234.5)
@@ -129,4 +131,73 @@ test('computes four-zone Q-commerce dashboard KPIs, daily channel split, geo clu
   assert.equal(blinkitSku.stockStatus, 'Critical (<7d)')
   const instaSku = result.skuActionGrid.find(r => r.key === 'Swiggy Instamart|Swiggy Instamart:201')
   assert.equal(instaSku.stockStatus, 'Out of Stock')
+})
+
+test('matches mismatched product names across Master PO_Data and platform sales sheets', () => {
+  const poSig = buildCanonicalProductSignature("GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr")
+  const instaSig = buildCanonicalProductSignature("GEM'S GOLD Cold Pressed Groundnut oil Pouch", '1 ltr')
+  const amzSig = buildCanonicalProductSignature("GEM'S GOLD Cold Pressed Groundnut oil Pouch 1L Scan the QR")
+  assert.equal(poSig.signature, 'gems|groundnut|1000ml|pouch')
+  assert.equal(instaSig.signature, poSig.signature)
+  assert.equal(amzSig.signature, poSig.signature)
+
+  const can5LSig = buildCanonicalProductSignature('Gems GoldPhysically Refined Sunflower OilSmart Bottle - 1L (Can 5000 millilitre)')
+  const poCan5LSig = buildCanonicalProductSignature("GEM'S GOLD Physically Refined Sunflower oil Can 5.0 ltr")
+  assert.equal(can5LSig.signature, poCan5LSig.signature)
+})
+
+test('uses invoice-date-effective Master PO unit cost, derives tonnage/boxes, diagnoses loss, and flags drops', () => {
+  const catalog = normalizeMasterPoRows([
+    {
+      Platform: 'Swiggy',
+      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
+      'PO Qty': '100',
+      Tonnage: "91.0 KG'S",
+      'Box Count': '10',
+      MRP: '315',
+      'Unit Cost': '180',
+      'Purchase Cost': '160',
+      'Invoice Date (MM-DD-YYYY)': '10-15-2026',
+    },
+    {
+      Platform: 'Swiggy',
+      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
+      'PO Qty': '100',
+      Tonnage: "91.0 KG'S",
+      'Box Count': '10',
+      MRP: '315',
+      'Unit Cost': '215',
+      'Purchase Cost': '175',
+      'Invoice Date (MM-DD-YYYY)': '12-01-2026',
+    },
+  ], {}, { aliases: { Swiggy: 'Swiggy Instamart' } })
+
+  const dashboard = calculateQCommerceDashboard({
+    masterPoCatalog: catalog,
+    from: '2026-12-01',
+    to: '2026-12-07',
+    sales: [
+      // Previous week in Chennai (high volume -> drop alert in current week)
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-11-26', units: 40, grossValue: 12600, netSales: 10000, offerValue: 0 },
+      // Current week: sold at heavy loss vs Dec invoice cost ₹215/unit
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2600, netSales: 1600, offerValue: 600 },
+    ],
+  })
+
+  assert.equal(dashboard.kpis.invoiceCostTotal, 2150)
+  assert.equal(dashboard.kpis.netVsInvoice, -550)
+  assert.ok(Math.abs(dashboard.kpis.totalTonnageKg - 9.1) < 0.01)
+  assert.equal(dashboard.kpis.totalBoxes, 1)
+  assert.equal(dashboard.lossSkus.length, 1)
+  assert.match(dashboard.lossSkus[0].lossRootCause, /Heavy promo burn/i)
+  assert.ok(dashboard.lossSkus[0].suggestedPrice > 260)
+  assert.ok(dashboard.lossSkus[0].targetInvoiceCost < 160)
+  assert.equal(dashboard.geoByCity[0].focusStatus, 'Focus: Sales Drop')
+  assert.ok(dashboard.alerts.some(a => a.type === 'Platform Drop'))
+  assert.ok(dashboard.alerts.some(a => a.type === 'City Drop'))
+  assert.ok(dashboard.alerts.some(a => a.type === 'Invoice Cost Loss'))
+
+  const diag = diagnoseLossAndFix({ unitsSold: 1, grossSales: 200, netRevenue: 150, invoiceCostTotal: 180, offerTotal: 0, poMrp: 300 })
+  assert.equal(diag.isLoss, true)
+  assert.equal(diag.breakEvenPrice, 240)
 })
