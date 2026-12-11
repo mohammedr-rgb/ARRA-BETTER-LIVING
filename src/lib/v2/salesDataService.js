@@ -36,7 +36,8 @@ function parseInWorker(csv, headerRow) {
     const worker = new Worker(new URL('./salesCsv.worker.js', import.meta.url), { type: 'module' })
     worker.onmessage = event => {
       worker.terminate()
-      event.data?.error ? reject(new Error(event.data.error)) : resolve(event.data.rows || [])
+      if (event.data?.error) reject(new Error(event.data.error))
+      else resolve(event.data.rows || [])
     }
     worker.onerror = event => { worker.terminate(); reject(new Error(event.message || 'CSV worker failed')) }
     worker.postMessage({ csv, headerRow })

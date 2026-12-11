@@ -2,8 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   autoDetectMapping,
+  calculateQCommerceDashboard,
   calculateSalesAnalytics,
   normalizeAlias,
+  normalizeCityName,
+  normalizeInventorySource,
   normalizeSalesSource,
   salesDate,
   salesNumber,
@@ -57,4 +60,73 @@ test('aggregates sales by platform, month, and SKU', () => {
   assert.equal(result.platforms[0].momGrowth, 0.5)
   assert.equal(result.skuPerformance[0].units, 5)
   assert.equal(result.skuPerformance[0].netSales, 1000)
+})
+
+test('handles month-first-auto dates and normalizes city/facility names', () => {
+  assert.equal(salesDate('26/10/2026', 'month-first-auto'), '2026-10-26')
+  assert.equal(salesDate('11/30/2026', 'month-first-auto'), '2026-11-30')
+  assert.equal(salesDate('12/11/2026', 'month-first-auto'), '2026-12-11')
+  assert.equal(normalizeCityName('bengaluru'), 'Bangalore')
+  assert.equal(normalizeCityName('', 'Bengaluru B5 - Feeder Warehouse'), 'Bangalore')
+})
+
+test('normalizes inventory snapshots using only the latest date and computes Blinkit fallback stock', () => {
+  const source = {
+    id: 'blinkit-inv',
+    kind: 'inventory',
+    platform: 'Blinkit',
+    dateFormat: 'month-first-auto',
+    mapping: {
+      date: 'created_at',
+      city: 'City',
+      cluster: 'backend_facility_name',
+      productCode: 'item_id',
+      productName: 'item_name',
+      stockQty: 'Total QTY',
+      backendQty: 'backend_inv_qty',
+      frontendQty: 'frontend_inv_qty',
+    },
+  }
+  const normalized = normalizeInventorySource(source, [
+    { created_at: '12/10/2026', backend_facility_name: 'Bengaluru B5 - Feeder Warehouse', item_id: '101', item_name: 'Oil 1L', City: '', 'Total QTY': '50', backend_inv_qty: '30', frontend_inv_qty: '20' },
+    { created_at: '12/11/2026', backend_facility_name: 'Bengaluru B5 - Feeder Warehouse', item_id: '101', item_name: 'Oil 1L', City: '', 'Total QTY': '', backend_inv_qty: '12', frontend_inv_qty: '8' },
+    { created_at: '12/11/2026', backend_facility_name: 'Chennai C1 - Feeder Warehouse', item_id: '102', item_name: 'Oil 5L', City: 'Chennai', 'Total QTY': '0', backend_inv_qty: '0', frontend_inv_qty: '0' },
+  ])
+  assert.equal(normalized.latestDate, '2026-12-11')
+  assert.equal(normalized.latestRows.length, 2)
+  assert.equal(normalized.latestRows[0].city, 'Bangalore')
+  assert.equal(normalized.latestRows[0].stockQty, 20)
+  assert.equal(normalized.latestRows[1].stockQty, 0)
+})
+
+test('computes four-zone Q-commerce dashboard KPIs, daily channel split, geo clusters, and SKU DOI', () => {
+  const result = calculateQCommerceDashboard({
+    sales: [
+      { platform: 'Blinkit', sku: 'Blinkit:101', itemCode: '101', productName: 'Oil 1L', city: 'Bangalore', cluster: 'Bangalore · B5', date: '2026-12-05', units: 10, grossValue: 2500, netSales: 2000 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:201', itemCode: '201', productName: 'Oil 1L', city: 'Bangalore', cluster: 'Bangalore · Koramangala', date: '2026-12-05', units: 20, grossValue: 5000, netSales: 4000 },
+      { platform: 'Amazon Vendor', sku: 'Amazon Vendor:B01', itemCode: 'B01', productName: 'Oil 5L', city: 'Gurgaon', cluster: 'Gurgaon · Pin 122001', date: '2026-12-06', units: 5, grossValue: 5000, netSales: 4200 },
+    ],
+    inventory: [
+      { platform: 'Blinkit', sku: 'Blinkit:101', itemCode: '101', productName: 'Oil 1L', city: 'Bangalore', cluster: 'Bangalore · B5', stockQty: 30, openPoQty: 0 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:201', itemCode: '201', productName: 'Oil 1L', city: 'Bangalore', cluster: 'Bangalore · Koramangala', stockQty: 0, openPoQty: 50 },
+    ],
+  })
+  assert.equal(result.kpis.grossSales, 12500)
+  assert.equal(result.kpis.netRevenue, 10200)
+  assert.equal(result.kpis.totalOrders, 35)
+  assert.equal(Math.round(result.kpis.aov), 357)
+  assert.equal(result.kpis.stockoutRate, 50)
+  assert.equal(result.dailyTrend.length, 2)
+  assert.equal(result.dailyTrend[0].isWeekend, true)
+  assert.equal(result.dailyTrend[0].Blinkit, 2000)
+  assert.equal(result.dailyTrend[0]['Swiggy Instamart'], 4000)
+  assert.equal(result.geoByCity[0].city, 'Bangalore')
+  assert.equal(result.geoByCluster[0].cluster, 'Gurgaon (Amazon Node)')
+  const blinkitSku = result.skuActionGrid.find(r => r.key === 'Blinkit|Blinkit:101')
+  assert.equal(blinkitSku.unitsSold, 10)
+  assert.equal(blinkitSku.currentStock, 30)
+  assert.equal(blinkitSku.doi, 6)
+  assert.equal(blinkitSku.stockStatus, 'Critical (<7d)')
+  const instaSku = result.skuActionGrid.find(r => r.key === 'Swiggy Instamart|Swiggy Instamart:201')
+  assert.equal(instaSku.stockStatus, 'Out of Stock')
 })

@@ -31,9 +31,12 @@
         "category": "category",
         "city": "city",
         "state": "stateName",
+        "cluster": "postalCode",
         "units": "grossUnits",
         "grossValue": "grossSales",
-        "netSales": "netSales"
+        "invoiceValue": "Invoice value",
+        "netSales": "Final net",
+        "netSalesFallback": "netSales"
       }
     },
     {
@@ -50,6 +53,8 @@
         "category": "L2_CATEGORY",
         "city": "CITY",
         "state": "State",
+        "cluster": "AREA_NAME",
+        "storeId": "STORE_ID",
         "units": "UNITS_SOLD",
         "grossValue": "GMV",
         "netSales": "Final Net"
@@ -69,8 +74,65 @@
         "category": "category",
         "city": "city_name",
         "units": "qty_sold",
-        "grossValue": "Invoice value",
+        "grossValue": "mrp",
+        "invoiceValue": "Invoice value",
         "netSales": "Final Net"
+      }
+    },
+    {
+      "id": "insta-inv",
+      "tab": "Insta-Inv",
+      "kind": "inventory",
+      "headerRow": 1,
+      "platform": "Swiggy Instamart",
+      "dateFormat": "month-first-auto",
+      "mapping": {
+        "date": "Date",
+        "city": "City",
+        "cluster": "FacilityName",
+        "productCode": "SkuCode",
+        "productName": "SkuDescription",
+        "category": "L2",
+        "stockQty": "WarehouseQtyAvailable",
+        "daysOnHand": "DaysOnHand",
+        "openPoQty": "OpenPoQuantity",
+        "potentialGmvLoss": "PotentialGmvLoss"
+      }
+    },
+    {
+      "id": "blinkit-inv",
+      "tab": "Blinkit-Inv",
+      "kind": "inventory",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "dateFormat": "month-first-auto",
+      "mapping": {
+        "date": "created_at",
+        "city": "City",
+        "cluster": "backend_facility_name",
+        "storeId": "backend_facility_id",
+        "productCode": "item_id",
+        "productName": "item_name",
+        "stockQty": "Total QTY",
+        "backendQty": "backend_inv_qty",
+        "frontendQty": "frontend_inv_qty"
+      }
+    },
+    {
+      "id": "amazon-inv",
+      "tab": "Amazon Vendor-Inv",
+      "kind": "inventory",
+      "headerRow": 1,
+      "platform": "Amazon Vendor",
+      "dateFormat": "month-first-auto",
+      "mapping": {
+        "date": "Date",
+        "productCode": "ASIN",
+        "productName": "Product Title",
+        "stockQty": "Sellable On Hand Units",
+        "oosPct": "Sourceable Product OOS %",
+        "openPoQty": "Open Purchase Order Quantity",
+        "unfilledUnits": "Unfilled Customer Ordered Units"
       }
     }
   ]

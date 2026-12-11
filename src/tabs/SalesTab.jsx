@@ -8,7 +8,6 @@ import {
 } from 'recharts'
 
 const SPREADSHEET_ID = '1auxWTw7MntZdYHNb8hZZqWvG3WVQ60BS5Jz2-8kYcWE'
-const SHEETS = ['Overall sales', 'Ads Spend', 'Logistics']
 const EMPTY_METRICS = {
   platformRows: [], total: {}, cutoff: '', salesTrend: [], adRows: [], periods: [],
   latestAdsPeriod: 'No total reported', latestAdsSpend: null,
@@ -82,15 +81,16 @@ function SectionCard({ title, subtitle, children, id }) {
 export default function SalesTab() {
   const [showRawSources, setShowRawSources] = useState(() => {
     const subtab = new URLSearchParams(window.location.search).get('subtab')
-    return !subtab || subtab === 'raw_sources'
+    return !subtab || subtab === 'raw_sources' || subtab === 'qcommerce'
   })
   const [metrics, setMetrics] = useState(EMPTY_METRICS)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [lastUpdated, setLastUpdated] = useState(null)
 
   const loadData = useCallback(async () => {
+    setLoading(true)
     setRefreshing(true)
     setError('')
     try {
@@ -115,7 +115,9 @@ export default function SalesTab() {
     }
   }, [])
 
-  useEffect(() => { loadData() }, [loadData])
+  useEffect(() => {
+    if (!showRawSources) loadData()
+  }, [showRawSources, loadData])
 
   const platformColumns = [
     { key: 'platform', label: 'Platform / source total', align: 'left', render: row => <span style={{ fontWeight: row.isTotal ? 800 : 600, color: row.isTotal ? '#38bdf8' : '#f1f5f9' }}>{row.platform}</span> },
@@ -179,20 +181,24 @@ export default function SalesTab() {
       <header>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 24 }}>📈</span>
-            <h1 style={{ margin: 0 }}>Sales &amp; Channel Performance</h1>
+            <span style={{ fontSize: 24 }}>📊</span>
+            <h1 style={{ margin: 0 }}>{showRawSources ? 'Q-Commerce & E-Commerce Sales Dashboard' : 'Channel Summary, Ads & Logistics'}</h1>
           </div>
           <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Live view from Overall sales, Ads Spend, and Logistics
+            {showRawSources
+              ? 'Blinkit · Amazon Vendor · Swiggy Instamart — GMV, Net Revenue, Orders, Stockout Rate, Geo & SKU DOI'
+              : 'Live summary from Overall sales, Ads Spend, and Logistics'}
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <button onClick={() => setShowRawSources(value => !value)} style={{ padding: '7px 12px', borderRadius: 7, background: showRawSources ? '#2563eb' : '#1e293b', border: '1px solid #334155', color: '#e2e8f0', cursor: 'pointer' }}>
-            {showRawSources ? 'Back to Sales overview' : 'Raw Sales & Stock'}
+          <button onClick={() => setShowRawSources(value => !value)} style={{ padding: '7px 12px', borderRadius: 7, background: showRawSources ? '#1e293b' : '#2563eb', border: '1px solid #334155', color: '#e2e8f0', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+            {showRawSources ? 'Ads & Logistics Summary' : '← Back to Q-Commerce Dashboard'}
           </button>
-          <button onClick={loadData} disabled={refreshing} style={{ padding: '7px 12px', borderRadius: 7, background: '#1e293b', border: '1px solid #334155', color: '#38bdf8', cursor: refreshing ? 'wait' : 'pointer' }}>
-            ↻ {refreshing ? 'Refreshing…' : 'Refresh Sales Data'}
-          </button>
+          {!showRawSources && (
+            <button onClick={loadData} disabled={refreshing} style={{ padding: '7px 12px', borderRadius: 7, background: '#1e293b', border: '1px solid #334155', color: '#38bdf8', cursor: refreshing ? 'wait' : 'pointer', fontSize: 12 }}>
+              ↻ {refreshing ? 'Refreshing…' : 'Refresh Summary'}
+            </button>
+          )}
           <ProfileSection userEmail="mohammed.r@gemedible.com" />
         </div>
       </header>
