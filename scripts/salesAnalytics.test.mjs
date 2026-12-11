@@ -6,8 +6,10 @@ import {
   calculateSalesAnalytics,
   normalizeAlias,
   normalizeCityName,
+  normalizeCompetitorSource,
   normalizeInventorySource,
   normalizeMasterPoRows,
+  normalizeParitySource,
   normalizeSalesSource,
   salesDate,
   salesNumber,
@@ -200,4 +202,54 @@ test('uses invoice-date-effective Master PO unit cost, derives tonnage/boxes, di
   const diag = diagnoseLossAndFix({ unitsSold: 1, grossSales: 200, netRevenue: 150, invoiceCostTotal: 180, offerTotal: 0, poMrp: 300 })
   assert.equal(diag.isLoss, true)
   assert.equal(diag.breakEvenPrice, 240)
+})
+
+test('analyzes loss-making cities with offers, competitor prices, and suggests max PO invoice cost', () => {
+  const catalog = normalizeMasterPoRows([
+    {
+      Platform: 'Swiggy',
+      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
+      'PO Qty': '100',
+      Tonnage: "91.0 KG'S",
+      'Box Count': '10',
+      MRP: '275',
+      'Unit Cost': '205',
+      'Invoice Date (MM-DD-YYYY)': '12-01-2026',
+    },
+  ], {}, { aliases: { Swiggy: 'Swiggy Instamart' } })
+
+  const competitors = normalizeCompetitorSource({ dateFormat: 'year-first' }, [
+    { Date: '2026-12-07', City: 'CHENNAI', Product: 'Pouch 1 L', Brand: 'Gem', Price: '₹235' },
+    { Date: '2026-12-07', City: 'CHENNAI', Product: 'Pouch 1 L', Brand: 'VVD', Price: '₹210' },
+    { Date: '2026-12-07', City: 'CHENNAI', Product: 'Pouch 1 L', Brand: 'Mr. Gold', Price: '₹218' },
+  ]).rows
+
+  const parity = normalizeParitySource({ dateFormat: 'year-first' }, [
+    { Date: '2026-12-10', City: 'CHENNAI', Product: '1l pouch', Availability: 'Available', MRP: '₹275', Gem: '₹235' },
+  ]).rows
+
+  const dashboard = calculateQCommerceDashboard({
+    masterPoCatalog: catalog,
+    competitors,
+    parity,
+    from: '2026-12-01',
+    to: '2026-12-07',
+    sales: [
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:385204', itemCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-12-05', units: 10, grossValue: 2750, netSales: 1700, offerValue: 550 },
+    ],
+  })
+
+  assert.equal(dashboard.lossCities.length, 1)
+  const chennai = dashboard.cityGrowthTable.find(c => c.city === 'Chennai')
+  assert.ok(chennai)
+  assert.equal(chennai.isLossCity, true)
+  assert.equal(chennai.displayStatus, 'Loss Making')
+  assert.equal(chennai.compLowestBrand, 'VVD')
+  assert.equal(chennai.compLowestPrice, 210)
+  assert.ok(chennai.offerPctOfGmv >= 20)
+  assert.ok(chennai.suggestedMaxInvoiceCost < 205)
+  assert.ok(chennai.costReductionNeeded > 0)
+  assert.match(chennai.cityRootCause, /VVD undercuts/i)
+  assert.match(chennai.citySuggestion, /PO Invoice Cost/i)
+  assert.ok(dashboard.alerts.some(a => a.type === 'Loss-Making Cities'))
 })

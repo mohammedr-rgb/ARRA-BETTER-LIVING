@@ -1,5 +1,11 @@
 import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
-import { diagnoseLossAndFix, normalizeMasterPoRows, resolveSalePoEconomics } from './masterPoAnalytics.js'
+import {
+  buildCityCompetitorProfile,
+  diagnoseCityGrowthAndFix,
+  diagnoseLossAndFix,
+  normalizeMasterPoRows,
+  resolveSalePoEconomics,
+} from './masterPoAnalytics.js'
 
 export { normalizeAlias, normalizeMasterPoRows, salesDate, salesNumber }
 
@@ -25,6 +31,9 @@ const CITY_ALIASES = {
   trivandrum: 'Trivandrum',
   tiruchirappalli: 'Trichy',
   trichy: 'Trichy',
+  tiruppur: 'Tirupur',
+  tirupur: 'Tirupur',
+  'central goa': 'Central Goa',
   newdelhi: 'New Delhi',
   'new delhi': 'New Delhi',
   delhi: 'Delhi',
@@ -196,6 +205,39 @@ export function normalizeInventorySource(source, rows, mapping = source.mapping,
   return { rows: accepted, latestDate, latestRows, rejected }
 }
 
+export function normalizeCompetitorSource(source, rows, mapping = source?.mapping || {}) {
+  const accepted = []
+  for (const raw of rows || []) {
+    if (!rowHasContent(raw)) continue
+    const date = salesDate(raw[mapping.date || 'Date'], source.dateFormat || 'year-first')
+    const city = normalizeCityName(raw[mapping.city || 'City'])
+    const productName = String(raw[mapping.productName || 'Product'] ?? '').trim()
+    const brand = String(raw[mapping.brand || 'Brand'] ?? '').trim()
+    const price = salesNumber(raw[mapping.price || 'Price'])
+    if (!date || !city || !brand || !(price > 0) || city.toLowerCase() === 'city') continue
+    accepted.push({ date, city, productName, brand, price })
+  }
+  const latestDate = accepted.reduce((max, row) => (!max || row.date > max ? row.date : max), null)
+  return { rows: accepted, latestDate }
+}
+
+export function normalizeParitySource(source, rows, mapping = source?.mapping || {}) {
+  const accepted = []
+  for (const raw of rows || []) {
+    if (!rowHasContent(raw)) continue
+    const date = salesDate(raw[mapping.date || 'Date'], source.dateFormat || 'year-first')
+    const city = normalizeCityName(raw[mapping.city || 'City'])
+    const productName = String(raw[mapping.productName || 'Product'] ?? '').trim()
+    const availability = String(raw[mapping.availability || 'Availability'] ?? '').trim()
+    const mrp = salesNumber(raw[mapping.mrp || 'MRP'])
+    const sellingPrice = salesNumber(raw[mapping.sellingPrice || 'Gem'])
+    if (!date || !city || !productName || productName.toLowerCase() === 'product') continue
+    accepted.push({ date, city, productName, availability, mrp, sellingPrice })
+  }
+  const latestDate = accepted.reduce((max, row) => (!max || row.date > max ? row.date : max), null)
+  return { rows: accepted, latestDate }
+}
+
 export function autoDetectMapping(headers) {
   const candidates = {
     productCode: ['asin', 'item code', 'sku', 'item id', 'skucode'],
@@ -351,6 +393,8 @@ export function calculateQCommerceDashboard({
   sales = [],
   inventory = [],
   masterPoCatalog = null,
+  competitors = [],
+  parity = [],
   from = '',
   to = '',
   platform = 'All',
@@ -611,8 +655,10 @@ export function calculateQCommerceDashboard({
         city: cityKey,
         grossSales: 0,
         netRevenue: 0,
+        offerTotal: 0,
         invoiceCostTotal: 0,
         hasInvoiceCost: false,
+        unitsSold: 0,
         orders: 0,
         tonnageKg: 0,
         boxes: 0,
@@ -626,6 +672,8 @@ export function calculateQCommerceDashboard({
     }
     cAgg.grossSales += gross
     cAgg.netRevenue += net
+    cAgg.offerTotal += offer
+    cAgg.unitsSold += units
     if (econ.invoiceCostTotal != null) {
       cAgg.invoiceCostTotal += rowInvCost
       cAgg.hasInvoiceCost = true
@@ -635,6 +683,7 @@ export function calculateQCommerceDashboard({
     cAgg.boxes += econ.derivedBoxes
     cAgg.platforms.add(row.platform)
     if (row.cluster) cAgg.clusters.add(row.cluster)
+    day[`city:${cityKey}`] = (day[`city:${cityKey}`] || 0) + net
 
     // Cluster / Dark-store bucket
     const clusterKey = row.platform === 'Amazon Vendor'
@@ -942,6 +991,32 @@ export function calculateQCommerceDashboard({
     } : {},
   }
 
+  const competitorProfileByCity = buildCityCompetitorProfile(competitors, parity)
+  const cityGrowthTable = geoByCity.map(c => {
+    const compProfile = competitorProfileByCity.get(c.city) || null
+    const diag = diagnoseCityGrowthAndFix(c, compProfile, momentumLabel)
+    const displayStatus = diag.isLossCity && c.focusStatus !== 'Focus: Sales Drop'
+      ? 'Loss Making'
+      : c.focusStatus
+    return {
+      ...c,
+      ...diag,
+      displayStatus,
+    }
+  })
+
+  const lossCities = cityGrowthTable.filter(c => c.isLossCity)
+  if (lossCities.length > 0) {
+    const worstCity = [...lossCities].sort((a, b) => a.netVsInvoice - b.netVsInvoice)[0]
+    alerts.push({
+      id: 'loss-cities',
+      severity: 'danger',
+      type: 'Loss-Making Cities',
+      title: `${lossCities.length} cit${lossCities.length > 1 ? 'ies' : 'y'} below PO Invoice Cost`,
+      detail: `Worst: ${worstCity.city} (${Math.round(worstCity.netVsInvoice).toLocaleString('en-IN')}) — ${worstCity.cityRootCause}`,
+    })
+  }
+
   return {
     effectiveFrom,
     effectiveTo,
@@ -956,6 +1031,8 @@ export function calculateQCommerceDashboard({
     weekendLiftPct,
     geoByCity,
     geoByCluster,
+    cityGrowthTable,
+    lossCities,
     skuActionGrid,
     lossSkus,
     filteredSales,

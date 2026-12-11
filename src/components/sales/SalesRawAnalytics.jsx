@@ -9,14 +9,18 @@ import defaultConfig from '../../../config/sources.json'
 import {
   autoDetectMapping,
   calculateQCommerceDashboard,
+  normalizeCompetitorSource,
   normalizeInventorySource,
   normalizeMasterPoRows,
+  normalizeParitySource,
   normalizeSalesSource,
 } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
-const SETTINGS_KEY = 'arra_sales_raw_settings_v3'
-const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v2'
+const SETTINGS_KEY = 'arra_sales_raw_settings_v4'
+const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v3'
+
+const CITY_LINE_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#f87171', '#a855f7', '#ec4899']
 
 const PLATFORM_COLORS = {
   Blinkit: '#eab308',
@@ -35,6 +39,7 @@ const STATUS_BADGE = {
 
 const FOCUS_BADGE = {
   Performing: { bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.32)' },
+  'Loss Making': { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.35)' },
   'Focus: Sales Drop': { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.35)' },
   'Focus: Stockouts': { bg: 'rgba(249, 115, 22, 0.16)', color: '#fb923c', border: 'rgba(249, 115, 22, 0.35)' },
   'Focus: Margin Loss': { bg: 'rgba(234, 179, 8, 0.16)', color: '#facc15', border: 'rgba(234, 179, 8, 0.35)' },
@@ -141,6 +146,9 @@ export default function SalesRawAnalytics() {
   const [trendChartType, setTrendChartType] = useState('area') // 'area' | 'line'
   const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster' | 'focus'
   const [geoMetric, setGeoMetric] = useState('netRevenue') // 'netRevenue' | 'orders' | 'tonnageKg'
+  const [cityTrendMode, setCityTrendMode] = useState('focus') // 'focus' | 'top'
+  const [cityGrowthFilter, setCityGrowthFilter] = useState('All')
+  const [citySearch, setCitySearch] = useState('')
   const [skuSearch, setSkuSearch] = useState('')
   const [stockStatusFilter, setStockStatusFilter] = useState('All')
 
@@ -166,7 +174,7 @@ export default function SalesRawAnalytics() {
   useEffect(() => { refresh() }, [refresh])
 
   const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], masterPoRows: [], health: [] }
+    const data = { sales: [], inventory: [], masterPoRows: [], competitors: [], parity: [], health: [] }
     let masterPoCatalog = null
     for (const source of config.sources) {
       const result = rawSources.find(row => row.id === source.id)
@@ -182,6 +190,26 @@ export default function SalesRawAnalytics() {
           rawCount: result.rows.length,
           accepted: masterPoCatalog.rows.length,
           latestDate: `${masterPoCatalog.specsBySig.size} products mapped`,
+        })
+      } else if (source.kind === 'competitor') {
+        const normalized = normalizeCompetitorSource(source, result.rows, mapping)
+        data.competitors.push(...normalized.rows)
+        data.health.push({
+          source,
+          ...result,
+          rawCount: result.rows.length,
+          accepted: normalized.rows.length,
+          latestDate: normalized.latestDate,
+        })
+      } else if (source.kind === 'parity') {
+        const normalized = normalizeParitySource(source, result.rows, mapping)
+        data.parity.push(...normalized.rows)
+        data.health.push({
+          source,
+          ...result,
+          rawCount: result.rows.length,
+          accepted: normalized.rows.length,
+          latestDate: normalized.latestDate,
         })
       } else if (source.kind === 'inventory') {
         const normalized = normalizeInventorySource(source, result.rows, mapping, options)
@@ -235,6 +263,8 @@ export default function SalesRawAnalytics() {
     sales: sourceData.sales,
     inventory: sourceData.inventory,
     masterPoCatalog: sourceData.masterPoCatalog,
+    competitors: sourceData.competitors,
+    parity: sourceData.parity,
     from: effectiveRange.from,
     to: effectiveRange.to,
     platform: platformFilter,
@@ -242,6 +272,34 @@ export default function SalesRawAnalytics() {
     city: cityFilter,
     skuSearch: '',
   }), [sourceData, effectiveRange, platformFilter, categoryFilter, cityFilter])
+
+  const cityTrendCities = useMemo(() => {
+    if (cityTrendMode === 'focus') {
+      const focus = dashboard.cityGrowthTable
+        .filter(c => c.isLossCity || c.displayStatus.startsWith('Focus'))
+        .slice(0, 6)
+        .map(c => c.city)
+      if (focus.length > 0) return focus
+    }
+    return dashboard.cityGrowthTable.slice(0, 6).map(c => c.city)
+  }, [dashboard.cityGrowthTable, cityTrendMode])
+
+  const filteredCityGrowth = useMemo(() => {
+    const q = citySearch.trim().toLowerCase()
+    return dashboard.cityGrowthTable.filter(row => {
+      if (cityGrowthFilter !== 'All' && row.displayStatus !== cityGrowthFilter) return false
+      if (q && !`${row.city} ${row.cityRootCause} ${row.compLowestBrand || ''}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [dashboard.cityGrowthTable, cityGrowthFilter, citySearch])
+
+  const cityGrowthCounts = useMemo(() => {
+    const counts = { All: dashboard.cityGrowthTable.length }
+    for (const row of dashboard.cityGrowthTable) {
+      counts[row.displayStatus] = (counts[row.displayStatus] || 0) + 1
+    }
+    return counts
+  }, [dashboard.cityGrowthTable])
 
   const filteredSkus = useMemo(() => {
     const q = skuSearch.trim().toLowerCase()
@@ -407,6 +465,126 @@ export default function SalesRawAnalytics() {
           </div>
         )
       },
+    },
+  ]
+
+  const cityGrowthPlannerColumns = [
+    {
+      key: 'city',
+      label: 'City & Status',
+      accessor: r => r.city,
+      render: r => {
+        const b = FOCUS_BADGE[r.displayStatus] || FOCUS_BADGE.Watch
+        return (
+          <div style={{ minWidth: 120 }}>
+            <div style={{ fontWeight: 700, color: '#f8fafc' }}>{r.city}</div>
+            <span style={{ display: 'inline-block', marginTop: 3, padding: '2px 7px', borderRadius: 6, fontSize: 10, fontWeight: 700, background: b.bg, color: b.color, border: `1px solid ${b.border}` }}>
+              {r.displayStatus}
+            </span>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'netRevenue',
+      label: 'Net Sales & Growth',
+      align: 'right',
+      accessor: r => r.netRevenue,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</div>
+          <div style={{ fontSize: 10, fontWeight: 700, color: r.cityGrowthPct == null ? '#64748b' : r.cityGrowthPct >= 0 ? '#4ade80' : '#f87171' }}>
+            {r.cityGrowthPct == null ? 'No prior comp' : `${r.cityGrowthPct >= 0 ? '▲' : '▼'} ${Math.abs(r.cityGrowthPct).toFixed(1)}%`}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'offerPctOfGmv',
+      label: 'Offers & Discounts',
+      align: 'right',
+      accessor: r => r.offerPctOfGmv,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: r.offerPctOfGmv >= 15 ? '#fb923c' : '#f1f5f9', fontWeight: 700 }}>
+            {currency(r.offerTotal)} ({r.offerPctOfGmv.toFixed(1)}%)
+          </div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            Total ded: {r.totalDeductionPct.toFixed(1)}%
+            {r.instaShelfDiscountPct != null ? ` · Shelf ${r.instaShelfDiscountPct.toFixed(0)}%` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'netVsInvoice',
+      label: 'PO Cost & Net P&L',
+      align: 'right',
+      accessor: r => r.netVsInvoice ?? -99999999,
+      render: r => {
+        if (r.netVsInvoice == null) return <span style={{ color: '#64748b' }}>—</span>
+        const pos = r.netVsInvoice >= 0
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
+              {pos ? '+' : ''}{currency(r.netVsInvoice)} {r.netVsInvoicePct != null ? `(${r.netVsInvoicePct >= 0 ? '+' : ''}${r.netVsInvoicePct.toFixed(1)}%)` : ''}
+            </div>
+            <div style={{ fontSize: 10, color: '#64748b' }}>Inv Cost: {currency(r.invoiceCostTotal)}</div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'compLowestPrice',
+      label: 'Competitor Price & Gap',
+      align: 'right',
+      accessor: r => r.compPriceGapPct ?? -999,
+      render: r => {
+        if (!r.compLowestPrice) return <span style={{ color: '#64748b', fontSize: 11 }}>No city parity feed</span>
+        const overpriced = r.compPriceGapPct != null && r.compPriceGapPct > 0
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: overpriced ? '#f87171' : '#4ade80' }}>
+              {r.compLowestBrand}: ₹{number(r.compLowestPrice)}
+              {r.compPriceGapPct != null ? ` (${overpriced ? '+' : ''}${r.compPriceGapPct.toFixed(1)}%)` : ''}
+            </div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              Gem: ₹{number(r.gemBenchPrice)}
+              {r.compDiscountVsGemMrpPct != null ? ` · Rival disc ~${r.compDiscountVsGemMrpPct.toFixed(0)}%` : ''}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'suggestedMaxInvoiceCost',
+      label: 'Suggested Cost & Offer Cap',
+      align: 'right',
+      accessor: r => r.suggestedMaxInvoiceCost ?? 99999,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: '#38bdf8', fontWeight: 700 }}>
+            Max Cost: {r.suggestedMaxInvoiceCost != null ? `₹${number(r.suggestedMaxInvoiceCost, 1)}/u` : '—'}
+          </div>
+          <div style={{ fontSize: 10, color: r.costReductionNeeded > 0 ? '#fbbf24' : '#94a3b8' }}>
+            {r.costReductionNeeded > 0 ? `Cut -₹${r.costReductionNeeded.toFixed(0)}/u · ` : ''}
+            Offer Cap: {r.suggestedOfferCapPct != null ? `${r.suggestedOfferCapPct.toFixed(1)}%` : '—'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'cityRootCause',
+      label: 'Root Cause & Growth Suggestion',
+      accessor: r => r.cityRootCause,
+      render: r => (
+        <div style={{ maxWidth: 330, fontSize: 11, lineHeight: 1.4 }}>
+          <div style={{ color: r.isLossCity || r.displayStatus.startsWith('Focus') ? '#fca5a5' : '#cbd5e1', fontWeight: 600 }}>
+            {r.cityRootCause}
+          </div>
+          <div style={{ color: '#4ade80', marginTop: 3 }}>→ {r.citySuggestion}</div>
+        </div>
+      ),
     },
   ]
 
@@ -1061,6 +1239,116 @@ export default function SalesRawAnalytics() {
           pageSize={10}
           filename="qcommerce_platform_comparison.csv"
           emptyMessage={loading ? 'Comparing platforms…' : 'No platform metrics for the selected filters.'}
+        />
+      </section>
+
+      {/* City-Wise Sales Trend, Loss-Making Cities, Offer/Discount Burn & Competitor Cost Planner */}
+      <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
+        <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+          <div>
+            <div className="orders-title">City-Wise Sales Growth, Offers/Discounts &amp; Competitor Cost Planner</div>
+            <div className="chart-period">
+              City sales trend ({dashboard.momentumLabel}), loss-making city root causes, offer burn vs. competitor shelf prices, and max PO cost suggestions
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <ToggleGroup
+              value={cityTrendMode}
+              onChange={setCityTrendMode}
+              options={[
+                { value: 'focus', label: 'Focus & Loss Cities Trend' },
+                { value: 'top', label: 'Top 6 Cities Trend' },
+              ]}
+            />
+            <input
+              type="search"
+              aria-label="Search cities"
+              value={citySearch}
+              onChange={e => setCitySearch(e.target.value)}
+              placeholder="Search city, rival brand, or cause…"
+              style={{ ...controlStyle, minWidth: 220, padding: '7px 10px' }}
+            />
+          </div>
+        </div>
+
+        {dashboard.dailyTrend.length > 0 && cityTrendCities.length > 0 && (
+          <div style={{ marginBottom: 18, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '14px 14px 6px' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#cbd5e1', marginBottom: 8 }}>
+              Daily City Net Sales Trend — {cityTrendMode === 'focus' ? 'Focus & Loss-Making Cities' : 'Top Revenue Cities'}
+            </div>
+            <ResponsiveContainer width="100%" height={230}>
+              <LineChart data={dashboard.dailyTrend} margin={{ top: 6, right: 14, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
+                <YAxis stroke="#64748b" tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v / 1000).toFixed(0)}k`} />
+                <ReTooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null
+                    const row = payload[0].payload
+                    return (
+                      <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
+                        <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>{row.date} ({row.dayOfWeek})</div>
+                        {cityTrendCities.map((c, idx) => (
+                          <div key={c} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, marginBottom: 2 }}>
+                            <span style={{ color: CITY_LINE_COLORS[idx % CITY_LINE_COLORS.length] }}>{c}</span>
+                            <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{currency(row[`city:${c}`] || 0)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                {cityTrendCities.map((c, idx) => (
+                  <Line
+                    key={c}
+                    type="monotone"
+                    dataKey={`city:${c}`}
+                    name={c}
+                    stroke={CITY_LINE_COLORS[idx % CITY_LINE_COLORS.length]}
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+          {['All', 'Loss Making', 'Focus: Sales Drop', 'Focus: Stockouts', 'Performing', 'Watch'].map(status => {
+            const count = cityGrowthCounts[status] || 0
+            if (status !== 'All' && count === 0) return null
+            const active = cityGrowthFilter === status
+            const badge = FOCUS_BADGE[status]
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setCityGrowthFilter(status)}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: active ? (badge ? badge.bg : 'rgba(59,130,246,0.2)') : '#0f172a',
+                  color: active ? (badge ? badge.color : '#60a5fa') : '#94a3b8',
+                  border: `1px solid ${active ? (badge ? badge.border : '#3b82f6') : '#334155'}`,
+                }}
+              >
+                {status} ({count})
+              </button>
+            )
+          })}
+        </div>
+
+        <DataTable
+          columns={cityGrowthPlannerColumns}
+          rows={filteredCityGrowth}
+          pageSize={12}
+          filename="qcommerce_city_growth_competitor_plan.csv"
+          emptyMessage={loading ? 'Analyzing city sales, offers & competitor prices…' : 'No cities match the active filters.'}
         />
       </section>
 

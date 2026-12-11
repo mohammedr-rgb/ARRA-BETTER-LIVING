@@ -76,5 +76,5 @@ async function fetchSource(source, spreadsheetUrl) {
 }
 
 export async function loadSalesSources(sources, spreadsheetUrl) {
-  return Promise.all(sources.map(source => fetchSource(source, spreadsheetUrl)))
+  return Promise.all(sources.map(source => fetchSource(source, source.spreadsheetUrl || spreadsheetUrl)))
 }

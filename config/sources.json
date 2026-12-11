@@ -164,6 +164,37 @@
         "poReleasedDate": "PO Released Date(MM-DD-YYYY)",
         "city": "City"
       }
+    },
+    {
+      "id": "competitor-parity",
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1w7PsIoiwh5U1jmgkFoD1VWeWYwSZ56Tmbe-0F5OdTe8/edit",
+      "tab": "Raw Data Competitors",
+      "kind": "competitor",
+      "headerRow": 1,
+      "dateFormat": "year-first",
+      "mapping": {
+        "date": "Date",
+        "city": "City",
+        "productName": "Product",
+        "brand": "Brand",
+        "price": "Price"
+      }
+    },
+    {
+      "id": "insta-parity",
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1w7PsIoiwh5U1jmgkFoD1VWeWYwSZ56Tmbe-0F5OdTe8/edit",
+      "tab": "Raw Data of Insta",
+      "kind": "parity",
+      "headerRow": 1,
+      "dateFormat": "year-first",
+      "mapping": {
+        "date": "Date",
+        "city": "City",
+        "productName": "Product",
+        "availability": "Availability",
+        "mrp": "MRP",
+        "sellingPrice": "Gem"
+      }
     }
   ]
 }
