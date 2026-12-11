@@ -4,6 +4,7 @@ import {
   boxTypeForLocation,
   buildDemandAndInventoryPlan,
   buildDetailedPlanCsvLines,
+  buildDetailedPlanWorkbookSheets,
   normalizeMasterPoForPlanning,
 } from '../src/lib/v2/demandPlanning.js'
 
@@ -58,20 +59,18 @@ test('extracts open PO quantities, no-stock backlog, and earliest appointment da
   assert.equal(entry.nextAppointmentDate, '2026-12-19')
 })
 
-test('computes 3-month trend demand forecast, net production plan, and platform refill actions', () => {
+test('computes 3-month trend 15d forecast with zero buffer, platform+box plan, and workbook sheets', () => {
   const plan = buildDemandAndInventoryPlan({
     aliases: ALIASES,
-    targetCoverDays: 40,
-    safetyDays: 10,
     masterPoRows: [
       {
         Platform: 'Swiggy',
         Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
         'PO Number': 'CMMPO1',
-        'PO Qty': '150',
+        'PO Qty': '50',
         'Delivered QTY': '0',
-        Tonnage: "136.5 KG'S",
-        'Box Count': '15',
+        Tonnage: "45.5 KG'S",
+        'Box Count': '5',
         Status: 'In-Transit',
         'Appointment Date(MM-DD-YYYY)': '12-19-2026',
       },
@@ -87,7 +86,7 @@ test('computes 3-month trend demand forecast, net production plan, and platform 
       },
     ],
     salesRows: [
-      // Swiggy Pouch 1L growing across Chennai (Normal Box) & Mumbai (White Box)
+      // Swiggy Pouch 1L growing across Chennai/Bangalore/Hyderabad (Normal Box) & Mumbai (White Box)
       { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Chennai', state: 'Tamil Nadu', date: '2026-10-01', units: 200 },
       { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Bangalore', state: 'Karnataka', date: '2026-11-01', units: 150 },
       { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch", variant: '1 ltr', city: 'Mumbai', state: 'Maharashtra', date: '2026-11-01', units: 100 },
@@ -98,43 +97,60 @@ test('computes 3-month trend demand forecast, net production plan, and platform 
       { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Pune', state: 'Maharashtra', date: '2026-12-05', units: 90 },
     ],
     inventoryRows: [
-      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", stockQty: 90 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", stockQty: 40 },
       { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", stockQty: 20 },
     ],
   })
 
+  assert.equal(plan.targetCoverDays, 15)
   const swiggyPouch = plan.platformSkuInventory.find(r => r.platform === 'Swiggy Instamart')
   assert.ok(swiggyPouch)
-  assert.ok(swiggyPouch.forecast30dDemand > 260)
-  assert.equal(swiggyPouch.incomingPoQty, 150)
+  assert.ok(swiggyPouch.forecast15dDemand > 130)
+  assert.equal(swiggyPouch.incomingPoQty, 50)
   assert.equal(swiggyPouch.nextAppointmentDate, '2026-12-19')
-  assert.equal(swiggyPouch.refillStatus, 'Incoming PO Covered')
   assert.ok(swiggyPouch.recommendedPlanQty > 0)
 
   const blinkitBottle = plan.platformSkuInventory.find(r => r.platform === 'Blinkit')
   assert.ok(blinkitBottle)
   assert.equal(blinkitBottle.noStockBacklogQty, 40)
   assert.equal(blinkitBottle.refillStatus, 'Urgent: No Stock PO')
-  assert.ok(blinkitBottle.recommendedPlanQty >= 140)
+  // 15d demand (45) - stockHold (20) + noStockBacklog (40) = 65 (no 30d/40d buffer!)
+  assert.equal(blinkitBottle.recommendedPlanQty, 65)
 
   const prodPlanBlinkit = plan.productionPlanRows.find(r => r.signature === 'gems|groundnut|1000ml|bottle')
   assert.equal(prodPlanBlinkit.planStatus, 'Urgent Produce')
   assert.ok(plan.totals.planQty > 0)
   assert.ok(plan.totals.planBoxes > 0)
+  assert.equal(plan.totals.normalBoxCount + plan.totals.whiteBoxCount, plan.totals.planBoxes)
   assert.ok(plan.totals.planTonnageKg > 0)
   assert.ok(plan.totals.avgMonthlySalesQty > 0)
   assert.ok(plan.totals.avgMonthlySalesTonnageKg > 0)
   assert.ok(plan.totals.normalBoxQty > 0)
   assert.ok(plan.totals.whiteBoxQty > 0)
   assert.equal(plan.totals.normalBoxQty + plan.totals.whiteBoxQty, plan.totals.planQty)
-  assert.ok(plan.detailedPlanRows.length >= 4)
+  assert.ok(plan.platformBoxPlanRows.length >= 3)
+  assert.equal(
+    plan.platformBoxSummary.reduce((s, r) => s + r.planQty, 0),
+    plan.totals.planQty,
+  )
+  assert.equal(
+    plan.platformBoxSummary.reduce((s, r) => s + r.planBoxes, 0),
+    plan.totals.planBoxes,
+  )
+
+  const sheets = buildDetailedPlanWorkbookSheets(plan)
+  assert.deepEqual(
+    sheets.map(s => s.name),
+    ['Platform & Box Summary', 'Platform & Box Plan', 'SKU Summary', 'City Breakdown', 'Platform Inventory Refills'],
+  )
 
   const csvText = buildDetailedPlanCsvLines(plan).join('\n')
-  assert.match(csvText, /BOX TYPE SUMMARY/)
+  assert.match(csvText, /PLATFORM & BOX SUMMARY/)
+  assert.match(csvText, /PLATFORM & BOX PLAN/)
   assert.match(csvText, /Normal Box/)
   assert.match(csvText, /White Box/)
-  assert.match(csvText, /DETAILED PLATFORM, CITY & BOX TYPE BREAKDOWN/)
-  assert.match(csvText, /Avg Monthly Sales Tonnage \(KG\)/)
+  assert.match(csvText, /15d Forecast Qty/)
+  assert.match(csvText, /Plan Tonnage \(KG\)/)
 })
 
 test('classifies Normal Box vs White Box uniformly across cities and Amazon Vendor', () => {

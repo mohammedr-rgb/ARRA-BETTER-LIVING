@@ -75,6 +75,15 @@ export function downloadXLSX(aoa, filename, sheetName = 'Sheet1') {
   XLSX.writeFile(wb, filename)
 }
 
+export function downloadMultiSheetXLSX(sheets, filename) {
+  const wb = XLSX.utils.book_new()
+  for (const s of sheets || []) {
+    const safeName = String(s.name || 'Sheet').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Sheet'
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s.aoa || []), safeName)
+  }
+  XLSX.writeFile(wb, filename)
+}
+
 export function uniqueByPO(arr) {
   const seen = new Set()
   return arr.filter(r => {

@@ -24,7 +24,7 @@ const pageBtn = (active) => ({
   minWidth: 32,
 })
 
-export function DataTable({ columns = [], rows, data, pageSize = 10, filename, onRowClick, emptyMessage, initialPageSize }) {
+export function DataTable({ columns = [], rows, data, pageSize = 10, filename, onRowClick, emptyMessage, initialPageSize, onExportCSV, onExportXLSX }) {
   const [page, setPage] = useState(0)
   const [perPage, setPerPage] = useState(initialPageSize || pageSize)
   const sort = useSort()
@@ -83,10 +83,10 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
         </select>
         {filename && (
           <div style={{ display: 'flex', gap: 6 }}>
-            <button onClick={doExport} style={{ background: '#22c55e', border: 'none', borderRadius: 8, color: '#fff', padding: '8px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            <button onClick={onExportCSV || doExport} style={{ background: '#22c55e', border: 'none', borderRadius: 8, color: '#fff', padding: '8px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
               ⬇ CSV
             </button>
-            <button onClick={doExportXLSX} style={{ background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '8px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            <button onClick={onExportXLSX || doExportXLSX} style={{ background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '8px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
               ⬇ XLSX
             </button>
           </div>

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import defaultConfig from '../../../config/sources.json'
 import { DataTable } from '../DataTable'
 import { CSVButton, StatCard } from '../ui'
-import { buildDemandAndInventoryPlan, buildDetailedPlanCsvLines } from '../../lib/v2/demandPlanning'
+import {
+  buildDemandAndInventoryPlan,
+  buildDetailedPlanCsvLines,
+  buildDetailedPlanWorkbookSheets,
+} from '../../lib/v2/demandPlanning'
+import { downloadCSV, downloadMultiSheetXLSX } from '../../lib/utils'
 import { normalizeInventorySource, normalizeSalesSource } from '../../lib/v2/salesAnalytics'
 import { loadSalesSources } from '../../lib/v2/salesDataService'
 
@@ -63,7 +68,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
   const [rawSources, setRawSources] = useState([])
   const [loading, setLoading] = useState(false)
   const [lastSynced, setLastSynced] = useState('')
-  const [targetCoverDays, setTargetCoverDays] = useState(40)
+  const [targetCoverDays, setTargetCoverDays] = useState(15)
   const [planFilter, setPlanFilter] = useState('All')
   const [planSearch, setPlanSearch] = useState('')
   const [invPlatformFilter, setInvPlatformFilter] = useState('All')
@@ -124,8 +129,16 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
     masterPoRows: parsedInputs.effectivePoRows,
     aliases: defaultConfig.platformAliases,
     targetCoverDays,
-    safetyDays: Math.max(5, targetCoverDays - 30),
+    safetyDays: 0,
   }), [parsedInputs, targetCoverDays])
+
+  const downloadDetailedCsv = useCallback(() => {
+    downloadCSV(buildDetailedPlanCsvLines(plan), 'production_plan_detailed.csv')
+  }, [plan])
+
+  const downloadDetailedXlsx = useCallback(() => {
+    downloadMultiSheetXLSX(buildDetailedPlanWorkbookSheets(plan), 'production_plan_detailed.xlsx')
+  }, [plan])
 
   const filteredPlanRows = useMemo(() => {
     const q = planSearch.trim().toLowerCase()
@@ -197,15 +210,15 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
       ),
     },
     {
-      key: 'forecast30dDemand',
-      label: '30d Forecast (Qty & KG)',
+      key: 'forecast15dDemand',
+      label: '15d Forecast (Qty & KG)',
       align: 'right',
-      accessor: r => r.forecast30dDemand,
+      accessor: r => r.forecast15dDemand,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{number(r.forecast30dDemand)} u</div>
+          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{number(r.forecast15dDemand)} u</div>
           <div style={{ fontSize: 10, color: '#94a3b8' }}>
-            {number(r.forecastTonnageKg, 1)} KG
+            {number(r.forecast15dTonnageKg, 1)} KG
             {r.trendPct != null && (
               <span style={{ marginLeft: 5, fontWeight: 700, color: r.trendPct >= 0 ? '#4ade80' : '#f87171' }}>
                 ({r.trendPct >= 0 ? '▲' : '▼'}{Math.abs(r.trendPct).toFixed(0)}%)
@@ -247,7 +260,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
     },
     {
       key: 'planQty',
-      label: `Production Plan (${targetCoverDays}d Cover)`,
+      label: `Production Plan (${targetCoverDays}d)`,
       align: 'right',
       accessor: r => r.planQty,
       render: r => r.planQty > 0 ? (
@@ -383,9 +396,22 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
         : <span style={{ color: '#64748b', fontSize: 11 }}>{r.openPoQty > 0 ? 'Pending Appt' : '—'}</span>,
     },
     {
+      key: 'recommendedTonnageKg',
+      label: `${targetCoverDays}d Plan (Qty & KG)`,
+      align: 'right',
+      accessor: r => r.recommendedTonnageKg,
+      render: r => r.recommendedPlanQty > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: '#3b82f6' }}>{number(r.recommendedPlanQty)} u ({number(r.recommendedBoxes)}b)</div>
+          <div style={{ fontSize: 10, color: '#eab308' }}>{number(r.recommendedTonnageKg, 1)} KG</div>
+        </div>
+      ) : <span style={{ color: '#64748b' }}>0</span>,
+    },
+    {
       key: 'refillAction',
       label: 'Refill Plan & Action',
       accessor: r => r.refillStatus,
+      exportAccessor: r => `${r.refillStatus}: ${r.refillAction}`,
       render: r => {
         const b = REFILL_BADGE[r.refillStatus] || REFILL_BADGE.Healthy
         return (
@@ -408,17 +434,16 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
           <div>
             <div className="orders-title">Demand Planning &amp; Production Plan (Summary)</div>
             <div className="chart-period">
-              3-Month Sales ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Inventory Hold · Open POs · Full city/platform details in ⬇ Download Plan
+              3-Month Sales ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Next {targetCoverDays}d Forecast (No Buffer) · Platform &amp; Box-Type breakdown in CSV / XLSX
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <label style={{ fontSize: 11, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-              Cover Target
+              Forecast Horizon
               <select value={targetCoverDays} onChange={e => setTargetCoverDays(Number(e.target.value))} style={controlStyle}>
-                <option value={30}>30d (Lean)</option>
-                <option value={40}>40d (30d + 10d Buffer)</option>
-                <option value={45}>45d (Standard)</option>
-                <option value={60}>60d (Peak)</option>
+                <option value={15}>15d (No Buffer)</option>
+                <option value={20}>20d</option>
+                <option value={30}>30d</option>
               </select>
             </label>
             <input
@@ -452,7 +477,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
             icon="🏭"
             color="#3b82f6"
             value={number(plan.totals.planQty)}
-            change={`Against ${number(plan.totals.forecast30dDemand)} u (${number(plan.totals.forecastTonnageKg, 0)} KG) 30d forecast`}
+            change={`Against ${number(plan.totals.forecast15dDemand)} u (${number(plan.totals.forecast15dTonnageKg, 0)} KG) 15d forecast`}
           />
           <StatCard
             label="Production Tonnage"
@@ -556,6 +581,8 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
           rows={filteredPlanRows}
           pageSize={15}
           filename="demand_production_plan.csv"
+          onExportCSV={downloadDetailedCsv}
+          onExportXLSX={downloadDetailedXlsx}
           emptyMessage={loading ? 'Computing demand forecast & production plan…' : 'No SKUs match the selected filters.'}
         />
       </section>
