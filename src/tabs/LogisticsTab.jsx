@@ -799,40 +799,6 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
         </div>
       </ProfileSection>
 
-      {/* SECTION 1 (PRIORITY #1): PENDING FOR DISPATCH — ACTIONABLE TRANSPORTER QUEUE */}
-      <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid rgba(16, 185, 129, 0.45)', boxShadow: '0 0 0 1px rgba(16,185,129,0.1)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 10, fontWeight: 800, padding: '3px 8px', borderRadius: 10, background: 'rgba(16,185,129,0.2)', color: '#4ade80', border: '1px solid rgba(16,185,129,0.45)', letterSpacing: '0.04em' }}>
-                PRIORITY · PRE-DISPATCH ACTION
-              </span>
-              <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: '#f1f5f9' }}>
-                Pending for Dispatch — Unique Transporter Assignment ({filteredPendingPos.length} POs)
-              </h2>
-            </div>
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
-              Master PO AL <code>Status = Pending for Dispatch</code> · Assign transporter before gate-out:
-              Coimbatore → <strong style={{ color: '#14b8a6' }}>Own Vehicle ({pendingOwnCount})</strong>,
-              Near-Expiry → <strong style={{ color: '#22c55e' }}>Pon Pure ({pendingPonCount})</strong>,
-              TN/KA/HYD → <strong style={{ color: '#38bdf8' }}>Best of CXL/LCC/Rivigo</strong>,
-              Pan-India → <strong style={{ color: '#f97316' }}>Rivigo</strong>.
-            </div>
-          </div>
-          <div style={{ fontSize: 12, color: '#cbd5e1', textAlign: 'right' }}>
-            <div>Est. Pre-Dispatch Budget: <strong style={{ color: '#4ade80', fontSize: 14 }}>{currency(pendingFreightTotal)}</strong></div>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>Scope: {activeScopeLabel}</div>
-          </div>
-        </div>
-        <DataTable
-          columns={pendingDispatchColumns}
-          rows={filteredPendingPos}
-          pageSize={10}
-          filename={`pending_dispatch_transporter_plan_${selectedMonth}.csv`}
-          emptyMessage={`No Pending for Dispatch POs match the current filters (${activeScopeLabel}).`}
-        />
-      </div>
-
       {/* SECTION 2: KRA SUMMARY CARDS (RESPECTING TAB-WIDE MONTH + FILTERS) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
         <StatCard
@@ -1122,6 +1088,40 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
           Transporter / Courier KRA Scorecard ({activeScopeLabel})
         </h3>
         <DataTable columns={carrierColumns} rows={kpiData.carriers} pageSize={10} filename={`logistics_carrier_scorecard_${selectedMonth}.csv`} />
+      </div>
+
+      {/* PRIORITY #1: PENDING FOR DISPATCH — ACTIONABLE TRANSPORTER QUEUE */}
+      <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid rgba(16, 185, 129, 0.45)', boxShadow: '0 0 0 1px rgba(16,185,129,0.1)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 10, fontWeight: 800, padding: '3px 8px', borderRadius: 10, background: 'rgba(16,185,129,0.2)', color: '#4ade80', border: '1px solid rgba(16,185,129,0.45)', letterSpacing: '0.04em' }}>
+                PRIORITY · PRE-DISPATCH ACTION
+              </span>
+              <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: '#f1f5f9' }}>
+                Pending for Dispatch — Unique Transporter Assignment ({filteredPendingPos.length} POs)
+              </h2>
+            </div>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
+              Master PO AL <code>Status = Pending for Dispatch</code> · Assign transporter before gate-out:
+              Coimbatore → <strong style={{ color: '#14b8a6' }}>Own Vehicle ({pendingOwnCount})</strong>,
+              Near-Expiry → <strong style={{ color: '#22c55e' }}>Pon Pure ({pendingPonCount})</strong>,
+              TN/KA/HYD → <strong style={{ color: '#38bdf8' }}>Best of CXL/LCC/Rivigo</strong>,
+              Pan-India → <strong style={{ color: '#f97316' }}>Rivigo</strong>.
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: '#cbd5e1', textAlign: 'right' }}>
+            <div>Est. Pre-Dispatch Budget: <strong style={{ color: '#4ade80', fontSize: 14 }}>{currency(pendingFreightTotal)}</strong></div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>Scope: {activeScopeLabel}</div>
+          </div>
+        </div>
+        <DataTable
+          columns={pendingDispatchColumns}
+          rows={filteredPendingPos}
+          pageSize={10}
+          filename={`pending_dispatch_transporter_plan_${selectedMonth}.csv`}
+          emptyMessage={`No Pending for Dispatch POs match the current filters (${activeScopeLabel}).`}
+        />
       </div>
 
       {/* SECTION 7: ALREADY DISPATCHED POs — FREIGHT AUDIT & RCA (SPLIT BY MASTER PO AL STATUS) */}
