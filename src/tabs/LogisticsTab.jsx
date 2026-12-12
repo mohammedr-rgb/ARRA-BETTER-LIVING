@@ -21,6 +21,7 @@ const CARRIER_COLORS = {
   'CXL Logistics': '#3b82f6',
   LCC: '#a855f7',
   'Pon Pure Logistics': '#22c55e',
+  'Own Vehicle': '#14b8a6',
   Unknown: '#64748b',
 }
 
@@ -241,13 +242,17 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
     },
     {
       key: 'recommendedCarrier',
-      label: 'Platform Transporter Suggestion',
+      label: 'Platform Transporter Policy & Suggestion',
       accessor: r => r.recommendedCarrier,
+      exportAccessor: r => `South (TN/KA/HYD): ${r.recommendedCarrier} | Pan-India: ${r.panIndiaCarrier || 'Rivigo Courier'} | Coimbatore: Own Vehicle | Near Expiry: Pon Pure Logistics`,
       render: r => (
-        <div style={{ minWidth: 190, fontSize: 11 }}>
-          <div style={{ fontWeight: 700, color: '#4ade80' }}>★ {r.recommendedCarrier}</div>
+        <div style={{ minWidth: 220, fontSize: 11, lineHeight: 1.4 }}>
+          <div style={{ fontWeight: 700, color: '#4ade80' }}>South (TN/KA/HYD): ★ {r.recommendedCarrier}</div>
           <div style={{ color: '#94a3b8', fontSize: 10 }}>
             Low Cost: <strong style={{ color: '#38bdf8' }}>{r.bestCostCarrier}</strong> · Fast: <strong style={{ color: '#facc15' }}>{r.fastestCarrier}</strong>
+          </div>
+          <div style={{ color: '#94a3b8', fontSize: 10 }}>
+            Pan-India: <strong style={{ color: '#f97316' }}>Rivigo</strong> · CBE: <strong style={{ color: '#14b8a6' }}>Own Vehicle</strong> · Exp: <strong style={{ color: '#22c55e' }}>Pon Pure</strong>
           </div>
         </div>
       ),
@@ -361,15 +366,20 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
     },
     {
       key: 'recommendedCarrier',
-      label: 'Transporter Suggestion (Low Cost & Speed)',
+      label: 'Transporter Suggestion (Zone + Cost + SLA)',
       accessor: r => r.potentialSavingsRs || 0,
-      exportAccessor: r => `${r.recommendedCarrier}: ${r.recommendationReason}`,
+      exportAccessor: r => `${r.recommendedCarrier} [${r.operatingZone}]: ${r.recommendationReason}`,
       render: r => (
-        <div style={{ maxWidth: 250, fontSize: 11, lineHeight: 1.35 }}>
-          <div style={{ fontWeight: 700, color: r.isOptimalCarrier ? '#4ade80' : '#38bdf8' }}>
-            {r.isOptimalCarrier ? `✓ ${r.recommendedCarrier}` : `→ Switch to ${r.recommendedCarrier}`}
+        <div style={{ maxWidth: 265, fontSize: 11, lineHeight: 1.35 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700, color: r.isOptimalCarrier ? '#4ade80' : '#38bdf8' }}>
+              {r.isOptimalCarrier ? `✓ ${r.recommendedCarrier}` : `→ ${r.recommendedCarrier}`}
+            </span>
+            <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'rgba(148,163,184,0.16)', color: '#cbd5e1', fontWeight: 600 }}>
+              {r.operatingZone}
+            </span>
           </div>
-          <div style={{ color: '#cbd5e1', fontSize: 10 }}>{r.recommendationReason}</div>
+          <div style={{ color: '#cbd5e1', fontSize: 10, marginTop: 2 }}>{r.recommendationReason}</div>
         </div>
       ),
     },
@@ -386,6 +396,7 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
     },
     { key: 'platform', label: 'Platform', accessor: r => r.platform },
     { key: 'city', label: 'Destination', accessor: r => r.city },
+    { key: 'operatingZone', label: 'Operating Zone', accessor: r => r.operatingZone },
     { key: 'status', label: 'Stage', accessor: r => r.status },
     { key: 'appointmentIso', label: 'Appt Date', accessor: r => r.appointmentIso || '9999', render: r => r.appointmentIso || '—' },
     { key: 'tonnageKg', label: 'Weight / Boxes', align: 'right', accessor: r => r.tonnageKg, render: r => `${Math.round(r.tonnageKg).toLocaleString()} kg · ${Math.round(r.boxes)}b` },

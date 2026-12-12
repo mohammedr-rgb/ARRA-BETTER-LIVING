@@ -148,11 +148,14 @@ function buildMasterPoLookup(masterPoRows = [], aliases = {}) {
         poNumber: po,
         platform: normalizeAlias(r['Platform'] || 'Unknown', aliases),
         city: normalizeCityName(r['City'] ?? r['City '] ?? '', r['FacilityName']) || 'Unspecified',
+        state: String(r['State'] ?? '').trim(),
         hubName: String(r['FacilityName'] || '').trim(),
         status: String(r['Status'] || '').trim(),
+        remarks: String(r['Remarks'] || '').trim(),
         releasedIso: isoFromMMDD(r['PO Released Date(MM-DD-YYYY)']),
         invoiceIso: isoFromMMDD(r['Invoice Date (MM-DD-YYYY)']),
         appointmentIso: isoFromMMDD(r['Appointment Date(MM-DD-YYYY)']),
+        expiryIso: isoFromMMDD(r['Expiry Date(MM-DD-YYYY)']),
         actualDeliveryIso: isoFromMMDD(r['Actual Delivery Date(MM-DD-YYYY)']),
         poQty: 0,
         deliveredQty: 0,
@@ -184,6 +187,8 @@ function buildMasterPoLookup(masterPoRows = [], aliases = {}) {
     if (iv > agg.invoiceValue) agg.invoiceValue = iv
     if (!agg.actualDeliveryIso) agg.actualDeliveryIso = isoFromMMDD(r['Actual Delivery Date(MM-DD-YYYY)'])
     if (!agg.appointmentIso) agg.appointmentIso = isoFromMMDD(r['Appointment Date(MM-DD-YYYY)'])
+    if (!agg.expiryIso) agg.expiryIso = isoFromMMDD(r['Expiry Date(MM-DD-YYYY)'])
+    if (!agg.remarks && r['Remarks']) agg.remarks = String(r['Remarks']).trim()
     agg.lines.push({ product: prod, qty, tonnageKg: w, boxes: b })
   }
   return byPo
@@ -254,35 +259,231 @@ function summarizeCarrierBuckets(shipments = []) {
   return { globalCarriers, cityCarriers, platCarriers }
 }
 
-/**
- * Recommends optimal transporter balancing lowest freight rate (₹/KG, 55% weight),
- * fastest transit delivery time (days, 35% weight), and lowest RTO rate (10% weight).
- */
-export function recommendTransporter({ location, platform, weightKg, currentCourier = '', currentCost = null, currentTransitDays = null, benchmarks }) {
-  const { globalCarriers, cityCarriers, platCarriers } = benchmarks || {}
-  if (!globalCarriers?.length) return null
+const SOUTH_OPERATED_LOCATIONS = new Set([
+  // Tamil Nadu (CXL + LCC operate; Coimbatore uses Own Vehicle separately)
+  'chennai', 'coimbatore', 'salem', 'trichy', 'tiruchirappalli', 'madurai',
+  'tirupur', 'tiruppur', 'erode', 'vellore', 'thanjavur', 'tirunelveli',
+  'thoothukudi', 'tuticorin', 'kanchipuram', 'kancheepuram', 'tiruvallur',
+  'thiruvallur', 'chengalpattu', 'karur', 'hosur', 'dindigul', 'nagercoil',
+  'cuddalore', 'kumbakonam', 'ranipet', 'sivakasi', 'namakkal', 'pollachi',
+  'ambattur', 'avadi', 'tambaram', 'ooty', 'udagamandalam', 'krishnagiri',
+  'dharmapuri', 'villupuram', 'virudhunagar', 'theni', 'nagapattinam',
+  'pudukkottai', 'ramanathapuram', 'ariyalur', 'perambalur', 'tenkasi',
+  'kallakurichi', 'tirupattur', 'mayiladuthurai', 'nilgiris', 'kanyakumari',
+  'tiruvannamalai', 'sriperumbudur', 'oragadam', 'gummidipoondi', 'maraimalai',
+  'pondicherry', 'puducherry', 'tamil nadu', 'tamilnadu',
+  // Karnataka (CXL + LCC operate)
+  'bangalore', 'bengaluru', 'mysore', 'mysuru', 'mangalore', 'hubli',
+  'hubballi', 'belgaum', 'belagavi', 'tumkur', 'davangere', 'dharwad',
+  'shimoga', 'bellary', 'udupi', 'narasapura', 'hoskote', 'malur', 'kolar',
+  'karnataka',
+  // Hyderabad metro (CXL + LCC operate)
+  'hyderabad', 'secunderabad', 'shamshabad', 'medchal', 'patancheru',
+  'kothur', 'sangareddy', 'cyberabad',
+])
 
-  // Prefer city-specific lane rates if >=2 carriers have served that city; otherwise fall back cleanly
-  const cityCandidates = location
-    ? globalCarriers.map(g => cityCarriers.get(`${location}|${g.carrier}`)).filter(c => c && c.avgRatePerKg > 0)
-    : []
-  const platCandidates = platform
-    ? globalCarriers.map(g => platCarriers.get(`${platform}|${g.carrier}`)).filter(c => c && c.avgRatePerKg > 0)
-    : []
+function cleanLocText(v) {
+  return String(v ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
-  let scopeLabel = 'All Lanes'
-  let pool = globalCarriers.filter(c => c.avgRatePerKg > 0)
-  if (cityCandidates.length >= 2) {
-    pool = cityCandidates
-    scopeLabel = `${location} Lane`
-  } else if (platCandidates.length >= 2) {
-    pool = platCandidates
-    scopeLabel = `${platform} Avg`
+function localTodayIso() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+export function classifyOperatingZone({
+  location = '',
+  state = '',
+  hubName = '',
+  expiryIso = null,
+  refDateIso = null,
+  remarks = '',
+} = {}) {
+  const normLoc = cleanLocText(location)
+  const normState = cleanLocText(state)
+  const combined = `${normLoc} ${normState} ${cleanLocText(hubName)}`.trim()
+
+  // Priority 1: Near-expiry urgent dispatch (within 3 days of PO expiry, or up to 7 days overrun at dispatch, or explicitly tagged) -> Pon Pure Logistics only
+  const daysToExpiry = (expiryIso && refDateIso) ? diffDaysIso(refDateIso, expiryIso) : null
+  if ((daysToExpiry != null && daysToExpiry >= -7 && daysToExpiry <= 3) || /near\s*expir/i.test(remarks || '')) {
+    return {
+      zone: 'Near Expiry Urgent',
+      eligibleCarriers: ['Pon Pure Logistics'],
+      fixedCarrier: 'Pon Pure Logistics',
+      daysToExpiry,
+    }
   }
 
-  if (!pool.length) return null
+  // Priority 2: Coimbatore in Tamil Nadu -> Own Vehicle
+  if (/\b(coimbatore|pollachi)\b/.test(combined)) {
+    return {
+      zone: 'Coimbatore (Own Fleet)',
+      eligibleCarriers: ['Own Vehicle'],
+      fixedCarrier: 'Own Vehicle',
+      daysToExpiry,
+    }
+  }
 
+  // Priority 3: Tamil Nadu, Karnataka & Hyderabad -> CXL Logistics, LCC, or Rivigo Courier (never Pon Pure)
+  const southByState = /\b(tamil\s*nadu|tamilnadu|karnataka|hyderabad)\b/.test(normState)
+  const southByCity = SOUTH_OPERATED_LOCATIONS.has(normLoc)
+    || [...SOUTH_OPERATED_LOCATIONS].some(token => token.length >= 4 && new RegExp(`\\b${token}\\b`).test(combined))
+  if (southByState || southByCity) {
+    return {
+      zone: 'TN / KA / HYD',
+      eligibleCarriers: ['CXL Logistics', 'LCC', 'Rivigo Courier'],
+      fixedCarrier: null,
+      daysToExpiry,
+    }
+  }
+
+  // Priority 4: Rest of India -> Rivigo Courier only (CXL & LCC do not operate outside TN/KA/HYD)
+  return {
+    zone: 'Pan-India',
+    eligibleCarriers: ['Rivigo Courier'],
+    fixedCarrier: 'Rivigo Courier',
+    daysToExpiry,
+  }
+}
+
+/**
+ * Recommends a unique optimal transporter per PO strictly enforcing:
+ * 1. Near-expiry dispatch -> Pon Pure Logistics
+ * 2. Coimbatore (TN) -> Own Vehicle
+ * 3. Tamil Nadu, Karnataka, Hyderabad -> CXL Logistics, LCC, or Rivigo Courier (scored 55% lowest Rs/KG, 35% fastest transit, 10% low RTO)
+ * 4. Rest of India -> Rivigo Courier only (Pan-India)
+ */
+export function recommendTransporter({
+  location,
+  state = '',
+  hubName = '',
+  platform,
+  weightKg,
+  currentCourier = '',
+  currentCost = null,
+  currentTransitDays = null,
+  expiryIso = null,
+  refDateIso = null,
+  remarks = '',
+  benchmarks,
+}) {
+  const zoneInfo = classifyOperatingZone({ location, state, hubName, expiryIso, refDateIso, remarks })
+  const { globalCarriers = [], cityCarriers = new Map(), platCarriers = new Map() } = benchmarks || {}
   const fallbackTransitByCarrier = new Map(globalCarriers.map(g => [g.carrier, g.avgTransitDays]))
+  const globalByName = new Map(globalCarriers.map(g => [g.carrier, g]))
+
+  if (zoneInfo.fixedCarrier === 'Own Vehicle') {
+    const savings = currentCourier && currentCourier !== 'Own Vehicle' ? Math.max(0, currentCost ?? 0) : 0
+    return {
+      operatingZone: zoneInfo.zone,
+      recommendedCarrier: 'Own Vehicle',
+      bestCostCarrier: 'Own Vehicle',
+      fastestCarrier: 'Own Vehicle',
+      estRatePerKg: 0,
+      estCost: 0,
+      estTransitDays: 1,
+      potentialSavingsRs: savings,
+      daysSaved: currentTransitDays != null ? Math.max(0, currentTransitDays - 1) : 0,
+      sameAsCurrent: currentCourier === 'Own Vehicle',
+      scopeLabel: zoneInfo.zone,
+      reason: savings > 0
+        ? `Coimbatore local fleet — use Own Vehicle (saves ₹${Math.round(savings).toLocaleString('en-IN')} external freight)`
+        : 'Coimbatore dispatch — assign Own Vehicle (zero third-party freight)',
+    }
+  }
+
+  if (zoneInfo.fixedCarrier === 'Pon Pure Logistics') {
+    const ponStat = globalByName.get('Pon Pure Logistics')
+    const estRatePerKg = ponStat?.avgRatePerKg ?? (weightKg > 0 ? 3000 / weightKg : null)
+    const estTransitDays = ponStat?.avgTransitDays ?? 1.0
+    const estCost = currentCourier === 'Pon Pure Logistics' && currentCost != null
+      ? currentCost
+      : (ponStat?.avgRatePerKg && weightKg > 0 ? ponStat.avgRatePerKg * weightKg : 3000)
+    const same = currentCourier === 'Pon Pure Logistics'
+    const expNote = zoneInfo.daysToExpiry != null ? `${zoneInfo.daysToExpiry}d to expiry` : 'Near-expiry SLA'
+    return {
+      operatingZone: zoneInfo.zone,
+      recommendedCarrier: 'Pon Pure Logistics',
+      bestCostCarrier: 'Pon Pure Logistics',
+      fastestCarrier: 'Pon Pure Logistics',
+      estRatePerKg,
+      estCost,
+      estTransitDays,
+      potentialSavingsRs: 0,
+      daysSaved: (!same && currentTransitDays != null) ? Math.max(0, currentTransitDays - estTransitDays) : 0,
+      sameAsCurrent: same,
+      scopeLabel: zoneInfo.zone,
+      reason: same
+        ? `Optimal urgent specialist (${expNote})`
+        : `Near-expiry dispatch (${expNote}) — hire Pon Pure Logistics`,
+    }
+  }
+
+  // Allowed carriers for TN/KA/HYD (['CXL Logistics', 'LCC', 'Rivigo Courier']) or Pan-India (['Rivigo Courier'])
+  const allowed = new Set(zoneInfo.eligibleCarriers)
+  const filterPool = (list) => list.filter(c => c && c.avgRatePerKg > 0 && allowed.has(c.carrier))
+
+  const cityCandidates = location
+    ? filterPool([...allowed].map(name => cityCarriers.get(`${location}|${name}`)))
+    : []
+  const platCandidates = platform
+    ? filterPool([...allowed].map(name => platCarriers.get(`${platform}|${name}`)))
+    : []
+  const globalPool = filterPool(globalCarriers)
+
+  let scopeLabel = zoneInfo.zone
+  let pool = globalPool
+  if (zoneInfo.fixedCarrier === 'Rivigo Courier') {
+    const cityRiv = cityCarriers.get(`${location}|Rivigo Courier`)
+    const platRiv = platCarriers.get(`${platform}|Rivigo Courier`)
+    const globRiv = globalByName.get('Rivigo Courier')
+    const chosen = (cityRiv?.avgRatePerKg > 0 && cityRiv) || (platRiv?.avgRatePerKg > 0 && platRiv) || globRiv
+    if (!chosen) {
+      return {
+        operatingZone: zoneInfo.zone,
+        recommendedCarrier: 'Rivigo Courier',
+        bestCostCarrier: 'Rivigo Courier',
+        fastestCarrier: 'Rivigo Courier',
+        estRatePerKg: null,
+        estCost: currentCost,
+        estTransitDays: null,
+        potentialSavingsRs: 0,
+        daysSaved: 0,
+        sameAsCurrent: currentCourier === 'Rivigo Courier',
+        scopeLabel: zoneInfo.zone,
+        reason: 'Pan-India lane outside TN/KA/HYD — Rivigo Courier only',
+      }
+    }
+    pool = [chosen]
+  } else if (cityCandidates.length >= 2) {
+    pool = cityCandidates
+    scopeLabel = `${location} (${zoneInfo.zone})`
+  } else if (platCandidates.length >= 2) {
+    pool = platCandidates
+    scopeLabel = `${platform} · ${zoneInfo.zone}`
+  }
+
+  if (!pool.length) {
+    return {
+      operatingZone: zoneInfo.zone,
+      recommendedCarrier: zoneInfo.eligibleCarriers[0] || 'Rivigo Courier',
+      bestCostCarrier: zoneInfo.eligibleCarriers[0] || 'Rivigo Courier',
+      fastestCarrier: zoneInfo.eligibleCarriers[0] || 'Rivigo Courier',
+      estRatePerKg: null,
+      estCost: currentCost,
+      estTransitDays: null,
+      potentialSavingsRs: 0,
+      daysSaved: 0,
+      sameAsCurrent: currentCourier === (zoneInfo.eligibleCarriers[0] || 'Rivigo Courier'),
+      scopeLabel: zoneInfo.zone,
+      reason: `${zoneInfo.zone} default carrier (awaiting lane rate benchmark)`,
+    }
+  }
+
   const enriched = pool.map(c => {
     const estTransit = c.avgTransitDays ?? fallbackTransitByCarrier.get(c.carrier) ?? 4.0
     const estCost = weightKg > 0 ? c.avgRatePerKg * weightKg : c.cost / Math.max(1, c.shipments)
@@ -304,7 +505,8 @@ export function recommendTransporter({ location, platform, weightKg, currentCour
   const bestCostCarrier = [...enriched].sort((a, b) => a.avgRatePerKg - b.avgRatePerKg)[0]
   const fastestCarrier = [...enriched].sort((a, b) => a.estTransit - b.estTransit)[0]
 
-  const sameAsCurrent = currentCourier && best.carrier === currentCourier
+  const currentIllegalCarrier = Boolean(currentCourier && !allowed.has(currentCourier))
+  const sameAsCurrent = Boolean(currentCourier && best.carrier === currentCourier && !currentIllegalCarrier)
   const actualCost = currentCost != null ? currentCost : (weightKg > 0 ? best.estCost : null)
   const potentialSavingsRs = (!sameAsCurrent && actualCost != null && weightKg > 0)
     ? Math.max(0, actualCost - best.estCost)
@@ -314,16 +516,19 @@ export function recommendTransporter({ location, platform, weightKg, currentCour
     : 0
 
   let reason = `₹${best.avgRatePerKg.toFixed(1)}/KG · ${best.estTransit.toFixed(1)}d (${scopeLabel})`
-  if (sameAsCurrent) {
-    reason = `Optimal choice (${reason})`
+  if (currentIllegalCarrier) {
+    reason = `${zoneInfo.zone}: ${currentCourier} not eligible — use ${best.carrier} (₹${best.avgRatePerKg.toFixed(1)}/KG)`
+  } else if (sameAsCurrent) {
+    reason = `Optimal in ${zoneInfo.zone} (${reason})`
   } else if (potentialSavingsRs > 25 || daysSaved >= 0.5) {
     const parts = []
     if (potentialSavingsRs > 25) parts.push(`saves ~₹${Math.round(potentialSavingsRs).toLocaleString('en-IN')}`)
     if (daysSaved >= 0.5) parts.push(`${daysSaved.toFixed(1)}d faster`)
-    reason = `${best.carrier} (${scopeLabel}): ${parts.join(', ') || reason}`
+    reason = `${best.carrier} (${scopeLabel}): ${parts.join(', ')}`
   }
 
   return {
+    operatingZone: zoneInfo.zone,
     recommendedCarrier: best.carrier,
     bestCostCarrier: bestCostCarrier.carrier,
     fastestCarrier: fastestCarrier.carrier,
@@ -344,6 +549,7 @@ export function buildLogisticsAnalytics({
   salesRows = [],
   adsRows = [],
   aliases = {},
+  todayIso = localTodayIso(),
 } = {}) {
   const poMap = buildMasterPoLookup(masterPoRows, aliases)
 
@@ -421,9 +627,13 @@ export function buildLogisticsAnalytics({
       skuCount: g.skuLines.length,
       skuSummary: g.skuLines.map(s => s.productName).filter(Boolean).join(', '),
       poStatus: poMaster?.status || 'Unmatched PO',
+      poState: poMaster?.state || '',
+      poRemarks: poMaster?.remarks || '',
       poReleasedIso: poMaster?.releasedIso || null,
       appointmentIso: poMaster?.appointmentIso || null,
+      expiryIso: poMaster?.expiryIso || null,
       actualDeliveryIso: deliveryIso,
+      refDateIso: startIso,
       transitDays,
       poLeadDays,
       delayDays,
@@ -439,15 +649,21 @@ export function buildLogisticsAnalytics({
   const shipments = rawShipments.map(s => {
     const rec = recommendTransporter({
       location: s.location,
+      state: s.poState,
+      hubName: s.hubName,
       platform: s.platform,
       weightKg: s.weightKg,
       currentCourier: s.courier,
       currentCost: s.logisticsAmount,
       currentTransitDays: s.transitDays,
+      expiryIso: s.expiryIso,
+      refDateIso: s.refDateIso,
+      remarks: s.poRemarks,
       benchmarks,
     })
     return {
       ...s,
+      operatingZone: rec?.operatingZone || 'Pan-India',
       recommendedCarrier: rec?.recommendedCarrier || s.courier,
       bestCostCarrier: rec?.bestCostCarrier || s.courier,
       fastestCarrier: rec?.fastestCarrier || s.courier,
@@ -468,8 +684,13 @@ export function buildLogisticsAnalytics({
     if (isClosedPOStatus(po.status)) continue
     const rec = recommendTransporter({
       location: po.city,
+      state: po.state,
+      hubName: po.hubName,
       platform: po.platform,
       weightKg: po.tonnageKg,
+      expiryIso: po.expiryIso,
+      refDateIso: todayIso,
+      remarks: po.remarks,
       benchmarks,
     })
     openPoRecommendations.push({
@@ -479,10 +700,12 @@ export function buildLogisticsAnalytics({
       hubName: po.hubName,
       status: po.status,
       appointmentIso: po.appointmentIso,
+      expiryIso: po.expiryIso,
       poQty: po.poQty,
       tonnageKg: po.tonnageKg,
       boxes: po.boxes,
       poValue: po.poValue,
+      operatingZone: rec?.operatingZone || 'Pan-India',
       recommendedCarrier: rec?.recommendedCarrier || '—',
       bestCostCarrier: rec?.bestCostCarrier || '—',
       fastestCarrier: rec?.fastestCarrier || '—',
@@ -614,7 +837,9 @@ export function summarizeLogisticsSlice({ shipments = [], salesByPlat = new Map(
     const netAfterAll = sale.sheetInvoiceCost > 0
       ? sale.netRevenue - sale.sheetInvoiceCost - adsSpend - base.cost
       : null
-    const rec = recommendTransporter({
+    const southRec = recommendTransporter({
+      location: 'Chennai',
+      state: 'Tamil Nadu',
       platform: p.platform,
       weightKg: base.tonnage,
       benchmarks,
@@ -627,10 +852,13 @@ export function summarizeLogisticsSlice({ shipments = [], salesByPlat = new Map(
       adsSpend,
       logisticsPctOfNet: sale.netRevenue > 0 ? (base.cost / sale.netRevenue) * 100 : null,
       netAfterAllCosts: netAfterAll,
-      recommendedCarrier: rec?.recommendedCarrier || '—',
-      bestCostCarrier: rec?.bestCostCarrier || '—',
-      fastestCarrier: rec?.fastestCarrier || '—',
-      recommendationReason: rec?.reason || '—',
+      recommendedCarrier: southRec?.recommendedCarrier || '—',
+      bestCostCarrier: southRec?.bestCostCarrier || '—',
+      fastestCarrier: southRec?.fastestCarrier || '—',
+      panIndiaCarrier: 'Rivigo Courier',
+      coimbatoreCarrier: 'Own Vehicle',
+      nearExpiryCarrier: 'Pon Pure Logistics',
+      recommendationReason: southRec?.reason || '—',
     }
   }).sort((a, b) => b.cost - a.cost)
 

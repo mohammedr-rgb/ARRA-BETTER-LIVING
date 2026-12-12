@@ -2,10 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildLogisticsAnalytics,
+  classifyOperatingZone,
   parseLogisticsCostRows,
   parseLogisticsDate,
   summarizeLogisticsSlice,
 } from '../src/lib/logisticsService.js'
+
+test('classifyOperatingZone enforces Coimbatore Own Vehicle, TN/KA/HYD CXL+LCC+Rivigo, Pan-India Rivigo, and Near Expiry Pon Pure', () => {
+  assert.equal(classifyOperatingZone({ location: 'COIMBATORE', expiryIso: '2026-10-20', refDateIso: '2026-10-05' }).fixedCarrier, 'Own Vehicle')
+  assert.equal(classifyOperatingZone({ location: 'COIMBATORE', expiryIso: '2026-10-07', refDateIso: '2026-10-05' }).fixedCarrier, 'Pon Pure Logistics')
+  assert.deepEqual(classifyOperatingZone({ location: 'CHENNAI', expiryIso: '2026-10-25', refDateIso: '2026-10-05' }).eligibleCarriers, ['CXL Logistics', 'LCC', 'Rivigo Courier'])
+  assert.deepEqual(classifyOperatingZone({ location: 'BANGALORE', expiryIso: '2026-10-25', refDateIso: '2026-10-05' }).eligibleCarriers, ['CXL Logistics', 'LCC', 'Rivigo Courier'])
+  assert.deepEqual(classifyOperatingZone({ location: 'HYDERABAD', expiryIso: '2026-10-25', refDateIso: '2026-10-05' }).eligibleCarriers, ['CXL Logistics', 'LCC', 'Rivigo Courier'])
+  assert.equal(classifyOperatingZone({ location: 'KOCHI', expiryIso: '2026-10-25', refDateIso: '2026-10-05' }).fixedCarrier, 'Rivigo Courier')
+  assert.equal(classifyOperatingZone({ location: 'MUMBAI', expiryIso: '2026-10-25', refDateIso: '2026-10-05' }).fixedCarrier, 'Rivigo Courier')
+})
 
 test('parseLogisticsDate parses D/M/YYYY slashes vs MM-DD-YYYY hyphens accurately', () => {
   assert.equal(parseLogisticsDate('2/9/2026'), '2026-09-02')
@@ -16,21 +27,30 @@ test('parseLogisticsDate parses D/M/YYYY slashes vs MM-DD-YYYY hyphens accuratel
 
 test('deduplicates repeated PO/Invoice freight across SKU lines, integrates Master PO + Sales + Ads, and suggests optimal transporter', () => {
   const lines = parseLogisticsCostRows([
-    // PO1 (2 SKU lines sharing same invoice INV-101 & logistics amount ₹4,000, weight 200 KG total -> ₹20/KG via CXL)
-    { Location: 'MUMBAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO1', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '100', Weight: '91', BOX: '10', INVOICE: 'INV-101', 'INVOICE VALUE': '25,000', 'INVOICE DATE': '2/9/2026', COURIER: 'CXL Logistics', 'logistics amount': '4,000' },
-    { Location: 'MUMBAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO1', 'Product name': 'GEM Pouch 1.0 ltr', QTY: '120', Weight: '109', BOX: '12', INVOICE: 'INV-101', 'INVOICE VALUE': '25,000', 'INVOICE DATE': '2/9/2026', COURIER: 'CXL Logistics', 'logistics amount': '4000' },
-    // PO2 (same Mumbai lane via Rivigo at ₹2,000 for 200 KG -> ₹10/KG + faster delivery -> optimal)
-    { Location: 'MUMBAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO2', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '220', Weight: '200', BOX: '22', INVOICE: 'INV-102', 'INVOICE VALUE': '30,000', 'INVOICE DATE': '5/9/2026', COURIER: 'Rivigo Courier', 'logistics amount': '2,000' },
-  ], { Swiggy: 'Swiggy Instamart' })
+    // PO1 (Chennai TN lane: CXL Logistics vs LCC -> LCC is lower cost & faster in Chennai)
+    { Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO1', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '100', Weight: '91', BOX: '10', INVOICE: 'INV-101', 'INVOICE VALUE': '25,000', 'INVOICE DATE': '2/9/2026', COURIER: 'CXL Logistics', 'logistics amount': '4,000' },
+    { Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO1', 'Product name': 'GEM Pouch 1.0 ltr', QTY: '120', Weight: '109', BOX: '12', INVOICE: 'INV-101', 'INVOICE VALUE': '25,000', 'INVOICE DATE': '2/9/2026', COURIER: 'CXL Logistics', 'logistics amount': '4000' },
+    // PO2 (Chennai TN lane via LCC at ₹2,000 for 200 KG -> ₹10/KG + 2d transit)
+    { Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'Hub A', PO: 'PO2', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '220', Weight: '200', BOX: '22', INVOICE: 'INV-102', 'INVOICE VALUE': '30,000', 'INVOICE DATE': '5/9/2026', COURIER: 'LCC', 'logistics amount': '2,000' },
+    // PO3 (Mumbai Pan-India -> must suggest Rivigo Courier even if benchmarked against TN LCC)
+    { Location: 'MUMBAI', marketplace: 'Swiggy', 'HUB NAME': 'Mum Hub', PO: 'PO3', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '200', Weight: '200', BOX: '20', INVOICE: 'INV-103', 'INVOICE VALUE': '30,000', 'INVOICE DATE': '6/9/2026', COURIER: 'Rivigo Courier', 'logistics amount': '5,000' },
+    // PO4 (Coimbatore standard -> must suggest Own Vehicle, saving LCC fee)
+    { Location: 'COIMBATORE', marketplace: 'Blinkit', 'HUB NAME': 'CBE Hub', PO: 'PO4', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '100', Weight: '100', BOX: '10', INVOICE: 'INV-104', 'INVOICE VALUE': '18,000', 'INVOICE DATE': '7/9/2026', COURIER: 'LCC', 'logistics amount': '2,400' },
+    // PO5 (Coimbatore Near Expiry -> must suggest Pon Pure Logistics)
+    { Location: 'COIMBATORE', marketplace: 'Swiggy', 'HUB NAME': 'CBE Hub', PO: 'PO5', 'Product name': 'GEM Bottle 1.0 ltr', QTY: '100', Weight: '100', BOX: '10', INVOICE: 'INV-105', 'INVOICE VALUE': '18,000', 'INVOICE DATE': '8/9/2026', COURIER: 'Pon Pure Logistics', 'logistics amount': '3,000' },
+  ], { Swiggy: 'Swiggy Instamart', Blinkit: 'Blinkit' })
 
   const masterPoRows = [
-    { 'PO Number': 'PO1', Platform: 'Swiggy', City: 'Mumbai', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-01-2026', 'Invoice Date (MM-DD-YYYY)': '09-02-2026', 'Appointment Date(MM-DD-YYYY)': '09-06-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-08-2026', 'PO Qty': '220', Tonnage: '200', 'Box Count': '22' },
-    { 'PO Number': 'PO2', Platform: 'Swiggy', City: 'Mumbai', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-04-2026', 'Invoice Date (MM-DD-YYYY)': '09-05-2026', 'Appointment Date(MM-DD-YYYY)': '09-08-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-07-2026', 'PO Qty': '220', Tonnage: '200', 'Box Count': '22' },
-    { 'PO Number': 'PO-OPEN-1', Platform: 'Swiggy', City: 'Mumbai', Status: 'Pending for Dispatch', 'PO Released Date(MM-DD-YYYY)': '09-10-2026', 'Appointment Date(MM-DD-YYYY)': '09-15-2026', 'PO Qty': '200', Tonnage: '200', 'Box Count': '20', 'PO Value with Tax': '40000' },
+    { 'PO Number': 'PO1', Platform: 'Swiggy', City: 'Chennai', State: 'Tamil Nadu', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-01-2026', 'Invoice Date (MM-DD-YYYY)': '09-02-2026', 'Appointment Date(MM-DD-YYYY)': '09-06-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-08-2026', 'Expiry Date(MM-DD-YYYY)': '09-25-2026', 'PO Qty': '220', Tonnage: '200', 'Box Count': '22' },
+    { 'PO Number': 'PO2', Platform: 'Swiggy', City: 'Chennai', State: 'Tamil Nadu', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-04-2026', 'Invoice Date (MM-DD-YYYY)': '09-05-2026', 'Appointment Date(MM-DD-YYYY)': '09-08-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-07-2026', 'Expiry Date(MM-DD-YYYY)': '09-25-2026', 'PO Qty': '220', Tonnage: '200', 'Box Count': '22' },
+    { 'PO Number': 'PO3', Platform: 'Swiggy', City: 'Mumbai', State: 'Maharashtra', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-05-2026', 'Invoice Date (MM-DD-YYYY)': '09-06-2026', 'Appointment Date(MM-DD-YYYY)': '09-12-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-10-2026', 'Expiry Date(MM-DD-YYYY)': '09-30-2026', 'PO Qty': '200', Tonnage: '200', 'Box Count': '20' },
+    { 'PO Number': 'PO4', Platform: 'Blinkit', City: 'Coimbatore', State: 'Tamil Nadu', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-06-2026', 'Invoice Date (MM-DD-YYYY)': '09-07-2026', 'Appointment Date(MM-DD-YYYY)': '09-10-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-09-2026', 'Expiry Date(MM-DD-YYYY)': '09-28-2026', 'PO Qty': '100', Tonnage: '100', 'Box Count': '10' },
+    { 'PO Number': 'PO5', Platform: 'Swiggy', City: 'Coimbatore', State: 'Tamil Nadu', Status: 'Delivered', 'PO Released Date(MM-DD-YYYY)': '09-07-2026', 'Invoice Date (MM-DD-YYYY)': '09-08-2026', 'Appointment Date(MM-DD-YYYY)': '09-09-2026', 'Actual Delivery Date(MM-DD-YYYY)': '09-09-2026', 'Expiry Date(MM-DD-YYYY)': '09-09-2026', 'PO Qty': '100', Tonnage: '100', 'Box Count': '10' },
+    { 'PO Number': 'PO-OPEN-1', Platform: 'Swiggy', City: 'Kochi', State: 'Kerala', Status: 'Pending for Dispatch', 'PO Released Date(MM-DD-YYYY)': '09-10-2026', 'Appointment Date(MM-DD-YYYY)': '09-15-2026', 'Expiry Date(MM-DD-YYYY)': '10-15-2026', 'PO Qty': '200', Tonnage: '200', 'Box Count': '20', 'PO Value with Tax': '40000' },
   ]
 
   const salesRows = [
-    { platform: 'Swiggy Instamart', productName: 'GEM Bottle 1.0 ltr', units: 200, grossValue: 60000, netSales: 50000, invoiceCost: 35000 },
+    { platform: 'Swiggy Instamart', productName: 'GEM Bottle 1.0 ltr', units: 200, grossValue: 60000, netSales: 50000, invoiceCost: 30000 },
   ]
   const adsRows = [
     { platform: 'Swiggy Instamart', spend: 3000 },
@@ -41,16 +61,17 @@ test('deduplicates repeated PO/Invoice freight across SKU lines, integrates Mast
     masterPoRows,
     salesRows,
     adsRows,
-    aliases: { Swiggy: 'Swiggy Instamart' },
+    aliases: { Swiggy: 'Swiggy Instamart', Blinkit: 'Blinkit' },
+    todayIso: '2026-09-12',
   })
 
-  assert.equal(analytics.shipments.length, 2)
+  assert.equal(analytics.shipments.length, 5)
   const po1 = analytics.shipments.find(s => s.poNumber === 'PO1')
   assert.equal(po1.logisticsAmount, 4000) // not 8000!
   assert.equal(po1.invoiceValue, 25000)
   assert.equal(po1.transitDays, 6) // 2026-09-02 to 2026-09-08
   assert.equal(po1.slaMet, false)
-  assert.equal(po1.recommendedCarrier, 'Rivigo Courier')
+  assert.equal(po1.recommendedCarrier, 'LCC')
   assert.equal(Math.round(po1.potentialSavingsRs), 2000)
 
   const po2 = analytics.shipments.find(s => s.poNumber === 'PO2')
@@ -58,18 +79,31 @@ test('deduplicates repeated PO/Invoice freight across SKU lines, integrates Mast
   assert.equal(po2.slaMet, true)
   assert.equal(po2.isOptimalCarrier, true)
 
+  const po3 = analytics.shipments.find(s => s.poNumber === 'PO3')
+  assert.equal(po3.operatingZone, 'Pan-India')
+  assert.equal(po3.recommendedCarrier, 'Rivigo Courier')
+
+  const po4 = analytics.shipments.find(s => s.poNumber === 'PO4')
+  assert.equal(po4.operatingZone, 'Coimbatore (Own Fleet)')
+  assert.equal(po4.recommendedCarrier, 'Own Vehicle')
+  assert.equal(po4.potentialSavingsRs, 2400)
+
+  const po5 = analytics.shipments.find(s => s.poNumber === 'PO5')
+  assert.equal(po5.operatingZone, 'Near Expiry Urgent')
+  assert.equal(po5.recommendedCarrier, 'Pon Pure Logistics')
+  assert.equal(po5.isOptimalCarrier, true)
+
   assert.equal(analytics.openPoRecommendations.length, 1)
   assert.equal(analytics.openPoRecommendations[0].poNumber, 'PO-OPEN-1')
   assert.equal(analytics.openPoRecommendations[0].recommendedCarrier, 'Rivigo Courier')
 
   const kpis = summarizeLogisticsSlice({
-    shipments: analytics.shipments,
+    shipments: analytics.shipments.filter(s => s.platform === 'Swiggy Instamart'),
     salesByPlat: analytics.salesByPlat,
     adsByPlat: analytics.adsByPlat,
     benchmarks: analytics.benchmarks,
   })
-  assert.equal(kpis.totalCost, 6000)
-  assert.equal(kpis.totalTonnage, 400)
-  assert.equal(kpis.platforms[0].netAfterAllCosts, 50000 - 35000 - 3000 - 6000)
-  assert.equal(kpis.platforms[0].recommendedCarrier, 'Rivigo Courier')
+  assert.equal(kpis.totalCost, 14000)
+  assert.equal(kpis.platforms[0].netAfterAllCosts, 50000 - 30000 - 3000 - 14000)
+  assert.equal(kpis.platforms[0].recommendedCarrier, 'LCC')
 })
