@@ -1,11 +1,12 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, Fragment } from 'react'
 import { num, uniqueByPO, sumField, csvEscape, parseMMDDDate, MONTH_NAMES } from '../lib/utils'
-import { TooltipRow, StatCard } from '../components/ui'
+import { TooltipRow, StatCard, CSVButton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import { PONumberLink } from '../components/PONumberLink'
 import { POAgingHeatmap } from '../components/POAgingHeatmap'
 import { buildRTRiskContext, calculateRTRisk, getRiskLevel } from '../lib/rtrisk'
 import { boxTypeForLocation } from '../lib/v2/demandPlanning'
+import { buildOilDispatchSummary } from '../lib/oilSummary'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { buildCanonicalProductSignature } from '../lib/v2/masterPoAnalytics'
 import { normalizeAlias } from '../lib/v2/salesPrimitives'
@@ -121,6 +122,9 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
   const [selectedMonths, setSelectedMonths] = useState(() => new Set())
   const [priorityPlatformFilter, setPriorityPlatformFilter] = useState('All')
   const [priorityStatusFilter, setPriorityStatusFilter] = useState('All SLA')
+  const [oilStatusScope, setOilStatusScope] = useState('all_active')
+  const [oilPlatformFilter, setOilPlatformFilter] = useState('All')
+  const [expandedOil, setExpandedOil] = useState(null)
 
   const rtContext = useMemo(() => buildRTRiskContext(allData || data), [allData, data])
 
@@ -264,6 +268,58 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
     }
     return [...products.values()].sort((a, b) => b.tonnage - a.tonnage)
   }, [priorityDispatchRows])
+
+  const oilScopedRows = useMemo(() => {
+    const base = oilStatusScope === 'dispatched' ? invoicePeriodData : periodData
+    if (oilPlatformFilter === 'All') return base
+    return base.filter(r => (r['Platform'] || '').toLowerCase().includes(oilPlatformFilter.toLowerCase()))
+  }, [periodData, invoicePeriodData, oilStatusScope, oilPlatformFilter])
+
+  const oilSummary = useMemo(
+    () => buildOilDispatchSummary(oilScopedRows, { statusScope: oilStatusScope }),
+    [oilScopedRows, oilStatusScope],
+  )
+
+  const oilCSVRows = useCallback(() => {
+    const out = [
+      'Oil-Wise Dispatch Summary',
+      `Scope: ${scopeLabel} | Platform: ${oilPlatformFilter} | Stage: ${oilStatusScope}`,
+      '',
+      ['Oil Family', 'Variants', 'Dispatched Qty', 'Dispatched Boxes', 'Dispatched KG', 'Pending Qty', 'Pending Boxes', 'Pending KG', 'Total Qty', 'Total Boxes', 'Total Tonnage KG', 'Share %'].map(csvEscape).join(','),
+    ]
+    for (const r of oilSummary.rows) {
+      out.push([
+        csvEscape(r.oilCategory),
+        r.variantCount,
+        Math.round(r.dispatchedQty),
+        Math.round(r.dispatchedBoxes),
+        Math.round(r.dispatchedTonnage),
+        Math.round(r.pendingQty),
+        Math.round(r.pendingBoxes),
+        Math.round(r.pendingTonnage),
+        Math.round(r.qty),
+        Math.round(r.boxes),
+        Math.round(r.tonnage),
+        r.tonnageSharePct.toFixed(1) + '%',
+      ].join(','))
+    }
+    const t = oilSummary.totals
+    out.push([
+      'TOTAL',
+      oilSummary.rows.reduce((s, r) => s + r.variantCount, 0),
+      Math.round(t.dispatchedQty),
+      Math.round(t.dispatchedBoxes),
+      Math.round(t.dispatchedTonnage),
+      Math.round(t.pendingQty),
+      Math.round(t.pendingBoxes),
+      Math.round(t.pendingTonnage),
+      Math.round(t.qty),
+      Math.round(t.boxes),
+      Math.round(t.tonnage),
+      '100%',
+    ].join(','))
+    return out
+  }, [oilSummary, scopeLabel, oilPlatformFilter, oilStatusScope])
 
   const pendingPlatformData = useMemo(() => {
     const map = {}
@@ -704,6 +760,158 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div className="recent-orders" style={{ marginTop: 0, marginBottom: 20 }}>
+        <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div className="orders-title">Oil-Wise Dispatch Summary</div>
+            <div className="chart-period">
+              Consolidated across all pack sizes &amp; brands (Groundnut = all Groundnut variants + Dosa Spray, Sunflower, Sesame, Mustard, Olive, Coconut, Puja, Other) • {scopeLabel}
+            </div>
+          </div>
+          <CSVButton makeRows={oilCSVRows} filename={`oil_wise_dispatch_summary_${oilPlatformFilter.toLowerCase()}.csv`} />
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {[
+              { id: 'all_active', label: 'Dispatched + Pending' },
+              { id: 'dispatched', label: 'Dispatched Only (Delivered + In-Transit)' },
+              { id: 'pending', label: 'Pending / Ready Only' },
+            ].map(opt => {
+              const active = oilStatusScope === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => setOilStatusScope(opt.id)}
+                  style={{
+                    padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer',
+                    background: active ? 'rgba(34,197,94,0.18)' : 'rgba(100,116,139,0.1)',
+                    color: active ? '#4ade80' : '#94a3b8',
+                    border: `1px solid ${active ? 'rgba(34,197,94,0.5)' : 'rgba(100,116,139,0.25)'}`,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {['All', 'Amazon', 'Swiggy', 'Blinkit'].map(plat => {
+              const active = oilPlatformFilter === plat
+              return (
+                <button
+                  key={plat}
+                  onClick={() => setOilPlatformFilter(plat)}
+                  style={{
+                    padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer',
+                    background: active ? 'rgba(59,130,246,0.18)' : 'rgba(100,116,139,0.1)',
+                    color: active ? '#60a5fa' : '#94a3b8',
+                    border: `1px solid ${active ? 'rgba(59,130,246,0.5)' : 'rgba(100,116,139,0.25)'}`,
+                  }}
+                >
+                  {plat === 'All' ? 'All Platforms' : plat}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="table-scroll">
+          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 680 }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>OIL CATEGORY (CLICK TO EXPAND SKUS)</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>DISPATCHED (POs / KG)</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>PENDING (POs / KG)</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>TOTAL QTY</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>TOTAL BOXES</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>TOTAL TONNAGE (KG)</th>
+                <th style={{ textAlign: 'right', padding: '10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>SHARE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {oilSummary.rows.map(row => {
+                const isExpanded = expandedOil === row.oilCategory
+                return (
+                  <Fragment key={row.oilCategory}>
+                    <tr
+                      onClick={() => row.variants.length > 0 && setExpandedOil(isExpanded ? null : row.oilCategory)}
+                      style={{ cursor: row.variants.length > 0 ? 'pointer' : 'default' }}
+                    >
+                      <td style={{ padding: '11px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', fontWeight: 700, color: '#f1f5f9' }}>
+                        <span style={{ display: 'inline-block', width: 16, fontSize: 10, color: '#94a3b8' }}>
+                          {row.variants.length > 0 ? (isExpanded ? '▼' : '▶') : ''}
+                        </span>
+                        {row.oilCategory}
+                        <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 500, color: '#64748b' }}>
+                          ({row.variantCount} SKU{row.variantCount !== 1 ? 's' : ''})
+                        </span>
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 12, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#4ade80' }}>
+                        {row.dispatchedTonnage > 0 || row.dispatchedPoCount > 0
+                          ? `${Math.round(row.dispatchedTonnage).toLocaleString()} KG · ${row.dispatchedPoCount} POs`
+                          : '—'}
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 12, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: row.pendingTonnage > 0 ? '#facc15' : '#64748b' }}>
+                        {row.pendingTonnage > 0 || row.pendingPoCount > 0
+                          ? `${Math.round(row.pendingTonnage).toLocaleString()} KG · ${row.pendingPoCount} POs`
+                          : '—'}
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        {Math.round(row.qty).toLocaleString()}
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        {Math.round(row.boxes).toLocaleString()}
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700, color: '#38bdf8' }}>
+                        {Math.round(row.tonnage).toLocaleString()} KG
+                      </td>
+                      <td style={{ padding: '11px 10px', fontSize: 12, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#cbd5e1' }}>
+                        {row.tonnageSharePct.toFixed(1)}%
+                      </td>
+                    </tr>
+                    {isExpanded && row.variants.map(v => (
+                      <tr key={v.product} style={{ background: 'rgba(15, 23, 42, 0.55)' }}>
+                        <td style={{ padding: '7px 10px 7px 32px', fontSize: 12, color: '#cbd5e1', borderBottom: '1px solid #1e293b' }}>
+                          ↳ {v.product}
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#86efac', borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {v.dispatchedTonnage > 0 ? `${Math.round(v.dispatchedTonnage).toLocaleString()} KG (${Math.round(v.dispatchedQty).toLocaleString()}u)` : '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#fde047', borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {v.pendingTonnage > 0 ? `${Math.round(v.pendingTonnage).toLocaleString()} KG (${Math.round(v.pendingQty).toLocaleString()}u)` : '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#94a3b8', borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {Math.round(v.qty).toLocaleString()}
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#94a3b8', borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {Math.round(v.boxes).toLocaleString()}
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#e2e8f0', borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                          {Math.round(v.tonnage).toLocaleString()} KG
+                        </td>
+                        <td style={{ padding: '7px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #1e293b', textAlign: 'right' }}>
+                          {row.tonnage > 0 ? `${((v.tonnage / row.tonnage) * 100).toFixed(1)}%` : '0%'}
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                )
+              })}
+              <tr style={{ borderTop: '2px solid #334155', fontWeight: 700, color: '#f1f5f9' }}>
+                <td style={{ padding: '12px 10px' }}>TOTAL</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right', color: '#4ade80' }}>{Math.round(oilSummary.totals.dispatchedTonnage).toLocaleString()} KG</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right', color: '#facc15' }}>{Math.round(oilSummary.totals.pendingTonnage).toLocaleString()} KG</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right' }}>{Math.round(oilSummary.totals.qty).toLocaleString()}</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right' }}>{Math.round(oilSummary.totals.boxes).toLocaleString()}</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right', color: '#38bdf8' }}>{Math.round(oilSummary.totals.tonnage).toLocaleString()} KG</td>
+                <td style={{ padding: '12px 10px', textAlign: 'right' }}>100%</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
