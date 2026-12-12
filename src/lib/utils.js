@@ -16,22 +16,17 @@ export function isClosedPOStatus(status) {
 
 export function calcFillRate(rows) {
   let poQtySum = 0
-  let deliveredSum = 0
-  let rejectedSum = 0
-  let hasDeliveredQty = false
+  let fulfilledSum = 0
   for (const r of rows || []) {
     if (String(r['Status'] || '').trim().toLowerCase() !== 'delivered') continue
     const q = num(r['PO Qty'])
     const d = num(r['Delivered QTY'] ?? r['Delivered Qty'])
     const rej = num(r['Rejected Qty'])
     poQtySum += q
-    if (d > 0) hasDeliveredQty = true
-    deliveredSum += d
-    rejectedSum += rej
+    fulfilledSum += d > 0 ? d : Math.max(0, q - rej)
   }
   if (!poQtySum) return 0
-  const fulfilled = hasDeliveredQty ? deliveredSum : Math.max(0, poQtySum - rejectedSum)
-  return Math.round((fulfilled / poQtySum) * 100)
+  return Math.round((fulfilledSum / poQtySum) * 100)
 }
 
 export function num(val) {
