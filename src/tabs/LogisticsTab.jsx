@@ -486,9 +486,30 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
       render: r => (
         <div style={{ whiteSpace: 'nowrap' }}>
           <div style={{ color: '#f59e0b', fontWeight: 700 }}>{currency(r.cost)}</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>₹{r.avgRate.toFixed(1)}/KG · ₹{r.costPerBox.toFixed(0)}/box</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>₹{r.costPerBox.toFixed(0)}/box · {r.costShare.toFixed(1)}% share</div>
         </div>
       ),
+    },
+    {
+      key: 'avgRate',
+      label: 'Avg Cost / KG',
+      align: 'right',
+      accessor: r => r.avgRate ?? 0,
+      exportAccessor: r => (r.avgRate ?? 0).toFixed(2),
+      render: r => {
+        const blended = r.tonnage > 0 ? r.cost / r.tonnage : 0
+        const hasOwnDiff = Math.abs(blended - r.avgRate) >= 0.25 && r.tonnage > r.billedTonnage
+        return (
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 800, color: r.avgRate <= 16 ? '#4ade80' : r.avgRate <= 22 ? '#facc15' : '#f87171' }}>
+              ₹{r.avgRate.toFixed(2)}/KG
+            </div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              {hasOwnDiff ? `All-in ₹${blended.toFixed(2)}/KG (incl. 0-cost)` : `${r.billedShipments}/${r.shipments} billed POs`}
+            </div>
+          </div>
+        )
+      },
     },
     {
       key: 'freightShare',
