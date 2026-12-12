@@ -228,3 +228,29 @@ test('derives logistics analytics directly from Master PO_Data using unique Tran
   // Billed tonnage is only the 200 KG on 584P1K7L (not diluted by Own Vehicle's 200 KG at ₹0)
   assert.equal(Math.round(kpis.avgRate * 100) / 100, 11.60)
 })
+
+test('enforces carrier minimum dispatch billing floor for small <100 KG POs using recent invoices', () => {
+  const masterPoRows = [
+    // Bulk Bangalore CXL PO (1000 KG @ ₹7,500 = ₹7.5/KG)
+    { 'PO Number': 'BLR-BULK', Platform: 'Swiggy', City: 'Bangalore', State: 'Karnataka', Status: 'Delivered', Transporter: 'CXL Logistics', 'Transport Charge': '7500', 'Invoice Date (MM-DD-YYYY)': '11-05-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-08-2026', 'PO Qty': '1000', 'Dispatched QTY': '1000', Tonnage: '1000' },
+    // Small Bangalore CXL PO (10 KG billed at ₹1,916 docket minimum)
+    { 'PO Number': 'BLR-SM', Platform: 'Swiggy', City: 'Bangalore', State: 'Karnataka', Status: 'Delivered', Transporter: 'CXL Logistics', 'Transport Charge': '1916', 'Invoice Date (MM-DD-YYYY)': '11-12-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-15-2026', 'PO Qty': '10', 'Dispatched QTY': '10', Tonnage: '10' },
+    // Historical Pon Pure <100 KG urgent PO billed at ₹1,500 minimum
+    { 'PO Number': 'PON-SM', Platform: 'Swiggy', City: 'Coimbatore', State: 'Tamil Nadu', Status: 'Delivered', Transporter: 'Pon Pure Logistics', 'Transport Charge': '1500', 'Invoice Date (MM-DD-YYYY)': '11-10-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-11-2026', 'Expiry Date(MM-DD-YYYY)': '11-11-2026', 'PO Qty': '90', 'Dispatched QTY': '90', Tonnage: '90' },
+    // Pending 82 KG Bangalore PO -> must apply ₹1,916 minimum floor instead of linear 82 * ₹9.3 = ₹764
+    { 'PO Number': 'PEND-BLR-82', Platform: 'Swiggy', City: 'Bangalore', State: 'Karnataka', Status: 'Pending for Dispatch', 'PO Released Date(MM-DD-YYYY)': '12-08-2026', 'Expiry Date(MM-DD-YYYY)': '12-28-2026', 'PO Qty': '82', Tonnage: '82', 'Box Count': '9' },
+    // Pending 16 KG CBE Near Expiry PO -> must apply ₹1,500 Pon Pure minimum floor instead of ₹266
+    { 'PO Number': 'PEND-PON-16', Platform: 'Swiggy', City: 'Coimbatore', State: 'Tamil Nadu', Status: 'Pending for Dispatch', 'PO Released Date(MM-DD-YYYY)': '12-08-2026', 'Appointment Date(MM-DD-YYYY)': '12-10-2026', 'Expiry Date(MM-DD-YYYY)': '12-14-2026', 'PO Qty': '16', Tonnage: '16', 'Box Count': '2' },
+  ]
+
+  const analytics = buildLogisticsAnalytics({ masterPoRows, todayIso: '2026-12-12' })
+  const blrPending = analytics.pendingDispatchPos.find(p => p.poNumber === 'PEND-BLR-82')
+  assert.equal(blrPending.recommendedCarrier, 'CXL Logistics')
+  assert.equal(blrPending.minFloorApplied, true)
+  assert.ok(blrPending.estFreightCost >= 1916)
+
+  const ponPending = analytics.pendingDispatchPos.find(p => p.poNumber === 'PEND-PON-16')
+  assert.equal(ponPending.recommendedCarrier, 'Pon Pure Logistics')
+  assert.equal(ponPending.minFloorApplied, true)
+  assert.equal(ponPending.estFreightCost, 1500)
+})

@@ -441,7 +441,24 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
         )
       },
     },
-    { key: 'estFreightCost', label: 'Est. Freight', align: 'right', accessor: r => r.estFreightCost ?? -1, render: r => r.estFreightCost != null ? `${currency(r.estFreightCost)} (${r.estRatePerKg?.toFixed(1)}/KG)` : '—' },
+    {
+      key: 'estFreightCost',
+      label: 'Est. Freight',
+      align: 'right',
+      accessor: r => r.estFreightCost ?? -1,
+      exportAccessor: r => r.estFreightCost != null ? `${Math.round(r.estFreightCost)} (${r.minFloorApplied ? 'min floor' : `${r.estRatePerKg?.toFixed(1)}/KG`})` : '',
+      render: r => {
+        if (r.estFreightCost == null) return '—'
+        return (
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: r.estFreightCost === 0 ? '#14b8a6' : '#f1f5f9' }}>{currency(r.estFreightCost)}</div>
+            <div style={{ fontSize: 10, color: r.minFloorApplied ? '#facc15' : '#94a3b8' }}>
+              {r.estFreightCost === 0 ? 'Own Fleet' : (r.minFloorApplied ? 'min dispatch floor' : `${r.estRatePerKg?.toFixed(1)}/KG`)}
+            </div>
+          </div>
+        )
+      },
+    },
     { key: 'estTransitDays', label: 'Est. SLA', align: 'right', accessor: r => r.estTransitDays ?? 999, render: r => r.estTransitDays != null ? `${r.estTransitDays.toFixed(1)}d` : '—' },
     { key: 'recommendationReason', label: 'Dispatch Instruction', accessor: r => r.recommendationReason, render: r => <span style={{ fontSize: 11, color: '#cbd5e1' }}>{r.recommendationReason}</span> },
   ]

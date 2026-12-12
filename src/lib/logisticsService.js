@@ -253,6 +253,10 @@ function summarizeCarrierBuckets(shipments = []) {
   const byPlatCarrier = new Map()
   const byCarrier = new Map()
 
+  const activeMonths = [...new Set(shipments.map(s => s.month).filter(Boolean))].sort()
+  // Exclude outdated early contract months (e.g. pre-floor billing) when >= 4 months of history exist
+  const floorCutoffMonth = activeMonths.length >= 4 ? activeMonths[activeMonths.length - 4] : ''
+
   const add = (map, key, s) => {
     let agg = map.get(key)
     if (!agg) {
@@ -266,12 +270,20 @@ function summarizeCarrierBuckets(shipments = []) {
         slaMet: 0,
         slaTotal: 0,
         rtoCount: 0,
+        recentSmallCosts: [],
+        recentAllCosts: [],
       }
       map.set(key, agg)
     }
     agg.shipments++
     agg.tonnageKg += s.weightKg
     agg.cost += s.logisticsAmount
+    if (!floorCutoffMonth || (s.month && s.month >= floorCutoffMonth)) {
+      agg.recentAllCosts.push(s.logisticsAmount)
+      if (s.weightKg > 0 && s.weightKg <= 100) {
+        agg.recentSmallCosts.push(s.logisticsAmount)
+      }
+    }
     if (s.transitDays != null && s.transitDays >= 0) {
       agg.transitSum += s.transitDays
       agg.transitCount++
@@ -296,13 +308,29 @@ function summarizeCarrierBuckets(shipments = []) {
     }
   }
 
-  const finalize = (agg) => ({
-    ...agg,
-    avgRatePerKg: agg.tonnageKg > 0 ? agg.cost / agg.tonnageKg : null,
-    avgTransitDays: agg.transitCount > 0 ? agg.transitSum / agg.transitCount : null,
-    slaOnTimePct: agg.slaTotal > 0 ? (agg.slaMet / agg.slaTotal) * 100 : null,
-    rtoRatePct: agg.shipments > 0 ? (agg.rtoCount / agg.shipments) * 100 : 0,
-  })
+  const finalize = (agg) => {
+    const minSmall = agg.recentSmallCosts.length ? Math.min(...agg.recentSmallCosts) : null
+    const minAll = agg.recentAllCosts.length >= 2 ? Math.min(...agg.recentAllCosts) : null
+    const minDispatchCharge = (minSmall != null && minAll != null)
+      ? Math.min(minSmall, minAll)
+      : (minSmall ?? minAll ?? null)
+    return {
+      carrier: agg.carrier,
+      shipments: agg.shipments,
+      tonnageKg: agg.tonnageKg,
+      cost: agg.cost,
+      transitSum: agg.transitSum,
+      transitCount: agg.transitCount,
+      slaMet: agg.slaMet,
+      slaTotal: agg.slaTotal,
+      rtoCount: agg.rtoCount,
+      minDispatchCharge,
+      avgRatePerKg: agg.tonnageKg > 0 ? agg.cost / agg.tonnageKg : null,
+      avgTransitDays: agg.transitCount > 0 ? agg.transitSum / agg.transitCount : null,
+      slaOnTimePct: agg.slaTotal > 0 ? (agg.slaMet / agg.slaTotal) * 100 : null,
+      rtoRatePct: agg.shipments > 0 ? (agg.rtoCount / agg.shipments) * 100 : 0,
+    }
+  }
 
   const globalCarriers = [...byCarrier.values()].map(finalize)
   const cityCarriers = new Map()
@@ -428,6 +456,7 @@ export function recommendTransporter({
   const zoneInfo = classifyOperatingZone({ location, state, hubName, expiryIso, refDateIso, remarks })
   const { globalCarriers = [], cityCarriers = new Map(), platCarriers = new Map() } = benchmarks || {}
   const fallbackTransitByCarrier = new Map(globalCarriers.map(g => [g.carrier, g.avgTransitDays]))
+  const fallbackMinByCarrier = new Map(globalCarriers.map(g => [g.carrier, g.minDispatchCharge]))
   const globalByName = new Map(globalCarriers.map(g => [g.carrier, g]))
 
   if (zoneInfo.fixedCarrier === 'Own Vehicle') {
@@ -452,11 +481,15 @@ export function recommendTransporter({
 
   if (zoneInfo.fixedCarrier === 'Pon Pure Logistics') {
     const ponStat = globalByName.get('Pon Pure Logistics')
-    const estRatePerKg = ponStat?.avgRatePerKg ?? (weightKg > 0 ? 3000 / weightKg : null)
+    const baseRate = ponStat?.avgRatePerKg ?? (weightKg > 0 ? 3000 / weightKg : null)
+    const ponFloor = ponStat?.minDispatchCharge ?? 1500
+    const linearCost = (ponStat?.avgRatePerKg && weightKg > 0) ? ponStat.avgRatePerKg * weightKg : ponFloor
     const estTransitDays = ponStat?.avgTransitDays ?? 1.0
-    const estCost = currentCourier === 'Pon Pure Logistics' && currentCost != null
+    const estCost = (currentCourier === 'Pon Pure Logistics' && currentCost != null)
       ? currentCost
-      : (ponStat?.avgRatePerKg && weightKg > 0 ? ponStat.avgRatePerKg * weightKg : 3000)
+      : Math.max(linearCost, ponFloor)
+    const minFloorApplied = (currentCourier !== 'Pon Pure Logistics' || currentCost == null) && estCost > linearCost + 1
+    const estRatePerKg = (weightKg > 0 && estCost > 0) ? estCost / weightKg : baseRate
     const same = currentCourier === 'Pon Pure Logistics'
     const expNote = zoneInfo.daysToExpiry != null ? `${zoneInfo.daysToExpiry}d to expiry` : 'Near-expiry SLA'
     return {
@@ -467,13 +500,14 @@ export function recommendTransporter({
       estRatePerKg,
       estCost,
       estTransitDays,
+      minFloorApplied,
       potentialSavingsRs: 0,
       daysSaved: (!same && currentTransitDays != null) ? Math.max(0, currentTransitDays - estTransitDays) : 0,
       sameAsCurrent: same,
       scopeLabel: zoneInfo.zone,
       reason: same
         ? `Optimal urgent specialist (${expNote})`
-        : `Near-expiry dispatch (${expNote}) — hire Pon Pure Logistics`,
+        : `Near-expiry dispatch (${expNote}) — hire Pon Pure Logistics${minFloorApplied ? ` (min ₹${Math.round(ponFloor).toLocaleString('en-IN')} floor)` : ''}`,
     }
   }
 
@@ -540,15 +574,19 @@ export function recommendTransporter({
 
   const enriched = pool.map(c => {
     const estTransit = c.avgTransitDays ?? fallbackTransitByCarrier.get(c.carrier) ?? 4.0
-    const estCost = weightKg > 0 ? c.avgRatePerKg * weightKg : c.cost / Math.max(1, c.shipments)
-    return { ...c, estTransit, estCost }
+    const floor = c.minDispatchCharge ?? fallbackMinByCarrier.get(c.carrier) ?? 0
+    const linearCost = weightKg > 0 ? c.avgRatePerKg * weightKg : c.cost / Math.max(1, c.shipments)
+    const estCost = (weightKg > 0 && floor > 0) ? Math.max(linearCost, floor) : linearCost
+    const minFloorApplied = weightKg > 0 && floor > 0 && estCost > linearCost + 1
+    const effRate = weightKg > 0 ? estCost / weightKg : c.avgRatePerKg
+    return { ...c, estTransit, estCost, linearCost, floor, minFloorApplied, effRate }
   })
 
-  const minRate = Math.min(...enriched.map(c => c.avgRatePerKg))
+  const minRate = Math.min(...enriched.map(c => c.effRate))
   const minTransit = Math.max(0.5, Math.min(...enriched.map(c => c.estTransit)))
 
   const scored = enriched.map(c => {
-    const costRatio = c.avgRatePerKg / minRate
+    const costRatio = c.effRate / minRate
     const speedRatio = Math.max(0.5, c.estTransit) / minTransit
     const rtoPenalty = 1 + (c.rtoRatePct || 0) / 100
     const score = 0.55 * costRatio + 0.35 * speedRatio + 0.10 * rtoPenalty
@@ -556,7 +594,7 @@ export function recommendTransporter({
   }).sort((a, b) => a.score - b.score)
 
   const best = scored[0]
-  const bestCostCarrier = [...enriched].sort((a, b) => a.avgRatePerKg - b.avgRatePerKg)[0]
+  const bestCostCarrier = [...enriched].sort((a, b) => a.effRate - b.effRate)[0]
   const fastestCarrier = [...enriched].sort((a, b) => a.estTransit - b.estTransit)[0]
 
   const currentIllegalCarrier = Boolean(currentCourier && !allowed.has(currentCourier))
@@ -569,9 +607,11 @@ export function recommendTransporter({
     ? currentTransitDays - best.estTransit
     : 0
 
-  let reason = `₹${best.avgRatePerKg.toFixed(1)}/KG · ${best.estTransit.toFixed(1)}d (${scopeLabel})`
+  let reason = best.minFloorApplied
+    ? `Min floor ₹${Math.round(best.floor).toLocaleString('en-IN')} (${best.avgRatePerKg.toFixed(1)}/KG base) · ${best.estTransit.toFixed(1)}d (${scopeLabel})`
+    : `₹${best.avgRatePerKg.toFixed(1)}/KG · ${best.estTransit.toFixed(1)}d (${scopeLabel})`
   if (currentIllegalCarrier) {
-    reason = `${zoneInfo.zone}: ${currentCourier} not eligible — use ${best.carrier} (₹${best.avgRatePerKg.toFixed(1)}/KG)`
+    reason = `${zoneInfo.zone}: ${currentCourier} not eligible — use ${best.carrier} (${best.minFloorApplied ? `min ₹${Math.round(best.floor).toLocaleString('en-IN')}` : `₹${best.avgRatePerKg.toFixed(1)}/KG`})`
   } else if (sameAsCurrent) {
     reason = `Optimal in ${zoneInfo.zone} (${reason})`
   } else if (potentialSavingsRs > 25 || daysSaved >= 0.5) {
@@ -586,9 +626,10 @@ export function recommendTransporter({
     recommendedCarrier: best.carrier,
     bestCostCarrier: bestCostCarrier.carrier,
     fastestCarrier: fastestCarrier.carrier,
-    estRatePerKg: best.avgRatePerKg,
+    estRatePerKg: best.effRate,
     estCost: best.estCost,
     estTransitDays: best.estTransit,
+    minFloorApplied: best.minFloorApplied,
     potentialSavingsRs,
     daysSaved,
     sameAsCurrent,
@@ -876,6 +917,7 @@ export function buildLogisticsAnalytics({
       estRatePerKg: rec?.estRatePerKg ?? null,
       estFreightCost: rec?.estCost ?? null,
       estTransitDays: rec?.estTransitDays ?? null,
+      minFloorApplied: Boolean(rec?.minFloorApplied),
       recommendationReason: rec?.reason || 'Insufficient lane history',
     })
   }
