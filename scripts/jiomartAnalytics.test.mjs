@@ -101,3 +101,16 @@ test('uses unique Main Data net amounts for payable shipments, not repeated disb
   assert.equal(metrics.cogs, 2000)
   assert.equal(metrics.estimatedProfit, 5500)
 })
+
+test('leaves suggestedPrice null when SKU has no cost price instead of inventing 0', () => {
+  const metrics = calculateJioMartMetrics({
+    orders: [
+      { orderId: 'S1', sku: 'NOCOST', qty: '1', grossAmount: '200', netSalesAmount: '120' },
+    ],
+    payments: [],
+    costs: [],
+  })
+  const row = metrics.products.find(r => r.sku === 'NOCOST')
+  assert.ok(row)
+  assert.equal(row.suggestedPrice, null)
+})

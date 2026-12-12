@@ -47,13 +47,18 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
 
   const pageRows = (sorted || []).slice(page * perPage, page * perPage + perPage)
 
+  const resolveExportValue = (col, row) => {
+    const raw = col.exportAccessor ? col.exportAccessor(row) : accessors[col.key](row)
+    return raw != null && typeof raw === 'object' ? '' : raw
+  }
+
   const doExport = () => {
     if (!filename || !sorted.length) return
     const lines = []
     lines.push(columns.map(c => csvEscape(c.label)).join(','))
     sorted.forEach(r => {
       lines.push(columns.map(c => {
-        const v = c.exportAccessor ? c.exportAccessor(r) : accessors[c.key](r)
+        const v = resolveExportValue(c, r)
         return csvEscape(c.align === 'right' ? csvNum(v) : String(v ?? ''))
       }).join(','))
     })
@@ -66,12 +71,28 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
     const aoa = [columns.map(c => c.label)]
     sorted.forEach(r => {
       aoa.push(columns.map(c => {
-        const v = c.exportAccessor ? c.exportAccessor(r) : accessors[c.key](r)
-        return c.align === 'right' ? Number(csvNum(v) || 0) : String(v ?? '')
+        const v = resolveExportValue(c, r)
+        if (c.align === 'right') {
+          const parsed = csvNum(v)
+          return parsed === '' ? '' : Number(parsed)
+        }
+        return String(v ?? '')
       }))
     })
     downloadXLSX(aoa, xlsxName, 'Data')
   }
+
+  const pageItems = useMemo(() => {
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i)
+    const items = [0]
+    const start = Math.max(1, page - 1)
+    const end = Math.min(totalPages - 2, page + 1)
+    if (start > 1) items.push('ellipsis-left')
+    for (let i = start; i <= end; i++) items.push(i)
+    if (end < totalPages - 2) items.push('ellipsis-right')
+    items.push(totalPages - 1)
+    return items
+  }, [page, totalPages])
 
   return (
     <div>
@@ -137,10 +158,9 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
       {totalPages > 1 && (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
           <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0} style={{ ...pageBtn(false), opacity: page === 0 ? 0.4 : 1 }}>←</button>
-          {Array.from({ length: totalPages }).slice(0, 8).map((_, i) => (
-            <button key={i} onClick={() => setPage(i)} style={pageBtn(page === i)}>{i + 1}</button>
-          ))}
-          {totalPages > 8 && <span style={{ fontSize: 12, color: '#64748b' }}>… {totalPages}</span>}
+          {pageItems.map(item => typeof item === 'string'
+            ? <span key={item} style={{ fontSize: 12, color: '#64748b', padding: '0 4px' }}>…</span>
+            : <button key={item} onClick={() => setPage(item)} style={pageBtn(page === item)}>{item + 1}</button>)}
           <button onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={page >= totalPages - 1} style={{ ...pageBtn(false), opacity: page >= totalPages - 1 ? 0.4 : 1 }}>→</button>
         </div>
       )}

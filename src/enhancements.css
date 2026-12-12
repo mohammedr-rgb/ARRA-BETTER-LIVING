@@ -45,9 +45,15 @@
 /* === ENHANCED STAT CARDS === */
 .stat-card {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   backdrop-filter: blur(10px);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.stat-card:hover,
+.stat-card:focus-within,
+.stat-card:has(.popover) {
+  z-index: 60;
 }
 
 .stat-card::before {
@@ -57,6 +63,7 @@
   left: 0;
   right: 0;
   height: 3px;
+  border-radius: 16px 16px 0 0;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
   opacity: 0;
   transition: opacity 0.3s ease;
@@ -93,7 +100,7 @@
 /* === ENHANCED CHART CARDS === */
 .chart-card {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -104,6 +111,7 @@
   left: 0;
   right: 0;
   bottom: 0;
+  border-radius: inherit;
   background: linear-gradient(135deg, rgba(59, 130, 246, 0.03) 0%, transparent 50%);
   pointer-events: none;
 }

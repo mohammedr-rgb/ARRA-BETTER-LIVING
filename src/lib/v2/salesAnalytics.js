@@ -1,10 +1,12 @@
 import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
 import {
+  buildCanonicalProductSignature,
   buildCityCompetitorProfile,
   diagnoseCityGrowthAndFix,
   diagnoseLossAndFix,
   resolveSaleSheetEconomics,
 } from './masterPoAnalytics.js'
+import { normalizeMasterPoForPlanning } from './demandPlanning.js'
 
 export { normalizeAlias, salesDate, salesNumber }
 
@@ -395,6 +397,8 @@ export function calculateQCommerceDashboard({
   inventory = [],
   competitors = [],
   parity = [],
+  masterPoRows = [],
+  aliases = {},
   from = '',
   to = '',
   platform = 'All',
@@ -402,6 +406,9 @@ export function calculateQCommerceDashboard({
   city = 'All',
   skuSearch = '',
 } = {}) {
+  const poLookup = masterPoRows?.length
+    ? normalizeMasterPoForPlanning(masterPoRows, aliases)
+    : { specsBySig: new Map(), openPosByPlatSig: new Map() }
   const search = skuSearch.trim().toLowerCase()
   const baseSales = sales.filter(row =>
     (platform === 'All' || row.platform === platform)
@@ -443,11 +450,11 @@ export function calculateQCommerceDashboard({
 
   const currentSummary = summarizeSalesSlice(filteredSales)
 
-  // Filter latest inventory snapshot rows by active non-date filters
+  // Filter latest inventory snapshot rows by active non-date filters without leaking unmapped cities/categories
   const filteredInventory = inventory.filter(row =>
     (platform === 'All' || row.platform === platform)
-    && (city === 'All' || !row.city || row.city === city)
-    && (category === 'All' || !row.category || row.category === category)
+    && (city === 'All' || row.city === city)
+    && (category === 'All' || row.category === category)
     && (!search || `${row.productName} ${row.itemCode} ${row.sku}`.toLowerCase().includes(search))
   )
 
@@ -767,7 +774,13 @@ export function calculateQCommerceDashboard({
     sAgg.derivedBoxes += econ.derivedBoxes
   }
 
-  // Ensure inventory-only SKUs (e.g. stocked out with 0 sales in period) also appear in Action Grid
+  // Populate latest MRP lookup by canonical signature from Instamart parity rows
+  const mrpBySig = new Map()
+  for (const pRow of parity) {
+    if (!(pRow.mrp > 0) || !pRow.productName) continue
+    const pSig = buildCanonicalProductSignature(pRow.productName).signature
+    mrpBySig.set(pSig, Math.max(mrpBySig.get(pSig) || 0, pRow.mrp))
+  }
   for (const [skuKey, inv] of invBySkuKey.entries()) {
     if (!skuMap.has(skuKey)) {
       skuMap.set(skuKey, {
@@ -869,6 +882,10 @@ export function calculateQCommerceDashboard({
 
   const skuActionGrid = [...skuMap.values()].map(row => {
     const inv = invBySkuKey.get(row.key)
+    const sig = row.signature || buildCanonicalProductSignature(row.productName).signature
+    const spec = poLookup.specsBySig.get(sig)
+    const poEntry = poLookup.openPosByPlatSig.get(`${row.platform}|${sig}`)
+    const effectivePoMrp = row.poMrp || mrpBySig.get(sig) || spec?.mrp || null
     const currentStock = inv ? inv.currentStock : null
     const dailyRunRate = row.unitsSold / activeDays
     const doi = currentStock == null
@@ -891,11 +908,16 @@ export function calculateQCommerceDashboard({
       netRevenue: row.netRevenue,
       invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
       offerTotal: row.offerTotal,
-      poMrp: row.poMrp,
+      poMrp: effectivePoMrp,
     })
+
+    const combinedOpenPoQty = (inv?.openPoQty || poEntry?.openPoQty)
+      ? Math.max(inv?.openPoQty ?? 0, poEntry?.openPoQty ?? 0)
+      : (inv ? inv.openPoQty : null)
 
     return {
       ...row,
+      poMrp: effectivePoMrp,
       asp: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
       gmvPerUnit: row.unitsSold > 0 ? row.grossSales / row.unitsSold : null,
       netPerUnit: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
@@ -909,7 +931,11 @@ export function calculateQCommerceDashboard({
       ...diagnosis,
       dailyRunRate,
       currentStock,
-      openPoQty: inv ? inv.openPoQty : null,
+      openPoQty: combinedOpenPoQty,
+      incomingPoQty: poEntry?.incomingPoQty ?? 0,
+      noStockBacklogQty: poEntry?.noStockBacklogQty ?? 0,
+      nextAppointmentDate: poEntry?.nextAppointmentDate ?? null,
+      openPoRecords: poEntry?.poRecords ?? [],
       doi: effectiveDoi,
       oosNodes: inv ? inv.oosNodes : 0,
       totalNodes: inv ? inv.nodes : 0,

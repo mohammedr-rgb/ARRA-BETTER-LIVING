@@ -37,7 +37,10 @@ export class ErrorBoundary extends Component {
             {this.state.error?.message || 'An unexpected error occurred'}
           </div>
           <button
-            onClick={() => this.setState({ hasError: false, error: null })}
+            onClick={() => {
+              this.setState({ hasError: false, error: null })
+              if (this.props.onReset) this.props.onReset()
+            }}
             style={{
               background: '#3b82f6',
               border: 'none',

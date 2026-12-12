@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { uniqueByPO, parseMMDDDate, num, sumPOField, sumField, productSummary } from '../lib/utils'
+import { uniqueByPO, parseMMDDDate, sumPOField, sumField, productSummary, isClosedPOStatus, calcFillRate } from '../lib/utils'
 
 export function BoardReport({ data, metrics }) {
   const report = useMemo(() => {
@@ -10,8 +10,6 @@ export function BoardReport({ data, metrics }) {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const weekAgo = new Date(today)
     weekAgo.setDate(weekAgo.getDate() - 7)
-    const monthAgo = new Date(today)
-    monthAgo.setMonth(monthAgo.getMonth() - 1)
     
     // This week
     const thisWeekPOs = poData.filter(r => {
@@ -25,15 +23,22 @@ export function BoardReport({ data, metrics }) {
       return d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
     })
     
-    // Top cities
+    // Top cities (PO value deduplicated per PO via poValMap)
+    const poValMap = {}
+    for (const r of data) {
+      const po = r['PO Number']; if (!po) continue
+      const v = parseFloat(String(r['PO Value with Tax'] ?? '').replace(/[^0-9.-]/g, '')) || 0
+      if (v > (poValMap[po] || 0)) poValMap[po] = v
+    }
+
     const cityStats = {}
     for (const r of poData) {
       const c = r['City']; if (!c) continue
-      if (!cityStats[c]) cityStats[c] = { orders: 0, delivered: 0, rto: 0, value: 0 }
+      if (!cityStats[c]) cityStats[c] = { city: c, orders: 0, delivered: 0, rto: 0, value: 0 }
       cityStats[c].orders++
       if (r['Status'] === 'Delivered') cityStats[c].delivered++
       if (r['Status'] === 'RTO') cityStats[c].rto++
-      cityStats[c].value += num(r['PO Value with Tax'])
+      cityStats[c].value += poValMap[r['PO Number']] || 0
     }
     const topCities = Object.values(cityStats).sort((a, b) => b.orders - a.orders).slice(0, 5)
     
@@ -41,11 +46,11 @@ export function BoardReport({ data, metrics }) {
     const platStats = {}
     for (const r of poData) {
       const p = r['Platform'] || 'Unknown'
-      if (!platStats[p]) platStats[p] = { orders: 0, delivered: 0, rto: 0, value: 0 }
+      if (!platStats[p]) platStats[p] = { platform: p, orders: 0, delivered: 0, rto: 0, value: 0 }
       platStats[p].orders++
       if (r['Status'] === 'Delivered') platStats[p].delivered++
       if (r['Status'] === 'RTO') platStats[p].rto++
-      platStats[p].value += num(r['PO Value with Tax'])
+      platStats[p].value += poValMap[r['PO Number']] || 0
     }
     const topPlatforms = Object.values(platStats).sort((a, b) => b.orders - a.orders).slice(0, 5)
     
@@ -57,16 +62,16 @@ export function BoardReport({ data, metrics }) {
     }
     const topReasons = Object.entries(reasonStats).sort((a, b) => b[1] - a[1]).slice(0, 3)
     
-    // Top products
-    const products = productSummary(data).slice(0, 5)
+    // Top products by Sales Value
+    const products = [...productSummary(data)].sort((a, b) => b.value - a.value).slice(0, 5)
     
     return {
       totalPOs: poData.length,
       delivered: poData.filter(r => r['Status'] === 'Delivered').length,
       rto: poData.filter(r => r['Status'] === 'RTO').length,
-      active: poData.filter(r => !['Delivered', 'RTO'].includes(r['Status'] || '')).length,
-      totalValue: sumPOField(poData, 'PO Value with Tax'),
-      totalTonnage: sumField(poData, 'Tonnage'),
+      active: poData.filter(r => !isClosedPOStatus(r['Status'])).length,
+      totalValue: sumPOField(data, 'PO Value with Tax'),
+      totalTonnage: sumField(data, 'Tonnage'),
       thisWeek: {
         pos: thisWeekPOs.length,
         delivered: thisWeekPOs.filter(r => r['Status'] === 'Delivered').length,
@@ -81,7 +86,7 @@ export function BoardReport({ data, metrics }) {
       topPlatforms,
       topReasons,
       products,
-      avgFillRate: metrics?.avgFillRate || 0
+      avgFillRate: metrics?.avgFillRate ?? calcFillRate(data)
     }
   }, [data, metrics])
   
@@ -93,8 +98,10 @@ export function BoardReport({ data, metrics }) {
     
     lines.push('--- OVERALL SUMMARY ---')
     lines.push(`Total POs: ${report.totalPOs}`)
-    lines.push(`Delivered: ${report.delivered} (${Math.round(report.delivered / report.totalPOs * 100)}%)`)
-    lines.push(`RTO: ${report.rto} (${Math.round(report.rto / report.totalPOs * 100)}%)`)
+    const delPct = report.totalPOs ? Math.round(report.delivered / report.totalPOs * 100) : 0
+    const rtoPct = report.totalPOs ? Math.round(report.rto / report.totalPOs * 100) : 0
+    lines.push(`Delivered: ${report.delivered} (${delPct}%)`)
+    lines.push(`RTO: ${report.rto} (${rtoPct}%)`)
     lines.push(`Active: ${report.active}`)
     lines.push(`Total Value: ₹${Math.round(report.totalValue).toLocaleString()}`)
     lines.push(`Total Tonnage: ${Math.round(report.totalTonnage).toLocaleString()} KG`)

@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend, ComposedChart, Line
+  PieChart, Pie, Cell
 } from 'recharts'
 import {
   LOGISTICS_SPREADSHEET_ID,
@@ -12,7 +12,6 @@ import {
 } from '../lib/logisticsService'
 import { StatCard, ProfileSection, TooltipRow } from '../components/ui'
 import { DataTable } from '../components/DataTable'
-import { csvEscape, downloadCSV, downloadXLSX } from '../lib/utils'
 
 const CARRIER_COLORS = {
   CXL: '#3b82f6',
@@ -29,14 +28,12 @@ const PERIOD_OPTIONS = [
   { id: 'w4', label: 'Week 4 (22–30 Sep)', start: 22, end: 31 },
 ]
 
-export default function LogisticsTab() {
+export default function LogisticsTab({ onOpenPO }) {
   const [shipments, setShipments] = useState(() => getLocalSepShipments())
   const [isLoading, setIsLoading] = useState(false)
   const [isLiveSync, setIsLiveSync] = useState(false)
-  const [lastSyncTime, setLastSyncTime] = useState(null)
 
   // Filters
-  const [selectedMonth, setSelectedMonth] = useState('September 2026')
   const [selectedPeriod, setSelectedPeriod] = useState('all')
   const [selectedCarrier, setSelectedCarrier] = useState('All')
   const [selectedDest, setSelectedDest] = useState('All')
@@ -52,7 +49,6 @@ export default function LogisticsTab() {
         setShipments(result.shipments)
         setIsLiveSync(true)
       }
-      setLastSyncTime(new Date())
     } catch (err) {
       console.error('Failed to sync SEP -2026 live sheet:', err)
     } finally {
@@ -96,9 +92,8 @@ export default function LogisticsTab() {
     })
   }, [shipments, selectedPeriod, selectedCarrier, selectedDest, selectedConsignee, searchQuery])
 
-  // Computed KPIs based purely on filtered SEP -2026 records
+  // Computed KPIs based strictly on filtered records
   const kpiData = useMemo(() => calculateSepKPIs(filteredShipments), [filteredShipments])
-  const overallKPIs = useMemo(() => calculateSepKPIs(shipments), [shipments])
 
   // Unique dropdown options
   const allDestinations = useMemo(() => {
@@ -122,17 +117,6 @@ export default function LogisticsTab() {
     ].filter(x => x.value > 0)
   }, [kpiData])
 
-  // Carrier Share Donut Data
-  const carrierPieData = useMemo(() => {
-    return (kpiData.carriers || []).map(c => ({
-      name: c.carrier,
-      tonnage: c.tonnage,
-      spend: c.cost,
-      rate: c.avgRate,
-      color: CARRIER_COLORS[c.carrier] || '#64748b',
-    }))
-  }, [kpiData])
-
   // Destination Economics Chart Data
   const destChartData = useMemo(() => {
     return (kpiData.destinations || []).slice(0, 8).map(d => {
@@ -147,75 +131,7 @@ export default function LogisticsTab() {
     })
   }, [kpiData])
 
-  // Export handlers
-  const handleExportCSV = () => {
-    const headers = [
-      'S.NO', 'PO', 'DATE -DISPATCH', 'FROM', 'TO', 'CONSIGNEE',
-      'LR number', 'QTY', 'INVOICE', 'WEIGHT (KG)', 'TRANSPORT',
-      'KG COST (₹)', 'DOCKET CHARGE (₹)', 'STATIONARY & FUEL (₹)',
-      'Value without GST (₹)', 'GST (₹)', 'Overall (₹)', 'Rate (₹/KG)'
-    ]
-    const rows = [headers.join(',')]
-    filteredShipments.forEach(s => {
-      rows.push([
-        s.sno,
-        csvEscape(s.po),
-        csvEscape(s.date),
-        csvEscape(s.from),
-        csvEscape(s.to),
-        csvEscape(s.consignee),
-        csvEscape(s.lrNo),
-        s.qty,
-        csvEscape(s.invoice),
-        s.weight,
-        csvEscape(s.carrier),
-        s.kgCost,
-        s.docket,
-        s.stationaryAndFuel,
-        s.valWithoutGST,
-        s.gst,
-        s.overall,
-        s.ratePerKg,
-      ].join(','))
-    })
-    downloadCSV(rows, `SEP_2026_Logistics_Cost_Report_${selectedCarrier}.csv`)
-  }
-
-  const handleExportXLSX = () => {
-    const aoa = [
-      [
-        'S.NO', 'PO', 'DATE -DISPATCH', 'FROM', 'TO', 'CONSIGNEE',
-        'LR number', 'QTY', 'INVOICE', 'WEIGHT (KG)', 'TRANSPORT',
-        'KG COST (₹)', 'DOCKET CHARGE (₹)', 'STATIONARY & FUEL (₹)',
-        'Value without GST (₹)', 'GST (₹)', 'Overall (₹)', 'Rate (₹/KG)'
-      ]
-    ]
-    filteredShipments.forEach(s => {
-      aoa.push([
-        s.sno,
-        s.po,
-        s.date,
-        s.from,
-        s.to,
-        s.consignee,
-        s.lrNo,
-        s.qty,
-        s.invoice,
-        s.weight,
-        s.carrier,
-        s.kgCost,
-        s.docket,
-        s.stationaryAndFuel,
-        s.valWithoutGST,
-        s.gst,
-        s.overall,
-        s.ratePerKg,
-      ])
-    })
-    downloadXLSX(aoa, `SEP_2026_Logistics_Cost_Report_${selectedCarrier}.xlsx`, 'SEP -2026')
-  }
-
-  // DataTable column definitions matching SEP -2026 exactly
+  // DataTable column definitions with proper accessors & PO drilldown
   const tableColumns = [
     {
       key: 'sno',
@@ -227,7 +143,16 @@ export default function LogisticsTab() {
     {
       key: 'po',
       label: 'PO Number',
-      render: r => (
+      accessor: r => r.po || '',
+      render: r => r.po && onOpenPO ? (
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); onOpenPO({ 'PO Number': r.po }) }}
+          style={{ background: 'none', border: 0, padding: 0, fontFamily: 'monospace', fontWeight: 600, color: '#38bdf8', cursor: 'pointer', textDecoration: 'underline' }}
+        >
+          {r.po}
+        </button>
+      ) : (
         <span style={{ fontFamily: 'monospace', fontWeight: 600, color: r.po ? '#38bdf8' : '#64748b' }}>
           {r.po || '—'}
         </span>
@@ -241,6 +166,7 @@ export default function LogisticsTab() {
     {
       key: 'carrier',
       label: 'Transport',
+      accessor: r => r.carrier || '',
       render: r => {
         const color = CARRIER_COLORS[r.carrier] || '#94a3b8'
         return (
@@ -262,6 +188,7 @@ export default function LogisticsTab() {
     {
       key: 'route',
       label: 'Route',
+      accessor: r => `${r.from || 'Coimbatore-TR'} -> ${r.to || ''}`,
       render: r => (
         <span style={{ fontSize: 12 }}>
           <span style={{ color: '#94a3b8' }}>{r.from || 'Coimbatore-TR'}</span>
@@ -283,6 +210,7 @@ export default function LogisticsTab() {
     {
       key: 'lrNo',
       label: 'LR Number',
+      accessor: r => r.lrNo || '',
       render: r => (
         <span style={{ fontSize: 11, color: '#cbd5e1', fontFamily: 'monospace' }}>
           {r.lrNo || '—'}
@@ -476,7 +404,7 @@ export default function LogisticsTab() {
               <span>📅</span> Month Filter:
             </span>
             <button
-              onClick={() => { setSelectedMonth('September 2026'); setSelectedPeriod('all'); }}
+              onClick={() => setSelectedPeriod('all')}
               style={{
                 padding: '6px 14px',
                 borderRadius: 16,
@@ -533,20 +461,24 @@ export default function LogisticsTab() {
           color="#3b82f6"
           value={'₹' + Math.round(kpiData.totalCost).toLocaleString()}
           change={`₹${Math.round(kpiData.breakdown.valWithoutGST).toLocaleString()} w/o GST + ₹${Math.round(kpiData.breakdown.gst).toLocaleString()} GST`}
-          tooltip={
-            <div>
-              <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
-                September Spend Breakdown (Sheet: SEP -2026)
+          tooltip={(() => {
+            const tot = kpiData.totalCost || 1
+            const pct = (v) => ((v / tot) * 100).toFixed(1)
+            return (
+              <div>
+                <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
+                  Filtered Spend Breakdown
+                </div>
+                <TooltipRow label="Base Freight (KG Cost)" value={`₹${Math.round(kpiData.breakdown.kgCost).toLocaleString()} (${pct(kpiData.breakdown.kgCost)}%)`} valueColor="#38bdf8" />
+                <TooltipRow label="Docket / Fixed Charges" value={`₹${Math.round(kpiData.breakdown.docket).toLocaleString()} (${pct(kpiData.breakdown.docket)}%)`} valueColor="#a855f7" />
+                <TooltipRow label="Fuel Surcharge & Stat" value={`₹${Math.round(kpiData.breakdown.stationaryAndFuel).toLocaleString()} (${pct(kpiData.breakdown.stationaryAndFuel)}%)`} valueColor="#f97316" />
+                <TooltipRow label="GST" value={`₹${Math.round(kpiData.breakdown.gst).toLocaleString()} (${pct(kpiData.breakdown.gst)}%)`} valueColor="#22c55e" />
+                <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
+                  <TooltipRow label="Total Filtered Spend" value={`₹${Math.round(kpiData.totalCost).toLocaleString()}`} valueColor="#22c55e" />
+                </div>
               </div>
-              <TooltipRow label="Base Freight (KG Cost)" value={`₹${Math.round(kpiData.breakdown.kgCost).toLocaleString()} (71.2%)`} valueColor="#38bdf8" />
-              <TooltipRow label="Docket / Fixed Charges" value={`₹${Math.round(kpiData.breakdown.docket).toLocaleString()} (20.3%)`} valueColor="#a855f7" />
-              <TooltipRow label="Fuel Surcharge & Stat" value={`₹${Math.round(kpiData.breakdown.stationaryAndFuel).toLocaleString()} (4.0%)`} valueColor="#f97316" />
-              <TooltipRow label="GST (18% & 5%)" value={`₹${Math.round(kpiData.breakdown.gst).toLocaleString()} (8.0%)`} valueColor="#22c55e" />
-              <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
-                <TooltipRow label="Total Overall Spend" value={`₹${kpiData.totalCost.toLocaleString()}`} valueColor="#22c55e" />
-              </div>
-            </div>
-          }
+            )
+          })()}
         />
 
         <StatCard
@@ -619,75 +551,40 @@ export default function LogisticsTab() {
           }
         />
 
-        <StatCard
-          label="CXL Transport"
-          icon="🚚"
-          color="#3b82f6"
-          value={'₹' + Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.cost || 122605.88).toLocaleString()}
-          change={`Avg: ₹${(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.avgRate || 10.89).toFixed(2)}/kg • ${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.tonnage || 11255).toLocaleString()} KG (67.2% vol)`}
-          tooltip={
-            <div>
-              <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
-                CXL Operational Profile (SEP -2026)
-              </div>
-              <TooltipRow label="Total Shipments" value={`${overallKPIs.carriers.find(c => c.carrier === 'CXL')?.shipments || 26} dispatches`} valueColor="#3b82f6" />
-              <TooltipRow label="Total Weight" value={`${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.tonnage || 11255).toLocaleString()} KG (67.2% of Sep)`} valueColor="#3b82f6" />
-              <TooltipRow label="Base Freight (KG Cost)" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.kgCost || 70467.5).toLocaleString()}`} valueColor="#38bdf8" />
-              <TooltipRow label="Docket Charges" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.docket || 43700).toLocaleString()}`} valueColor="#a855f7" />
-              <TooltipRow label="Fuel Surcharge" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.stationaryAndFuel || 2600).toLocaleString()}`} valueColor="#f97316" />
-              <TooltipRow label="GST (5%)" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'CXL')?.gst || 5838.38).toLocaleString()}`} valueColor="#22c55e" />
-              <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
-                <TooltipRow label="Total Overall Spend" value={`₹1,22,605.88 (₹10.89/kg)`} valueColor="#22c55e" />
-              </div>
-            </div>
+        {['CXL', 'RIVIGO', 'LCC'].map(carrierId => {
+          const stat = (kpiData.carriers || []).find(c => c.carrier === carrierId) || {
+            carrier: carrierId, cost: 0, avgRate: 0, tonnage: 0, volumeShare: '0', shipments: 0, kgCost: 0, docket: 0, stationaryAndFuel: 0, gst: 0,
           }
-        />
-
-        <StatCard
-          label="RIVIGO Express"
-          icon="🚀"
-          color="#f97316"
-          value={'₹' + Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.cost || 54611.82).toLocaleString()}
-          change={`Avg: ₹${(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.avgRate || 20.69).toFixed(2)}/kg • ${Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.tonnage || 2640.1).toLocaleString()} KG (15.8% vol)`}
-          tooltip={
-            <div>
-              <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
-                RIVIGO Operational Profile (SEP -2026)
-              </div>
-              <TooltipRow label="Total Shipments" value={`${overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.shipments || 14} dispatches`} valueColor="#f97316" />
-              <TooltipRow label="Total Weight" value={`${(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.tonnage || 2640.1).toLocaleString()} KG (15.8% of Sep)`} valueColor="#f97316" />
-              <TooltipRow label="Base Freight (KG Cost)" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.kgCost || 26901).toLocaleString()}`} valueColor="#38bdf8" />
-              <TooltipRow label="Docket / Drop Charges" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.docket || 14000).toLocaleString()}`} valueColor="#a855f7" />
-              <TooltipRow label="Fuel Surcharge (20%)" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.stationaryAndFuel || 5380.2).toLocaleString()}`} valueColor="#f97316" />
-              <TooltipRow label="GST (18%)" value={`₹${Math.round(overallKPIs.carriers.find(c => c.carrier === 'RIVIGO')?.gst || 8330.62).toLocaleString()}`} valueColor="#22c55e" />
-              <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
-                <TooltipRow label="Total Overall Spend" value={`₹54,611.82 (₹20.69/kg)`} valueColor="#22c55e" />
-              </div>
-            </div>
-          }
-        />
-
-        <StatCard
-          label="LCC Logistics"
-          icon="📦"
-          color="#a855f7"
-          value={'₹' + Math.round(overallKPIs.carriers.find(c => c.carrier === 'LCC')?.cost || 34650.50).toLocaleString()}
-          change={`Avg: ₹${(overallKPIs.carriers.find(c => c.carrier === 'LCC')?.avgRate || 12.14).toFixed(2)}/kg • ${Math.round(overallKPIs.carriers.find(c => c.carrier === 'LCC')?.tonnage || 2855).toLocaleString()} KG (17.0% vol)`}
-          tooltip={
-            <div>
-              <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
-                LCC Operational Profile (SEP -2026)
-              </div>
-              <TooltipRow label="Total Shipments" value={`${overallKPIs.carriers.find(c => c.carrier === 'LCC')?.shipments || 7} dispatches`} valueColor="#a855f7" />
-              <TooltipRow label="Total Weight" value={`${Math.round(overallKPIs.carriers.find(c => c.carrier === 'LCC')?.tonnage || 2855).toLocaleString()} KG (17.0% of Sep)`} valueColor="#a855f7" />
-              <TooltipRow label="Total Spend" value={`₹34,650.50 (₹12.14/kg flat)`} valueColor="#a855f7" />
-              <TooltipRow label="Active Corridors" value="Chennai, Kochi" valueColor="#f1f5f9" />
-              <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
-                <TooltipRow label="Carrier Role" value="Regional secondary & emergency overflow" valueColor="#10b981" />
-              </div>
-            </div>
-          }
-        />
+          const color = CARRIER_COLORS[carrierId] || '#3b82f6'
+          const label = carrierId === 'CXL' ? 'CXL Transport' : carrierId === 'RIVIGO' ? 'RIVIGO Express' : 'LCC Logistics'
+          const icon = carrierId === 'CXL' ? '🚚' : carrierId === 'RIVIGO' ? '🚀' : '📦'
+          return (
+            <StatCard
+              key={carrierId}
+              label={label}
+              icon={icon}
+              color={color}
+              value={'₹' + Math.round(stat.cost).toLocaleString()}
+              change={`Avg: ₹${stat.avgRate.toFixed(2)}/kg • ${Math.round(stat.tonnage).toLocaleString()} KG (${stat.volumeShare}% vol)`}
+              tooltip={
+                <div>
+                  <div style={{ fontWeight: 700, color: '#f1f5f9', marginBottom: 6, fontSize: 12 }}>
+                    {carrierId} Filtered Profile
+                  </div>
+                  <TooltipRow label="Total Shipments" value={`${stat.shipments} dispatches`} valueColor={color} />
+                  <TooltipRow label="Total Weight" value={`${Math.round(stat.tonnage).toLocaleString()} KG (${stat.volumeShare}% of filtered)`} valueColor={color} />
+                  <TooltipRow label="Base Freight (KG Cost)" value={`₹${Math.round(stat.kgCost).toLocaleString()}`} valueColor="#38bdf8" />
+                  <TooltipRow label="Docket / Drop Charges" value={`₹${Math.round(stat.docket).toLocaleString()}`} valueColor="#a855f7" />
+                  <TooltipRow label="Fuel & Stationery" value={`₹${Math.round(stat.stationaryAndFuel).toLocaleString()}`} valueColor="#f97316" />
+                  <TooltipRow label="GST" value={`₹${Math.round(stat.gst).toLocaleString()}`} valueColor="#22c55e" />
+                  <div style={{ borderTop: '1px solid #334155', marginTop: 4, paddingTop: 4 }}>
+                    <TooltipRow label="Total Filtered Spend" value={`₹${Math.round(stat.cost).toLocaleString()} (₹${stat.avgRate.toFixed(2)}/kg)`} valueColor="#22c55e" />
+                  </div>
+                </div>
+              }
+            />
+          )
+        })}
       </div>
 
       {/* VISUALIZATION CARDS */}
@@ -697,10 +594,10 @@ export default function LogisticsTab() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
             <div>
               <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#f1f5f9' }}>
-                Cost Component Composition (SEP -2026)
+                Cost Component Composition
               </h3>
               <p style={{ fontSize: 12, color: '#94a3b8', margin: '3px 0 0' }}>
-                Base Freight (₹1.51L) vs Docket Charges (₹43k) vs Fuel (₹8.5k) vs GST (₹17k)
+                Base Freight (₹{Math.round(kpiData.breakdown.kgCost).toLocaleString()}) · Docket (₹{Math.round(kpiData.breakdown.docket).toLocaleString()}) · Fuel (₹{Math.round(kpiData.breakdown.stationaryAndFuel).toLocaleString()}) · GST (₹{Math.round(kpiData.breakdown.gst).toLocaleString()})
               </p>
             </div>
           </div>
@@ -780,7 +677,7 @@ export default function LogisticsTab() {
               </tr>
             </thead>
             <tbody>
-              {(overallKPIs.carriers || []).map((c) => (
+              {(kpiData.carriers || []).map((c) => (
                 <tr key={c.carrier} style={{ borderBottom: '1px solid #33415580' }}>
                   <td style={{ padding: '12px', fontWeight: 700, color: CARRIER_COLORS[c.carrier] || '#f1f5f9' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -906,38 +803,6 @@ export default function LogisticsTab() {
             <option key={c} value={c}>{c === 'All' ? 'All Consignees' : c}</option>
           ))}
         </select>
-
-        <button
-          onClick={handleExportCSV}
-          style={{
-            background: '#1e293b',
-            border: '1px solid #334155',
-            color: '#38bdf8',
-            padding: '8px 14px',
-            borderRadius: 8,
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          📥 CSV Export
-        </button>
-
-        <button
-          onClick={handleExportXLSX}
-          style={{
-            background: '#10b98120',
-            border: '1px solid #10b98150',
-            color: '#10b981',
-            padding: '8px 14px',
-            borderRadius: 8,
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          📊 Excel XLSX
-        </button>
       </div>
 
       {/* DETAILED SHIPMENTS DATA TABLE */}
@@ -960,7 +825,7 @@ export default function LogisticsTab() {
           columns={tableColumns}
           data={filteredShipments}
           pageSize={15}
-          filename={`SEP_2026_Logistics_Report_${selectedCarrier}`}
+          filename={`logistics_cost_report_${selectedCarrier}.csv`}
         />
       </div>
     </div>

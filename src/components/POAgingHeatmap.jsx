@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { uniqueByPO, parseMMDDDate } from '../lib/utils'
+import { uniqueByPO, parseMMDDDate, isClosedPOStatus } from '../lib/utils'
 
 export function POAgingHeatmap({ data }) {
   const [hoveredCell, setHoveredCell] = useState(null)
@@ -20,8 +20,7 @@ export function POAgingHeatmap({ data }) {
     
     for (const r of poData) {
       const city = r['City'] || 'Unknown'
-      const status = r['Status'] || ''
-      if (status === 'Delivered' || status === 'RTO') continue
+      if (isClosedPOStatus(r['Status'])) continue
       
       const released = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
       if (!released) continue

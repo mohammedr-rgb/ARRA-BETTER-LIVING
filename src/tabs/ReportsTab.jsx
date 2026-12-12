@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { num, parseDate, formatDate, sumPOField } from '../lib/utils'
+import { num, parseDate, formatDate, sumPOField, calcFillRate, csvEscape } from '../lib/utils'
 import { CSVButton, DateRangePicker, EmptyState, ProfileSection } from '../components/ui'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
@@ -15,11 +15,15 @@ export default function ReportsTab({ data, platformFilter }) {
   const [dateTo, setDateTo] = useState(formatDate(today))
 
   const reportData = useMemo(() => {
+    const fromD = parseDate(dateFrom)
+    const toDRaw = parseDate(dateTo)
+    const toD = toDRaw ? new Date(toDRaw.getFullYear(), toDRaw.getMonth(), toDRaw.getDate(), 23, 59, 59, 999) : null
     const map = {}
     for (const r of data) {
       const d = parseDate(r['DATE(MM-DD-YYYY)'])
       if (!d) continue
-      if (d < parseDate(dateFrom) || d > parseDate(dateTo)) continue
+      if (fromD && d < fromD) continue
+      if (toD && d > toD) continue
       if (platformFilter !== 'All' && r['Platform'] !== platformFilter) continue
       const p = r['Platform'] || 'Unknown'
       if (!map[p]) map[p] = { platform: p, rows: [], orders: new Set(), delivered: new Set(), rto: new Set(), inTransit: new Set(), tonnage: 0, value: 0 }
@@ -28,7 +32,7 @@ export default function ReportsTab({ data, platformFilter }) {
       map[p].tonnage += num(r['Tonnage'])
       if (r['Status'] === 'Delivered') map[p].delivered.add(r['PO Number'])
       else if (r['Status'] === 'RTO') map[p].rto.add(r['PO Number'])
-      else if (['In-Transit', 'Pending', 'Processing'].includes(r['Status'] || '')) map[p].inTransit.add(r['PO Number'])
+      else if (['In-Transit', 'Dispatched', 'Pending for Dispatch', 'Pending for Schedule', 'Ready for Dispatch', 'Pending', 'Processing'].includes(r['Status'] || '')) map[p].inTransit.add(r['PO Number'])
     }
     return Object.values(map).map(r => ({
       platform: r.platform,
@@ -38,7 +42,8 @@ export default function ReportsTab({ data, platformFilter }) {
       inTransit: r.inTransit.size,
       tonnage: r.tonnage,
       value: sumPOField(r.rows, 'PO Value with Tax'),
-      fillRate: (r.delivered.size + r.rto.size) ? Math.round(r.delivered.size / (r.delivered.size + r.rto.size) * 100) : 0,
+      deliveryRate: (r.delivered.size + r.rto.size) ? Math.round(r.delivered.size / (r.delivered.size + r.rto.size) * 100) : 0,
+      fillRate: calcFillRate(r.rows),
     })).sort((a, b) => b.orders - a.orders)
   }, [data, dateFrom, dateTo, platformFilter])
 
@@ -49,7 +54,7 @@ export default function ReportsTab({ data, platformFilter }) {
       Orders: r?.orders || 0,
       Delivered: r?.delivered || 0,
       RTO: r?.rto || 0,
-      'Fill Rate': r?.fillRate || 0,
+      'Delivery Rate': r?.deliveryRate || 0,
     }
   }), [reportData])
 
@@ -59,10 +64,10 @@ export default function ReportsTab({ data, platformFilter }) {
   })), [reportData])
 
   const reportCSVRows = () => {
-    const header = 'Platform,Orders,Delivered,RTO,In-Transit,Fill Rate%,Tonnage (KG),Value'
-    const rows = reportData.map(r =>
-      `${r.platform},${r.orders},${r.delivered},${r.rto},${r.inTransit},${r.fillRate},${Math.round(r.tonnage)},${Math.round(r.value)}`
-    )
+    const header = 'Platform,Orders,Delivered,RTO,Open / In-Transit,Delivery Rate%,Fill Rate%,Tonnage (KG),Value'
+    const rows = reportData.map(r => [
+      r.platform, r.orders, r.delivered, r.rto, r.inTransit, r.deliveryRate, r.fillRate, Math.round(r.tonnage), Math.round(r.value),
+    ].map(csvEscape).join(','))
     return [header, ...rows]
   }
 
@@ -148,7 +153,8 @@ export default function ReportsTab({ data, platformFilter }) {
               <th>Orders</th>
               <th>Delivered</th>
               <th>RTO</th>
-              <th>In-Transit</th>
+              <th>Open / In-Transit</th>
+              <th>Delivery Rate</th>
               <th>Fill Rate</th>
               <th>Tonnage (KG)</th>
               <th>Value</th>
@@ -156,7 +162,7 @@ export default function ReportsTab({ data, platformFilter }) {
           </thead>
           <tbody>
             {reportData.length === 0 ? (
-              <tr><td colSpan={8}><EmptyState /></td></tr>
+              <tr><td colSpan={9}><EmptyState /></td></tr>
             ) : reportData.map((r, i) => (
               <tr key={i}>
                 <td style={{ fontWeight: 600 }}>{r.platform}</td>
@@ -164,6 +170,7 @@ export default function ReportsTab({ data, platformFilter }) {
                 <td style={{ color: '#22c55e', fontWeight: 600 }}>{r.delivered}</td>
                 <td style={{ color: '#ef4444', fontWeight: 600 }}>{r.rto}</td>
                 <td style={{ color: '#3b82f6', fontWeight: 600 }}>{r.inTransit}</td>
+                <td style={{ color: r.deliveryRate >= 80 ? '#22c55e' : r.deliveryRate >= 50 ? '#eab308' : '#ef4444', fontWeight: 700 }}>{r.deliveryRate}%</td>
                 <td style={{ color: r.fillRate >= 80 ? '#22c55e' : r.fillRate >= 50 ? '#eab308' : '#ef4444', fontWeight: 700 }}>{r.fillRate}%</td>
                 <td>{Math.round(r.tonnage)}</td>
                 <td>₹{Math.round(r.value).toLocaleString()}</td>

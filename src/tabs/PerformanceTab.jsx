@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
-import { num, parseDate, formatDate, uniqueByPO, parseMMDDDate, MONTH_NAMES } from '../lib/utils'
-import { CSVButton, DateRangePicker, RangePresets, EmptyState, ProfileSection } from '../components/ui'
+import { num, parseDate, formatDate, uniqueByPO, parseMMDDDate, MONTH_NAMES, calcFillRate, csvEscape } from '../lib/utils'
+import { CSVButton, DateRangePicker, EmptyState, ProfileSection } from '../components/ui'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend,
@@ -86,7 +86,8 @@ export default function PerformanceTab({ data, platformFilter }) {
       if (!poAgg[po]) poAgg[po] = { transporter: r['Transporter'], charge: 0, tonnage: 0, value: 0 }
       poAgg[po].charge += toNumKG(r['Transport Charge'])
       poAgg[po].tonnage += toNumKG(r['Tonnage'])
-      poAgg[po].value += toNumKG(r['PO Value with Tax'])
+      const pv = toNumKG(r['PO Value with Tax'])
+      if (pv > poAgg[po].value) poAgg[po].value = pv
     }
     const transportMap = {}
     for (const agg of Object.values(poAgg)) {
@@ -134,58 +135,74 @@ export default function PerformanceTab({ data, platformFilter }) {
     const overallDelivery = allDelivery.length ? Math.round(allDelivery.reduce((s, v) => s + v, 0) / allDelivery.length) : null
 
     const fillMap = {}
-    for (const r of poData) {
+    for (const r of filtered) {
       const p = r['Product']
       if (!p) continue
-      if (!fillMap[p]) fillMap[p] = { product: p, poQty: 0, delQty: 0, tonnage: 0 }
+      if (!fillMap[p]) fillMap[p] = { product: p, poQty: 0, delQty: 0, rejQty: 0, tonnage: 0 }
       fillMap[p].poQty += num(r['PO Qty'])
       fillMap[p].delQty += num(r['Delivered QTY'])
-      fillMap[p].tonnage += toNumKG(r['Dispatch Tonnage'])
+      fillMap[p].rejQty += num(r['Rejected Qty'])
+      fillMap[p].tonnage += toNumKG(r['Dispatch Tonnage']) || num(r['Tonnage'])
     }
-    const fillData = Object.values(fillMap).map(x => ({
-      product: x.product,
-      avgFinal: x.poQty ? Math.round(x.delQty / x.poQty * 100) : 0,
-      gap: x.poQty ? 100 - Math.round(x.delQty / x.poQty * 100) : 0,
-      samples: x.poQty,
-      tonnage: x.tonnage,
-    })).sort((a, b) => a.avgFinal - b.avgFinal)
+    const fillData = Object.values(fillMap).map(x => {
+      const effDel = x.delQty > 0 ? x.delQty : Math.max(0, x.poQty - x.rejQty)
+      const avgFinal = x.poQty ? Math.round(effDel / x.poQty * 100) : 0
+      return {
+        product: x.product,
+        avgFinal,
+        gap: x.poQty ? 100 - avgFinal : 0,
+        samples: x.poQty,
+        tonnage: x.tonnage,
+      }
+    }).sort((a, b) => a.avgFinal - b.avgFinal)
 
     const rtoReasons = {}
-    for (const r of poData) {
+    const seenRtoPO = new Set()
+    for (const r of filtered) {
       if (r['Status'] !== 'RTO') continue
+      const po = r['PO Number']
       const reason = r['RTO Reason']
       if (!reason) continue
       if (!rtoReasons[reason]) rtoReasons[reason] = { reason, count: 0, tonnage: 0, value: 0 }
-      rtoReasons[reason].count++
       rtoReasons[reason].tonnage += toNumKG(r['RTO Tonnage (MT)'])
-      rtoReasons[reason].value += toNumKG(r['RTO Value at Risk'])
+      if (!po || !seenRtoPO.has(`${reason}||${po}`)) {
+        if (po) seenRtoPO.add(`${reason}||${po}`)
+        rtoReasons[reason].count++
+        rtoReasons[reason].value += toNumKG(r['RTO Value at Risk'])
+      }
     }
     const rtoData = Object.values(rtoReasons).sort((a, b) => b.count - a.count)
 
     const cityAvail = {}
-    for (const r of poData) {
+    const cityPoSet = {}
+    for (const r of filtered) {
       const c = r['City']
       if (!c) continue
-      if (!cityAvail[c]) cityAvail[c] = { city: c, totalPOQty: 0, totalDelQty: 0, poCount: 0 }
+      if (!cityAvail[c]) {
+        cityAvail[c] = { city: c, totalPOQty: 0, totalDelQty: 0, totalRejQty: 0 }
+        cityPoSet[c] = new Set()
+      }
       cityAvail[c].totalPOQty += num(r['PO Qty'])
       cityAvail[c].totalDelQty += num(r['Delivered QTY'])
-      cityAvail[c].poCount++
+      cityAvail[c].totalRejQty += num(r['Rejected Qty'])
+      if (r['PO Number']) cityPoSet[c].add(r['PO Number'])
     }
-    const cityFillData = Object.values(cityAvail).map(x => ({
-      city: x.city,
-      avgFinal: x.totalPOQty ? Math.round(x.totalDelQty / x.totalPOQty * 100) : null,
-      samples: x.poCount,
-    })).sort((a, b) => a.city.localeCompare(b.city))
+    const cityFillData = Object.values(cityAvail).map(x => {
+      const effDel = x.totalDelQty > 0 ? x.totalDelQty : Math.max(0, x.totalPOQty - x.totalRejQty)
+      return {
+        city: x.city,
+        avgFinal: x.totalPOQty ? Math.round(effDel / x.totalPOQty * 100) : null,
+        samples: cityPoSet[x.city].size,
+      }
+    }).sort((a, b) => a.city.localeCompare(b.city))
 
-    const totalPOQty = poData.reduce((s, r) => s + num(r['PO Qty']), 0)
-    const totalDelQty = poData.reduce((s, r) => s + num(r['Delivered QTY']), 0)
-    const overallFillRate = totalPOQty ? Math.round(totalDelQty / totalPOQty * 100) : null
+    const overallFillRate = filtered.some(r => r['Status'] === 'Delivered') ? calcFillRate(filtered) : null
     const totalCharge = transportData.reduce((s, x) => s + x.charge, 0)
     const totalTonnage = transportData.reduce((s, x) => s + x.tonnage, 0)
     const overallCostPerKG = totalTonnage ? totalCharge / totalTonnage : null
 
     return { pocMap, transportData, leadData, fillData, rtoData, cityFillData, overallBooking, overallDelivery, overallFillRate, overallCostPerKG }
-  }, [data, platformFilter])
+  }, [periodData, platformFilter])
 
   const agings = ['New PO', 'Less than 7 days PO', 'Grater than 7 days', 'Grater than 15 days', 'More than 30 days', 'N/A']
 
@@ -225,7 +242,7 @@ export default function PerformanceTab({ data, platformFilter }) {
   const perfCSVRows = () => {
     const header = 'Section,Metric,Value'
     const rows = []
-    const add = (s, m, v) => rows.push(`${s},${m},${v}`)
+    const add = (s, m, v) => rows.push([s, m, v].map(csvEscape).join(','))
     add('Overview', 'Avg Booking Lead Time', analysis.overallBooking !== null ? analysis.overallBooking + ' days' : '—')
     add('Overview', 'Avg Delivery Lead Time', analysis.overallDelivery !== null ? analysis.overallDelivery + ' days' : '—')
     add('Overview', 'Avg Final Fill Rate', analysis.overallFillRate !== null ? analysis.overallFillRate + '%' : '—')
@@ -239,7 +256,7 @@ export default function PerformanceTab({ data, platformFilter }) {
     return [header, ...rows]
   }
 
-  const avgCostPerKG = analysis.transportData.length ? (analysis.transportData.reduce((s, x) => s + x.costPerKG, 0) / analysis.transportData.length).toFixed(2) : 'X'
+  const avgCostPerKG = analysis.overallCostPerKG != null ? analysis.overallCostPerKG.toFixed(2) : '—'
 
   return (
     <>
@@ -397,7 +414,7 @@ export default function PerformanceTab({ data, platformFilter }) {
                 <td>{row.count}</td>
                 <td>₹{Math.round(row.charge).toLocaleString()}</td>
                 <td>{Math.round(row.tonnage)}</td>
-                <td style={{ fontWeight: 700, color: row.costPerKG > (analysis.transportData.reduce((s, x) => s + x.costPerKG, 0) / analysis.transportData.length) ? '#ef4444' : '#22c55e' }}>₹{row.costPerKG.toFixed(2)}</td>
+                <td style={{ fontWeight: 700, color: analysis.overallCostPerKG != null && row.costPerKG > analysis.overallCostPerKG ? '#ef4444' : '#22c55e' }}>₹{row.costPerKG.toFixed(2)}</td>
                 <td>{row.costPct.toFixed(1)}%</td>
                 <td>
                   <span style={{ color: row.costPct <= 5 ? '#22c55e' : row.costPct <= 10 ? '#eab308' : '#ef4444', fontWeight: 600 }}>
@@ -489,19 +506,21 @@ export default function PerformanceTab({ data, platformFilter }) {
         <table>
           <thead>
             <tr>
+              <th>Product</th>
               <th>Final Fill %</th>
               <th>Drop-off Gap</th>
               <th>Tonnage (KG)</th>
-              <th>Samples</th>
+              <th>Units Ordered</th>
             </tr>
           </thead>
           <tbody>
             {analysis.fillData.filter(x => x.samples > 1).slice(0, 20).map((row, i) => (
               <tr key={i}>
+                <td style={{ fontWeight: 600, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.product}>{row.product}</td>
                 <td style={{ fontWeight: 700, color: row.avgFinal >= 90 ? '#22c55e' : row.avgFinal >= 70 ? '#eab308' : '#ef4444' }}>{row.avgFinal}%</td>
                 <td><span style={{ color: row.gap > 10 ? '#ef4444' : row.gap > 5 ? '#eab308' : '#22c55e', fontWeight: 600 }}>{row.gap}%</span></td>
                 <td style={{ fontWeight: 600 }}>{Math.round(row.tonnage).toLocaleString()}</td>
-                <td>{row.samples}</td>
+                <td>{row.samples.toLocaleString()}</td>
               </tr>
             ))}
           </tbody>
@@ -519,7 +538,7 @@ export default function PerformanceTab({ data, platformFilter }) {
 
       <div className="recent-orders" style={{ marginBottom: 20 }}>
         <div className="orders-header">
-          <div className="orders-title">4. Fill Rate Analysis — Product-level Gaps</div>
+          <div className="orders-title">5. Fill Rate Analysis — Product &amp; City Gaps</div>
           <div className="chart-period">Root cause: low fill rate = lost revenue & customer dissatisfaction</div>
         </div>
         {fillChartData.length > 0 && (
@@ -666,11 +685,13 @@ export default function PerformanceTab({ data, platformFilter }) {
 
 function WoWCityTable({ data, dateFrom, dateTo, platformFilter }) {
   const wowData = useMemo(() => {
-    const to = parseDate(dateTo)
-    if (!to) return []
+    const toRaw = parseDate(dateTo)
+    if (!toRaw) return []
+    const to = new Date(toRaw.getFullYear(), toRaw.getMonth(), toRaw.getDate(), 23, 59, 59, 999)
     const from = dateFrom ? parseDate(dateFrom) : null
-    const currStart = from || new Date(to.getFullYear(), to.getMonth(), to.getDate() - 6)
-    const prevStart = new Date(currStart.getFullYear(), currStart.getMonth(), currStart.getDate() - 7)
+    const currStart = from || new Date(toRaw.getFullYear(), toRaw.getMonth(), toRaw.getDate() - 6)
+    const spanDays = Math.max(1, Math.round((new Date(toRaw.getFullYear(), toRaw.getMonth(), toRaw.getDate()) - currStart) / 86400000) + 1)
+    const prevStart = new Date(currStart.getFullYear(), currStart.getMonth(), currStart.getDate() - spanDays)
 
     const inRange = data.filter(r => {
       const d = parseDate(r['DATE(MM-DD-YYYY)'])
@@ -680,26 +701,32 @@ function WoWCityTable({ data, dateFrom, dateTo, platformFilter }) {
     })
 
     const map = {}
-    const currValueSet = {}; const currTonnageSet = {}; const prevValueSet = {}; const prevTonnageSet = {}
+    const currValueMap = {}; const prevValueMap = {}
     inRange.forEach(r => {
       const c = r['City']; if (!c) return
       const d = parseDate(r['DATE(MM-DD-YYYY)'])
       const po = r['PO Number']
       if (!map[c]) {
         map[c] = { city: c, currOrders: new Set(), currValue: 0, currTonnage: 0, prevOrders: new Set(), prevValue: 0, prevTonnage: 0 }
-        currValueSet[c] = new Set(); currTonnageSet[c] = new Set(); prevValueSet[c] = new Set(); prevTonnageSet[c] = new Set()
+        currValueMap[c] = {}; prevValueMap[c] = {}
       }
+      const pv = num(r['PO Value with Tax'])
       if (d >= currStart) {
-        map[c].currOrders.add(po)
-        if (!currValueSet[c].has(po)) { currValueSet[c].add(po); map[c].currValue += num(r['PO Value with Tax']) }
-        if (!currTonnageSet[c].has(po)) { currTonnageSet[c].add(po); map[c].currTonnage += num(r['Tonnage']) }
+        if (po) map[c].currOrders.add(po)
+        if (po && pv > (currValueMap[c][po] || 0)) currValueMap[c][po] = pv
+        map[c].currTonnage += num(r['Tonnage'])
       } else {
-        map[c].prevOrders.add(po)
-        if (!prevValueSet[c].has(po)) { prevValueSet[c].add(po); map[c].prevValue += num(r['PO Value with Tax']) }
-        if (!prevTonnageSet[c].has(po)) { prevTonnageSet[c].add(po); map[c].prevTonnage += num(r['Tonnage']) }
+        if (po) map[c].prevOrders.add(po)
+        if (po && pv > (prevValueMap[c][po] || 0)) prevValueMap[c][po] = pv
+        map[c].prevTonnage += num(r['Tonnage'])
       }
     })
-    Object.values(map).forEach(x => { x.currOrders = x.currOrders.size; x.prevOrders = x.prevOrders.size })
+    Object.values(map).forEach(x => {
+      x.currOrders = x.currOrders.size
+      x.prevOrders = x.prevOrders.size
+      x.currValue = Object.values(currValueMap[x.city] || {}).reduce((s, v) => s + v, 0)
+      x.prevValue = Object.values(prevValueMap[x.city] || {}).reduce((s, v) => s + v, 0)
+    })
     return Object.values(map).sort((a, b) => b.currOrders - a.currOrders)
   }, [data, dateFrom, dateTo, platformFilter])
 

@@ -6,7 +6,7 @@ export function FulfillmentMetrics({ data }) {
     const poData = uniqueByPO(data)
     const now = new Date()
     
-    const leadTimes = []
+    const totalLeadTimes = []
     const bookingLeadTimes = []
     const deliveryLeadTimes = []
     const todayPOs = []
@@ -24,8 +24,7 @@ export function FulfillmentMetrics({ data }) {
       if (isToday) todayPOs.push(r)
       
       // This week's POs
-      const weekAgo = new Date(now)
-      weekAgo.setDate(weekAgo.getDate() - 7)
+      const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)
       if (released >= weekAgo) thisWeekPOs.push(r)
       
       // Booking lead time (Release → Appointment)
@@ -33,7 +32,6 @@ export function FulfillmentMetrics({ data }) {
         const bookingDays = Math.round((appointment - released) / 86400000)
         if (bookingDays >= 0 && bookingDays <= 60) {
           bookingLeadTimes.push(bookingDays)
-          leadTimes.push(bookingDays)
         }
       }
       
@@ -42,6 +40,14 @@ export function FulfillmentMetrics({ data }) {
         const deliveryDays = Math.round((delivered - appointment) / 86400000)
         if (deliveryDays >= 0 && deliveryDays <= 60) {
           deliveryLeadTimes.push(deliveryDays)
+        }
+      }
+
+      // True end-to-end fulfillment time (Release → Delivery)
+      if (delivered) {
+        const e2eDays = Math.round((delivered - released) / 86400000)
+        if (e2eDays >= 0 && e2eDays <= 90) {
+          totalLeadTimes.push(e2eDays)
         }
       }
     }
@@ -56,16 +62,17 @@ export function FulfillmentMetrics({ data }) {
     
     const avgBooking = avg(bookingLeadTimes)
     const avgDelivery = avg(deliveryLeadTimes)
-    const avgTotal = avgBooking + avgDelivery
+    const avgTotal = totalLeadTimes.length ? avg(totalLeadTimes) : (avgBooking + avgDelivery)
     
-    // SLA compliance (assuming 10-day target for total lead time)
+    // SLA compliance against actual end-to-end fulfillment lead times (falling back to booking lead times only if none delivered)
     const slaTarget = 10
-    const metSLA = leadTimes.filter(l => l <= slaTarget).length
-    const slaCompliance = leadTimes.length ? Math.round(metSLA / leadTimes.length * 100) : 0
+    const slaBasis = totalLeadTimes.length ? totalLeadTimes : bookingLeadTimes
+    const metSLA = slaBasis.filter(l => l <= slaTarget).length
+    const slaCompliance = slaBasis.length ? Math.round(metSLA / slaBasis.length * 100) : 0
     
-    // Fulfillment speed (POs released today that are already dispatched)
+    // Fulfillment speed (POs released today that are already dispatched/delivered)
     const todayDispatched = todayPOs.filter(r => 
-      ['In-Transit', 'Delivered'].includes(r['Status'] || '')
+      ['In-Transit', 'Dispatched', 'Reached Destination', 'Delivered'].includes(r['Status'] || '')
     ).length
     const todayFulfillRate = todayPOs.length ? Math.round(todayDispatched / todayPOs.length * 100) : 0
     
@@ -80,7 +87,7 @@ export function FulfillmentMetrics({ data }) {
       todayPOsCount: todayPOs.length,
       thisWeekPOsCount: thisWeekPOs.length,
       todayFulfillRate,
-      totalPOsTracked: leadTimes.length
+      totalPOsTracked: slaBasis.length
     }
   }, [data])
   

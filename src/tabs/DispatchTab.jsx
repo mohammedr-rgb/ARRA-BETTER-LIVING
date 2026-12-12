@@ -1,9 +1,14 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { num, uniqueByPO, sumField, csvEscape, parseMMDDDate, MONTH_NAMES } from '../lib/utils'
 import { TooltipRow, StatCard } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import { PONumberLink } from '../components/PONumberLink'
+import { POAgingHeatmap } from '../components/POAgingHeatmap'
+import { buildRTRiskContext, calculateRTRisk, getRiskLevel } from '../lib/rtrisk'
 import { boxTypeForLocation } from '../lib/v2/demandPlanning'
+import { useSalesFeed } from '../lib/v2/salesFeedState'
+import { buildCanonicalProductSignature } from '../lib/v2/masterPoAnalytics'
+import { normalizeAlias } from '../lib/v2/salesPrimitives'
 
 function getBoxType(row) {
   return boxTypeForLocation({
@@ -72,11 +77,12 @@ function buildPriorityPOs(rows) {
   for (const row of rows) {
     const po = row['PO Number']
     if (!po) continue
-    if (!byPO.has(po)) byPO.set(po, { ...row, qty: 0, tonnage: 0, boxes: 0 })
+    if (!byPO.has(po)) byPO.set(po, { ...row, qty: 0, tonnage: 0, boxes: 0, lineItems: [] })
     const poRow = byPO.get(po)
     poRow.qty += num(row['PO Qty'])
     poRow.tonnage += num(row['Tonnage'])
     poRow.boxes += num(row['Box Count'])
+    poRow.lineItems.push(row)
     if (!poRow['Appointment Date(MM-DD-YYYY)'] && row['Appointment Date(MM-DD-YYYY)']) poRow['Appointment Date(MM-DD-YYYY)'] = row['Appointment Date(MM-DD-YYYY)']
     if (!poRow['Expiry Date(MM-DD-YYYY)'] && row['Expiry Date(MM-DD-YYYY)']) poRow['Expiry Date(MM-DD-YYYY)'] = row['Expiry Date(MM-DD-YYYY)']
   }
@@ -93,11 +99,70 @@ function PriorityPill({ rank }) {
   )
 }
 
-const DISPATCH_STATUSES = new Set(['Ready for Dispatch', 'Pending for Dispatch', 'Pending for Schedule'])
+function summarizePOStockCover(lineItems, getLiveStockForRow) {
+  let checked = 0
+  let short = 0
+  for (const line of lineItems || []) {
+    const { stockQty } = getLiveStockForRow(line)
+    if (stockQty == null) continue
+    checked++
+    if (stockQty < num(line['PO Qty'])) short++
+  }
+  return { checked, short }
+}
 
-export default function DispatchTab({ data, onOpenPO }) {
+const DISPATCH_STATUSES = new Set(['Ready for Dispatch', 'Pending for Dispatch', 'Pending for Schedule'])
+const PRIORITY_STATUS_OPTIONS = ['All SLA', 'Pending for Dispatch', 'Pending for Schedule', 'Ready for Dispatch']
+
+export default function DispatchTab({ data, allData, onOpenPO }) {
+  const feed = useSalesFeed()
+  const config = feed?.config || { platformAliases: {} }
+  const sourceData = feed?.sourceData || { inventory: [], sales: [] }
   const [selectedMonths, setSelectedMonths] = useState(() => new Set())
   const [priorityPlatformFilter, setPriorityPlatformFilter] = useState('All')
+  const [priorityStatusFilter, setPriorityStatusFilter] = useState('All SLA')
+
+  const rtContext = useMemo(() => buildRTRiskContext(allData || data), [allData, data])
+
+  const liveSkuLookup = useMemo(() => {
+    const invByKey = new Map()
+    for (const inv of sourceData.inventory) {
+      const key = `${inv.platform}|${inv.signature}`
+      invByKey.set(key, (invByKey.get(key) || 0) + (inv.stockQty || 0))
+    }
+    let maxDate = ''
+    for (const s of sourceData.sales) {
+      if (s.date && s.date > maxDate) maxDate = s.date
+    }
+    const cutoff = maxDate
+      ? new Date(Date.parse(`${maxDate}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10)
+      : ''
+    const sales30 = new Map()
+    const distinctDates = new Set()
+    for (const s of sourceData.sales) {
+      if (cutoff && s.date < cutoff) continue
+      distinctDates.add(s.date)
+      const key = `${s.platform}|${s.signature}`
+      sales30.set(key, (sales30.get(key) || 0) + (s.units || 0))
+    }
+    const spanDays = Math.max(1, Math.min(30, distinctDates.size || 30))
+    return { invByKey, sales30, spanDays }
+  }, [sourceData.inventory, sourceData.sales])
+
+  const getLiveStockForRow = useCallback((row) => {
+    const plat = normalizeAlias(row['Platform'] || '', config.platformAliases)
+    const sig = buildCanonicalProductSignature(row['Product'] || '').signature
+    const key = `${plat}|${sig}`
+    if (!liveSkuLookup.invByKey.has(key)) return { stockQty: null, doi: null }
+    const stockQty = liveSkuLookup.invByKey.get(key)
+    const drr = (liveSkuLookup.sales30.get(key) || 0) / liveSkuLookup.spanDays
+    return { stockQty, doi: drr > 0 ? stockQty / drr : null }
+  }, [config.platformAliases, liveSkuLookup])
+
+  const getRTRiskForRow = useCallback((row) => {
+    const risk = calculateRTRisk(row, allData || data, rtContext)
+    return { ...risk, ...getRiskLevel(risk.score) }
+  }, [allData, data, rtContext])
 
   const monthOptions = useMemo(() => {
     const map = {}
@@ -176,9 +241,14 @@ export default function DispatchTab({ data, onOpenPO }) {
   }, [pendingData, pendingFilter])
 
   const priorityDispatchRows = useMemo(() => pendingData.filter(row => {
-    if ((row['Status'] || '').trim() !== 'Pending for Dispatch') return false
+    const status = (row['Status'] || '').trim()
+    if (priorityStatusFilter === 'All SLA') {
+      if (!DISPATCH_STATUSES.has(status)) return false
+    } else if (status !== priorityStatusFilter) {
+      return false
+    }
     return priorityPlatformFilter === 'All' || (row['Platform'] || '').toLowerCase().includes(priorityPlatformFilter.toLowerCase())
-  }), [pendingData, priorityPlatformFilter])
+  }), [pendingData, priorityStatusFilter, priorityPlatformFilter])
 
   const priorityPOs = useMemo(() => buildPriorityPOs(priorityDispatchRows), [priorityDispatchRows])
 
@@ -290,9 +360,15 @@ export default function DispatchTab({ data, onOpenPO }) {
   }, [inTransitLines])
 
   const downloadPendingCSV = () => {
-    const filtered = periodData.filter(r => DISPATCH_STATUSES.has(r['Status']))
+    const filtered = filteredPendingData
     if (!filtered.length) return
-    const sorted = [...filtered].sort((a, b) => priorityFor(a).rank - priorityFor(b).rank || String(a['Appointment Date(MM-DD-YYYY)'] || '').localeCompare(String(b['Appointment Date(MM-DD-YYYY)'] || '')))
+    const sorted = [...filtered].sort((a, b) => {
+      const rankDiff = priorityFor(a).rank - priorityFor(b).rank
+      if (rankDiff !== 0) return rankDiff
+      const da = parseMMDDDate(a['Appointment Date(MM-DD-YYYY)'])?.getTime() || Infinity
+      const db = parseMMDDDate(b['Appointment Date(MM-DD-YYYY)'])?.getTime() || Infinity
+      return da - db
+    })
     const cols = [
       ['City', 'City'],
       ['FacilityName', 'Facility Name'],
@@ -304,23 +380,29 @@ export default function DispatchTab({ data, onOpenPO }) {
       ['PO Qty', 'QTY'],
       ['Tonnage', 'Tonnage'],
       ['Box Count', 'Box Count'],
+      ['__stock', 'Live Stock (Units)'],
       ['MRP', 'MRP'],
       ['Expiry Date(MM-DD-YYYY)', 'PO Expiry Date'],
       ['Appointment Date(MM-DD-YYYY)', 'Appointment Date'],
       ['__priority', 'Priority'],
+      ['__rtoRisk', 'RTO Risk Score'],
       ['PO Released Date(MM-DD-YYYY)', 'PO Released Date'],
       ['Status', 'Status'],
     ]
-    const header = cols.map(c => c[1]).join(',')
+    const header = cols.map(c => csvEscape(c[1])).join(',')
     const body = sorted.map(r => cols.map(([k]) => {
       if (k === '__priority') return csvEscape(priorityFor(r).label)
+      if (k === '__rtoRisk') {
+        const risk = getRTRiskForRow(r)
+        return csvEscape(`${risk.level} (${risk.score})`)
+      }
+      if (k === '__stock') {
+        const { stockQty } = getLiveStockForRow(r)
+        return stockQty == null ? '' : stockQty
+      }
       if (k === 'Box Type') return csvEscape(getBoxType(r))
-      if (k === 'Tonnage') return num(r[k])
-      if (k === 'Box Count') return num(r[k])
-      if (k === 'PO Qty') return num(r[k])
-      if (k === 'MRP') return num(r[k])
-      const v = r[k] || ''
-      return /[,"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+      if (k === 'Tonnage' || k === 'Box Count' || k === 'PO Qty' || k === 'MRP') return num(r[k])
+      return csvEscape(r[k] ?? '')
     }).join(',')).join('\n')
 
     const byProductMRP = {}
@@ -339,12 +421,12 @@ export default function DispatchTab({ data, onOpenPO }) {
     summaryLines.push('Product-wise Summary')
     summaryLines.push(['Product', 'Platform', 'Box Type', 'MRP', 'Total Box Count', 'Total Tonnage'].map(csvEscape).join(','))
     for (const [, v] of Object.entries(byProductMRP).sort((a, b) => b[1].tonnage - a[1].tonnage)) {
-      summaryLines.push([v.product, v.platform, v.boxType, csvEscape(v.mrp), Math.round(v.boxes), Math.round(v.tonnage)].map(csvEscape).join(','))
+      summaryLines.push([v.product, v.platform, v.boxType, v.mrp, Math.round(v.boxes), Math.round(v.tonnage)].map(csvEscape).join(','))
     }
     const prodTotal = Object.values(byProductMRP).reduce((s, v) => ({ boxes: s.boxes + v.boxes, tonnage: s.tonnage + v.tonnage }), { boxes: 0, tonnage: 0 })
     summaryLines.push(['TOTAL', '', '', '', Math.round(prodTotal.boxes), Math.round(prodTotal.tonnage)].map(csvEscape).join(','))
 
-    const blob = new Blob([header + '\n' + body + '\n' + summaryLines.join('\n')], { type: 'text/csv' })
+    const blob = new Blob(['\uFEFF' + header + '\n' + body + '\n' + summaryLines.join('\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = 'pending_dispatch_schedule.csv'; a.click()
     URL.revokeObjectURL(url)
@@ -499,32 +581,50 @@ export default function DispatchTab({ data, onOpenPO }) {
 
       <div className="recent-orders" style={{ marginTop: 0, marginBottom: 20 }}>
         <div className="orders-header">
-          <div className="orders-title">Priority PO Dispatch</div>
-          <div className="chart-period">{priorityPOs.length} pending-for-dispatch POs • production lead time: 5 days</div>
+          <div className="orders-title">Priority PO Dispatch SLA Queue</div>
+          <div className="chart-period">{priorityPOs.length} POs ({priorityStatusFilter}) • production lead time: 5 days</div>
         </div>
         <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 14 }}>
           Production should start 5 days before the earlier of the PO expiry date and appointment date. Past start-by dates are flagged as overdue.
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-          {['All', 'Amazon', 'Swiggy', 'Blinkit'].map(platform => {
-            const active = priorityPlatformFilter === platform
-            const color = active ? '#3b82f6' : '#94a3b8'
-            return (
-              <button
-                key={platform}
-                onClick={() => setPriorityPlatformFilter(platform)}
-                style={{ padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer', background: active ? 'rgba(59,130,246,0.18)' : 'rgba(100,116,139,0.1)', color, border: `1px solid ${active ? 'rgba(59,130,246,0.5)' : 'rgba(100,116,139,0.25)'}` }}
-              >
-                {platform === 'All' ? 'All Platforms' : platform}
-              </button>
-            )
-          })}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {PRIORITY_STATUS_OPTIONS.map(st => {
+              const active = priorityStatusFilter === st
+              return (
+                <button
+                  key={st}
+                  onClick={() => setPriorityStatusFilter(st)}
+                  style={{ padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer', background: active ? 'rgba(34,197,94,0.18)' : 'rgba(100,116,139,0.1)', color: active ? '#4ade80' : '#94a3b8', border: `1px solid ${active ? 'rgba(34,197,94,0.5)' : 'rgba(100,116,139,0.25)'}` }}
+                >
+                  {st}
+                </button>
+              )
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {['All', 'Amazon', 'Swiggy', 'Blinkit'].map(platform => {
+              const active = priorityPlatformFilter === platform
+              const color = active ? '#3b82f6' : '#94a3b8'
+              return (
+                <button
+                  key={platform}
+                  onClick={() => setPriorityPlatformFilter(platform)}
+                  style={{ padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer', background: active ? 'rgba(59,130,246,0.18)' : 'rgba(100,116,139,0.1)', color, border: `1px solid ${active ? 'rgba(59,130,246,0.5)' : 'rgba(100,116,139,0.25)'}` }}
+                >
+                  {platform === 'All' ? 'All Platforms' : platform}
+                </button>
+              )
+            })}
+          </div>
         </div>
         <DataTable
           columns={[
             { key: 'po', label: 'PO #', accessor: r => r['PO Number'], render: r => <PONumberLink row={r} onOpenPO={onOpenPO} /> },
             { key: 'city', label: 'City', accessor: r => r['City'] },
             { key: 'platform', label: 'Platform', accessor: r => r['Platform'] },
+            { key: 'boxType', label: 'Box Type', accessor: r => getBoxType(r) },
+            { key: 'status', label: 'Stage', accessor: r => r['Status'] },
             { key: 'qty', label: 'PO Qty', accessor: r => r.qty, align: 'right' },
             { key: 'boxes', label: 'Box Count', accessor: r => Math.round(r.boxes), align: 'right' },
             { key: 'tonnage', label: 'Tonnage', accessor: r => Math.round(r.tonnage), align: 'right' },
@@ -532,6 +632,34 @@ export default function DispatchTab({ data, onOpenPO }) {
             { key: 'appointment', label: 'Appointment', accessor: r => parseMMDDDate(r['Appointment Date(MM-DD-YYYY)'])?.getTime() || 0, exportAccessor: r => formatDate(parseMMDDDate(r['Appointment Date(MM-DD-YYYY)'])), render: r => formatDate(parseMMDDDate(r['Appointment Date(MM-DD-YYYY)'])) },
             { key: 'startBy', label: 'Production Start By', accessor: r => r.startBy?.getTime() || 0, exportAccessor: r => formatDate(r.startBy), render: r => formatDate(r.startBy) },
             { key: 'alert', label: 'Production Alert', accessor: r => r.rank, exportAccessor: r => r.alert, render: r => <ProductionAlertPill alert={r.alert} /> },
+            {
+              key: 'stockCover',
+              label: 'Live Stock Cover',
+              accessor: r => {
+                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
+                return checked ? (short > 0 ? 0 : 2) : 1
+              },
+              exportAccessor: r => {
+                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
+                return !checked ? 'No stock feed' : short > 0 ? `${short}/${checked} SKUs short` : 'Covered'
+              },
+              render: r => {
+                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
+                if (!checked) return <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
+                if (short > 0) return <span style={{ color: '#f87171', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>{short}/{checked} short</span>
+                return <span style={{ color: '#4ade80', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>Covered</span>
+              },
+            },
+            {
+              key: 'rtoRisk',
+              label: 'RTO Risk',
+              accessor: r => getRTRiskForRow(r).score,
+              exportAccessor: r => { const k = getRTRiskForRow(r); return `${k.level} (${k.score})` },
+              render: r => {
+                const k = getRTRiskForRow(r)
+                return <span style={{ padding: '2px 7px', borderRadius: 12, fontSize: 10, fontWeight: 700, background: k.bg, color: k.color }}>{k.level} ({k.score})</span>
+              },
+            },
           ]}
           rows={priorityPOs}
           pageSize={10}
@@ -577,6 +705,10 @@ export default function DispatchTab({ data, onOpenPO }) {
             </table>
           </div>
         </div>
+      </div>
+
+      <div style={{ marginBottom: 20 }}>
+        <POAgingHeatmap data={periodData} />
       </div>
 
       <div className="recent-orders" style={{ marginTop: 0, marginBottom: 20 }}>
@@ -647,10 +779,40 @@ export default function DispatchTab({ data, onOpenPO }) {
             { key: 'qty', label: 'PO Qty', accessor: r => num(r['PO Qty']), align: 'right' },
             { key: 'tonnage', label: 'Tonnage', accessor: r => num(r['Tonnage']), align: 'right' },
             { key: 'box', label: 'Box', accessor: r => num(r['Box Count']), align: 'right' },
+            {
+              key: 'liveStock',
+              label: 'Live Stock / DOI',
+              align: 'right',
+              accessor: r => getLiveStockForRow(r).stockQty ?? -1,
+              exportAccessor: r => {
+                const { stockQty, doi } = getLiveStockForRow(r)
+                return stockQty == null ? '' : `${stockQty}u (${doi != null ? doi.toFixed(1) + 'd' : 'no DRR'})`
+              },
+              render: r => {
+                const { stockQty, doi } = getLiveStockForRow(r)
+                if (stockQty == null) return <span style={{ color: '#64748b' }}>—</span>
+                const color = stockQty === 0 ? '#f87171' : (doi != null && doi < 7) ? '#fb923c' : '#4ade80'
+                return (
+                  <span style={{ color, fontWeight: 600, fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                    {Math.round(stockQty).toLocaleString()}u{doi != null ? ` · ${doi.toFixed(1)}d` : ''}
+                  </span>
+                )
+              },
+            },
+            {
+              key: 'rtoRisk',
+              label: 'RTO Risk',
+              accessor: r => getRTRiskForRow(r).score,
+              exportAccessor: r => { const k = getRTRiskForRow(r); return `${k.level} (${k.score})` },
+              render: r => {
+                const k = getRTRiskForRow(r)
+                return <span style={{ padding: '2px 7px', borderRadius: 12, fontSize: 10, fontWeight: 700, background: k.bg, color: k.color, whiteSpace: 'nowrap' }}>{k.level} ({k.score})</span>
+              },
+            },
             { key: 'mrp', label: 'MRP', accessor: r => r['MRP'] || '—', align: 'right' },
             { key: 'cost', label: 'Unit Cost', accessor: r => r['Unit Cost'] || '—', align: 'right' },
             { key: 'appt', label: 'Appointment / Status', accessor: r => r['Appointment Date(MM-DD-YYYY)'] || r['Status'], render: r => r['Appointment Date(MM-DD-YYYY)'] ? r['Appointment Date(MM-DD-YYYY)'] : <span style={{ color: '#eab308' }}>{r['Status']}</span> },
-            { key: 'priority', label: 'Priority', accessor: r => priorityFor(r).rank, render: r => <PriorityPill rank={priorityFor(r).rank} /> },
+            { key: 'priority', label: 'Priority', accessor: r => priorityFor(r).rank, exportAccessor: r => priorityFor(r).label, render: r => <PriorityPill rank={priorityFor(r).rank} /> },
           ]}
           rows={filteredPendingData}
           pageSize={10}

@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
-import { num, parseCSV, parseMMDDDate, uniqueByPO, sumPOField, sumField, loadCSVFromFile } from './lib/utils'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { parseCSV, parseMMDDDate, uniqueByPO, sumPOField, sumField, calcFillRate, loadCSVFromFile } from './lib/utils'
 import { UserContext } from './lib/userContext'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { DashboardSkeleton } from './components/ui'
-import { getAuthToken, forceReauth } from './lib/auth'
+import { getAuthToken } from './lib/auth'
 import { toast } from './lib/toast'
 import DashboardTab from './tabs/DashboardTab'
 import OrdersTab from './tabs/OrdersTab'
@@ -67,7 +67,7 @@ function Dashboard({ authUser, onLogout }) {
     const params = new URLSearchParams(window.location.search)
     return params.get('tab') || 'dashboard'
   })
-  const [userEmail, setUserEmail] = useState('mohammed.r@gemedible.com')
+  const [userEmail, setUserEmail] = useState(() => authUser?.email || 'mohammed.r@gemedible.com')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [globalPlatform, setGlobalPlatform] = useState(() => {
     const params = new URLSearchParams(window.location.search)
@@ -79,19 +79,25 @@ function Dashboard({ authUser, onLogout }) {
   })
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
   const [cmdOpen, setCmdOpen] = useState(false)
+  const hasDataRef = useRef(data.length > 0)
+  useEffect(() => { hasDataRef.current = data.length > 0 }, [data.length])
 
   // URL deep linking
-  const updateURL = useCallback((newTab, newPlatform) => {
+  const updateURL = useCallback((newTab, newPlatform, newPO = undefined) => {
     const params = new URLSearchParams(window.location.search)
     params.set('tab', newTab)
+    params.delete('subtab')
     if (newPlatform && newPlatform !== 'All') params.set('platform', newPlatform)
     else params.delete('platform')
+    if (newPO === null) params.delete('po')
+    else if (typeof newPO === 'string' && newPO) params.set('po', newPO)
     window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`)
   }, [])
 
   const handleTabChange = useCallback((newTab) => {
+    setViewPO(null)
     setTab(newTab)
-    updateURL(newTab, globalPlatform)
+    updateURL(newTab, globalPlatform, null)
   }, [globalPlatform, updateURL])
 
   const handlePlatformChange = useCallback((newPlatform) => {
@@ -100,19 +106,24 @@ function Dashboard({ authUser, onLogout }) {
   }, [tab, updateURL])
 
   const openPO = useCallback((row) => {
-    if (row && row['PO Number']) setViewPO(row['PO Number'])
-  }, [])
+    const po = row && row['PO Number']
+    if (po) {
+      setViewPO(po)
+      updateURL(tab, globalPlatform, po)
+    }
+  }, [tab, globalPlatform, updateURL])
 
   const openPOByNumber = useCallback((po) => {
-    if (po) setViewPO(po)
-  }, [])
+    if (po) {
+      setViewPO(po)
+      updateURL(tab, globalPlatform, po)
+    }
+  }, [tab, globalPlatform, updateURL])
 
   const closePO = useCallback(() => {
     setViewPO(null)
-    const params = new URLSearchParams(window.location.search)
-    params.delete('po')
-    window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`)
-  }, [])
+    updateURL(tab, globalPlatform, null)
+  }, [tab, globalPlatform, updateURL])
 
   const persistData = useCallback((csvText, parsed, source) => {
     setRawCSV(csvText)
@@ -133,7 +144,7 @@ function Dashboard({ authUser, onLogout }) {
 
   const loadData = useCallback(async (isManual = false) => {
     setIsRefreshing(true)
-    if (!data.length) setError(null)
+    if (!hasDataRef.current) setError(null)
 
     const token = getAuthToken() || ''
     const controller = new AbortController()
@@ -151,13 +162,21 @@ function Dashboard({ authUser, onLogout }) {
         clearTimeout(timeoutId)
         if (res.ok) {
           const text = await res.text()
+          const trimmed = text.trim()
           if (/^__ERROR_(401|403)__/.test(text)) {
             lastErrMsg = 'Session expired — re-authentication required.'
           } else if (text.startsWith('__ERROR_')) {
             lastErrMsg = text.split('\n').slice(1).join('\n') || 'Backend error'
-          } else if (text.trim().toLowerCase().startsWith('<!doctype')) {
+          } else if (trimmed.toLowerCase().startsWith('<!doctype')) {
             lastErrMsg = 'Google Apps Script sign-in required.'
-          } else if (!text.trim().startsWith('{')) {
+          } else if (trimmed.startsWith('{')) {
+            try {
+              const errJson = JSON.parse(trimmed)
+              lastErrMsg = errJson.error || errJson.message || 'Backend returned JSON error.'
+            } catch {
+              lastErrMsg = 'Unexpected JSON response from backend.'
+            }
+          } else {
             const parsed = parseCSV(text)
             if (parsed.length > 0) {
               persistData(text, parsed, 'backend')
@@ -183,8 +202,11 @@ function Dashboard({ authUser, onLogout }) {
 
     for (const url of fallbackUrls) {
       if (success) break
+      const fbController = new AbortController()
+      const fbTimeout = setTimeout(() => fbController.abort(), 30000)
       try {
-        const fbRes = await fetch(url)
+        const fbRes = await fetch(url, { signal: fbController.signal })
+        clearTimeout(fbTimeout)
         if (fbRes.ok) {
           const fbText = await fbRes.text()
           if (!fbText.trim().toLowerCase().startsWith('<!doctype')) {
@@ -198,7 +220,7 @@ function Dashboard({ authUser, onLogout }) {
           }
         }
       } catch {
-        // Continue to next fallback
+        clearTimeout(fbTimeout)
       }
     }
 
@@ -206,18 +228,22 @@ function Dashboard({ authUser, onLogout }) {
     setIsRefreshing(false)
     setLoading(false)
 
+    if (hasDataRef.current) {
+      setError(null)
+      if (isManual) toast(`Live fetch failed (${lastErrMsg || 'network'}). Showing cached data.`, 'warn')
+      return
+    }
+
     try {
       const cached = localStorage.getItem(STORAGE_KEY_CSV)
       if (cached) {
         const parsed = parseCSV(cached)
         if (parsed.length > 0) {
-          if (!data.length) {
-            setRawCSV(cached)
-            setData(parsed)
-            setDataSource('cached')
-            const t = localStorage.getItem(STORAGE_KEY_TIME)
-            if (t) setLastUpdated(new Date(t))
-          }
+          setRawCSV(cached)
+          setData(parsed)
+          setDataSource('cached')
+          const t = localStorage.getItem(STORAGE_KEY_TIME)
+          if (t) setLastUpdated(new Date(t))
           setError(null)
           if (isManual) toast(`Live fetch failed (${lastErrMsg || 'network'}). Showing cached data.`, 'warn')
           return
@@ -228,11 +254,9 @@ function Dashboard({ authUser, onLogout }) {
     }
 
     // If completely empty and failed
-    if (!data.length) {
-      setError(lastErrMsg || 'Orders dataset is currently unavailable.')
-      if (isManual) toast('Failed to load data', 'error')
-    }
-  }, [data.length, persistData])
+    setError(lastErrMsg || 'Orders dataset is currently unavailable.')
+    if (isManual) toast('Failed to load data', 'error')
+  }, [persistData])
 
   useEffect(() => {
     loadData(false)
@@ -290,18 +314,7 @@ function Dashboard({ authUser, onLogout }) {
 
     const deliveredCount = poData.filter(r => r['Status'] === 'Delivered').length
     const rtoCount = poData.filter(r => r['Status'] === 'RTO').length
-    const fillByPO = {}
-    for (const r of filteredData) {
-      if (r['Status'] !== 'Delivered') continue
-      const po = r['PO Number']
-      if (!po) continue
-      if (!fillByPO[po]) fillByPO[po] = { qty: 0, rejected: 0 }
-      fillByPO[po].qty += num(r['PO Qty'])
-      fillByPO[po].rejected += num(r['Rejected Qty'])
-    }
-    const totalPOQty = Object.values(fillByPO).reduce((s, v) => s + v.qty, 0)
-    const totalRejectedQty = Object.values(fillByPO).reduce((s, v) => s + v.rejected, 0)
-    const avgFillRate = totalPOQty ? Math.round((totalPOQty - totalRejectedQty) / totalPOQty * 100) : 0
+    const avgFillRate = calcFillRate(filteredData)
 
     return {
       totalOrders,
@@ -321,8 +334,14 @@ function Dashboard({ authUser, onLogout }) {
     const seen = new Set()
     return filteredData
       .map(r => ({ r, released: parseMMDDDate(r['PO Released Date(MM-DD-YYYY)']) }))
-      .filter(x => x.released && !seen.has(x.r['PO Number']))
+      .filter(x => x.released && x.r['PO Number'])
       .sort((a, b) => b.released - a.released)
+      .filter(x => {
+        const po = x.r['PO Number']
+        if (seen.has(po)) return false
+        seen.add(po)
+        return true
+      })
       .slice(0, 10)
       .map(x => x.r)
   }, [filteredData])
@@ -492,6 +511,7 @@ function Dashboard({ authUser, onLogout }) {
             </div>
           </div>
           <button onClick={() => {
+            if (!rawCSV) { toast('No dataset loaded to download', 'warn'); return }
             const blob = new Blob([rawCSV], { type: 'text/csv' })
             const url = URL.createObjectURL(blob)
             const a = document.createElement('a'); a.href = url; a.download = 'full_dataset.csv'; a.click()
@@ -545,7 +565,7 @@ function Dashboard({ authUser, onLogout }) {
             </div>
           )}
           {viewPO ? (
-            <ErrorBoundary>
+            <ErrorBoundary onReset={closePO}>
               <PODetailsPage po={viewPO} data={data} onBack={closePO} />
             </ErrorBoundary>
           ) : (

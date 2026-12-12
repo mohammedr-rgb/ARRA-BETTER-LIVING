@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { num, parseMMDDDate, uniqueByPO, productSummary } from '../lib/utils'
+import { num, parseMMDDDate, uniqueByPO, productSummary, isClosedPOStatus } from '../lib/utils'
 
 const SEV = {
   danger: { color: '#ef4444', bg: 'rgba(239,68,68,0.10)', border: 'rgba(239,68,68,0.25)', icon: '🔴' },
@@ -91,39 +91,41 @@ export function InsightsPanel({ periodData, data, onOpenPO, monthData }) {
     const poRows = uniqueByPO(periodData)
     const allPoRows = uniqueByPO(data)
 
-    // ── 1. Near Expiry (within next 2 days) — operational, uses all data ──
-    const expirySoon = []
+    // ── 1. Near Expiry (within next 2 days) — open POs only, deduplicated per PO ──
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const expiryByPO = new Map()
     for (const r of data) {
-      const po = r['PO Number']; if (!po) continue
+      const po = r['PO Number']; if (!po || isClosedPOStatus(r['Status'])) continue
       const exp = parseMMDDDate(r['Expiry Date(MM-DD-YYYY)']); if (!exp) continue
-      const days = Math.floor((exp - now) / 86400000)
-      if (days >= 0 && days <= 2) expirySoon.push({ r, days })
+      const days = Math.round((exp - todayStart) / 86400000)
+      if (days < 0 || days > 2) continue
+      const existing = expiryByPO.get(po)
+      const val = num(r['PO Value with Tax'])
+      if (!existing || val > existing.val) {
+        expiryByPO.set(po, { r, days, val })
+      }
     }
+    const expirySoon = [...expiryByPO.values()].sort((a, b) => a.days - b.days)
     if (expirySoon.length > 0) {
-      const poSeen = new Set()
-      const rows = []
-      ;[...expirySoon.sort((a, b) => a.days - b.days)].forEach(({ r, days }) => {
-        const po = r['PO Number']
-        if (poSeen.has(po)) return
-        poSeen.add(po)
-        const v = num(r['PO Value with Tax'])
-        rows.push(rowCells(
-          { text: `${days}d left`, color: '#eab308', bold: true, flex: '0 0 80px' },
-          { text: po, color: '#60a5fa', bold: true, flex: '0 0 130px' },
+      const rows = expirySoon.map(({ r, days, val }) => {
+        const rc = rowCells(
+          { text: days === 0 ? 'Today' : `${days}d left`, color: '#eab308', bold: true, flex: '0 0 80px' },
+          { text: r['PO Number'], color: '#60a5fa', bold: true, flex: '0 0 130px' },
           { text: (r['Product'] || '').slice(0, 28), flex: 1 },
           { text: r['Platform'] || '—', color: '#a78bfa', flex: '0 0 80px' },
-          { text: '₹' + Math.round(v).toLocaleString(), color: '#22c55e', align: 'right', numeric: true, flex: '0 0 100px' },
-        ))
-        rows[rows.length - 1].onClick = () => onOpenPO(r)
+          { text: '₹' + Math.round(val).toLocaleString(), color: '#22c55e', align: 'right', numeric: true, flex: '0 0 100px' },
+        )
+        rc.onClick = () => onOpenPO(r)
+        return rc
       })
       list.push({
         severity: 'warn',
         icon: '⏳',
         title: 'Near Expiry (Next 2 Days)',
-        summary: `${expirySoon.length} POs expiring within 2 days`,
+        summary: `${expirySoon.length} open PO${expirySoon.length === 1 ? '' : 's'} expiring within 2 days`,
         metric: expirySoon.length,
         rows: rows.slice(0, 8),
-        footer: `Total value at risk: ₹${Math.round(expirySoon.reduce((s, x) => s + num(x.r['PO Value with Tax']), 0)).toLocaleString()}`,
+        footer: `Total value at risk: ₹${Math.round(expirySoon.reduce((s, x) => s + x.val, 0)).toLocaleString()}`,
       })
     }
 
@@ -163,8 +165,8 @@ export function InsightsPanel({ periodData, data, onOpenPO, monthData }) {
       })
     }
 
-    // ── 3. Top Products by sales (global ranking) ──
-    const prodData = productSummary(periodData).filter(p => p.value > 0)
+    // ── 3. Top Products by sales value ──
+    const prodData = [...productSummary(periodData)].filter(p => p.value > 0).sort((a, b) => b.value - a.value)
     if (prodData.length > 0) {
       const top = prodData.slice(0, 5)
       const rows = top.map((p, i) => rowCells(
@@ -269,7 +271,7 @@ export function InsightsPanel({ periodData, data, onOpenPO, monthData }) {
     }
 
     // ── 7. Stale open POs (>30 days) ──
-    const openPOs = allPoRows.filter(r => !['Delivered', 'RTO'].includes(r['Status'] || ''))
+    const openPOs = allPoRows.filter(r => !isClosedPOStatus(r['Status']))
     const stalePOs = []
     for (const r of openPOs) {
       const d = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
@@ -297,13 +299,13 @@ export function InsightsPanel({ periodData, data, onOpenPO, monthData }) {
       })
     }
 
-    // ── 8. Month-over-Month trend ──
+    // ── 8. Month-over-Month trend (monthData is sorted ascending: oldest -> newest) ──
     if (monthData && monthData.length >= 2) {
-      const m0 = monthData[0], m1 = monthData[1]
+      const m0 = monthData[monthData.length - 1], m1 = monthData[monthData.length - 2]
       const oChg = m1.orders > 0 ? Math.round((m0.orders - m1.orders) / m1.orders * 100) : null
       const vChg = m1.value > 0 ? Math.round((m0.value - m1.value) / m1.value * 100) : null
       if (oChg !== null && oChg !== 0) {
-        const rows = monthData.slice(0, 3).reverse().map(m => rowCells(
+        const rows = monthData.slice(-3).reverse().map(m => rowCells(
           { text: m.label, bold: true, flex: '0 0 90px' },
           { text: m.orders + ' orders', flex: '0 0 90px' },
           { text: Math.round(m.tonnage) + ' KG', color: '#a78bfa', align: 'right', numeric: true, flex: '0 0 80px' },

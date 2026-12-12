@@ -3,13 +3,12 @@ import { parseCSV, csvEscape } from '../lib/utils'
 import { ProfileSection, CSVButton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, Legend, LineChart, Line
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, Legend
 } from 'recharts'
 
 const PARITY_SPREADSHEET_ID = '1w7PsIoiwh5U1jmgkFoD1VWeWYwSZ56Tmbe-0F5OdTe8'
 const GID_COMPETITORS = '888123456' // Raw Data Competitors
 const GID_INSTA = '12345678'       // Raw Data of Insta
-const GID_BLINKIT = '712798484'     // Raw Data of Blinkit
 
 // Helper to extract clean numeric price
 function extractPriceNum(val) {
@@ -69,7 +68,7 @@ function parseCompetitorRawData(csvText) {
     const rawPrice = (r._col_4 || r.Price || cols[4] || '').trim()
     const price = extractPriceNum(rawPrice)
 
-    if (!date.startsWith('202') || !city || city === 'CITY' || !product || !brand) continue
+    if (!/^\d{4}-\d{2}-\d{2}/.test(date) || !city || city === 'CITY' || !product || !brand) continue
 
     items.push({
       date,
@@ -96,7 +95,7 @@ function parseInstaRawData(csvText) {
     const mrp = extractPriceNum(r._col_4 || r.MRP || cols[4])
     const gem = extractPriceNum(r._col_5 || r.Gem || cols[5])
 
-    if (!date.startsWith('202') || !city || city === 'CITY' || !product || product.toLowerCase() === 'product') continue
+    if (!/^\d{4}-\d{2}-\d{2}/.test(date) || !city || city === 'CITY' || !product || product.toLowerCase() === 'product') continue
 
     items.push({
       date,
@@ -245,9 +244,7 @@ export default function StockTab() {
   const [searchQuery, setSearchQuery] = useState('')
   const [alertFilter, setAlertFilter] = useState('All') // 'All' | 'hikes' | 'drops' | 'newly_oos' | 'restocked' | 'premium'
 
-  const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState(null)
   const [competitorData, setCompetitorData] = useState([])
   const [instaData, setInstaData] = useState([])
   const [liveAgentSnapshot, setLiveAgentSnapshot] = useState(null)
@@ -354,11 +351,9 @@ export default function StockTab() {
         setGemsGoldHistory(histJson.history || [])
       }
 
-      setLoading(false)
       setIsRefreshing(false)
-    } catch (e) {
-      setError(e.message || 'Error fetching Parity data')
-      setLoading(false)
+    } catch (err) {
+      console.error('Parity fetch error:', err)
       setIsRefreshing(false)
     }
   }, [])
@@ -380,9 +375,9 @@ export default function StockTab() {
   }, [instaData])
 
   // Selected Day D, D-1, D-2
-  const latestCompDate = compDates[compDates.length - 1] || '2026-09-29'
-  const prevCompDate = compDates[compDates.length - 2] || '2026-09-28'
-  const prev2CompDate = compDates[compDates.length - 3] || '2026-09-27'
+  const latestCompDate = compDates[compDates.length - 1] || ''
+  const prevCompDate = compDates[compDates.length - 2] || ''
+  const prev2CompDate = compDates[compDates.length - 3] || ''
 
   const [selectedDate, setSelectedDate] = useState('')
 
@@ -401,9 +396,9 @@ export default function StockTab() {
   const latestInstaDate = instaDates[instaDates.length - 1] || dayD
   const instaDIndex = instaDates.indexOf(latestInstaDate)
   const instaD = latestInstaDate
-  const instaD1 = instaDIndex > 0 ? instaDates[instaDIndex - 1] : '2026-09-28'
-  const instaD2 = instaDIndex > 1 ? instaDates[instaDIndex - 2] : '2026-09-27'
-  const instaD3 = instaDIndex > 2 ? instaDates[instaDIndex - 3] : '2026-09-26'
+  const instaD1 = instaDIndex > 0 ? instaDates[instaDIndex - 1] : ''
+  const instaD2 = instaDIndex > 1 ? instaDates[instaDIndex - 2] : ''
+  const instaD3 = instaDIndex > 2 ? instaDates[instaDIndex - 3] : ''
 
   // Distinct cities list across both sources
   const allCities = useMemo(() => {
@@ -594,7 +589,6 @@ export default function StockTab() {
 
       const isAvailD0 = statusD0.toLowerCase().includes('avail')
       const isAvailD1 = statusD1.toLowerCase().includes('avail')
-      const isAvailD2 = statusD2.toLowerCase().includes('avail')
 
       const isOosD0 = statusD0.toLowerCase().includes('out') || statusD0.toLowerCase().includes('stock')
       const isOosD1 = statusD1.toLowerCase().includes('out') || statusD1.toLowerCase().includes('stock')
@@ -1423,7 +1417,6 @@ export default function StockTab() {
       })
 
       const inStockCount = skus.filter(s => s.inStock === true).length
-      const tnCities = ['CHENNAI', 'COIMBATORE', 'SALEM', 'TRICHY', 'MADURAI', 'PONDICHERRY', 'TIRUPUR', 'ERODE', 'VELLORE', 'THANJAVUR', 'TIRUNELVELI', 'THOOTHUKUDI', 'KANCHIPURAM', 'KARUR']
       const kaCities = ['BANGALORE', 'MYSORE']
       const tgApCities = ['HYDERABAD', 'VIZAG', 'VIJAYAWADA', 'NELLORE', 'WARANGAL']
       const westCities = ['MUMBAI', 'PUNE', 'CENTRAL GOA', 'CENTRAL_GOA']
@@ -1441,10 +1434,10 @@ export default function StockTab() {
         area: city.area || 'Central Hub',
         lat: city.lat || 13.0827,
         lng: city.lng || 80.2707,
-        radiusKm: city.radiusKm || 30,
+        radiusKm: city.radiusKm ?? null,
         premium: city.premium || 1.0,
-        darkStoreLocked: true,
-        deliveryMin: city.deliveryMin || '8 MINS',
+        darkStoreLocked: Boolean(city.darkStoreLocked),
+        deliveryMin: city.deliveryMin || null,
         state: city.state || region,
         region,
         inStockCount,
@@ -1596,12 +1589,12 @@ export default function StockTab() {
       label: 'Market Competitors',
       align: 'left',
       accessor: r => {
-        const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice, r.skuId)
+        const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice)
         if (!comp) return '—'
         return `${comp.brand}: ₹${comp.price} (${comp.parityStatus})`
       },
       render: r => {
-        const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice, r.skuId)
+        const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice)
         if (!comp) return <span style={{ color: '#64748b' }}>—</span>
         return (
           <div style={{ fontSize: 11, lineHeight: 1.3 }}>
@@ -1625,7 +1618,7 @@ export default function StockTab() {
     rows.push('')
     rows.push('Date,City,Area,Delivery_Time,SKU_ID,SKU_Name,Pack_Type,Volume_ML,MRP,Selling_Price,Price_Per_Liter,Discount,Stock_Status,Lowest_Competitor_Brand,Lowest_Competitor_Price,Price_Difference,Competitor_Parity_Status')
     filteredGemsRows.forEach(r => {
-      const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice, r.skuId)
+      const comp = getCompetitorBenchmark(r.cityId, r.volumeMl, r.sellingPrice)
       const lowestBrand = comp?.brand || '—'
       const lowestPrice = comp?.price || ''
       const diffStr = comp?.diff !== null && comp?.diff !== undefined ? (comp.diff > 0 ? `+${comp.diff}` : `${comp.diff}`) : ''
@@ -1635,16 +1628,16 @@ export default function StockTab() {
         r.date,
         csvEscape(r.cityName),
         csvEscape(r.area),
-        csvEscape(r.deliveryMin || '9 MINS'),
+        csvEscape(r.deliveryMin || '—'),
         r.skuId,
-        `"${r.skuName}"`,
+        csvEscape(r.skuName),
         r.skuShortName,
         r.volumeMl,
         r.mrp || '',
         r.sellingPrice || '',
         r.pricePerLiter || '',
-        `"${r.discount}"`,
-        `"${r.stockStatus}"`,
+        csvEscape(r.discount),
+        csvEscape(r.stockStatus),
         csvEscape(lowestBrand),
         lowestPrice,
         diffStr,
@@ -2287,29 +2280,33 @@ export default function StockTab() {
                   </div>
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span>Hyper-Local Dark Store Architecture (GPS Spoofed)</span>
-                      <span style={{ fontSize: 10, background: 'rgba(34, 197, 94, 0.15)', color: '#4ade80', padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(34, 197, 94, 0.3)', fontWeight: 700 }}>
-                        ● 100% Dark Store Locked
+                      <span>Hyper-Local Dark Store Feed Monitor</span>
+                      <span style={{
+                        fontSize: 10,
+                        background: gemsGoldLive?.dataStatus === 'VERIFIED' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                        color: gemsGoldLive?.dataStatus === 'VERIFIED' ? '#4ade80' : '#fbbf24',
+                        padding: '2px 6px',
+                        borderRadius: 4,
+                        border: `1px solid ${gemsGoldLive?.dataStatus === 'VERIFIED' ? 'rgba(34, 197, 94, 0.3)' : 'rgba(245, 158, 11, 0.35)'}`,
+                        fontWeight: 700,
+                      }}>
+                        {gemsGoldLive?.dataStatus === 'VERIFIED' ? '● Verified Live Dark Store Feed' : '⚠ Feed Unverified / Awaiting Sync'}
                       </span>
                     </div>
                     <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
-                      1. Spoofed GPS Coordinates ➔ 2. Auto Geolocation Grant ➔ 3. Swiggy Dark Store Sync ➔ 4. Context-Isolated Product Scrape
+                      Status: {gemsGoldLive?.sourceStatus || 'Static snapshot'} · Live sheet Competitor &amp; Instamart tracking tabs remain active below
                     </div>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 11 }}>
                   <div style={{ background: '#0f172a', padding: '4px 8px', borderRadius: 6, border: '1px solid #334155' }}>
-                    <span style={{ color: '#94a3b8' }}>Footprint: </span>
-                    <strong style={{ color: '#38bdf8' }}>25 Dark Stores</strong>
+                    <span style={{ color: '#94a3b8' }}>Configured Cities: </span>
+                    <strong style={{ color: '#38bdf8' }}>{gemsTargetCities.length} Hubs</strong>
                   </div>
                   <div style={{ background: '#0f172a', padding: '4px 8px', borderRadius: 6, border: '1px solid #334155' }}>
-                    <span style={{ color: '#94a3b8' }}>Context Isolation: </span>
-                    <strong style={{ color: '#4ade80' }}>Zero Cookie Bleed</strong>
-                  </div>
-                  <div style={{ background: '#0f172a', padding: '4px 8px', borderRadius: 6, border: '1px solid #334155' }}>
-                    <span style={{ color: '#94a3b8' }}>Strategy: </span>
-                    <strong style={{ color: '#facc15' }}>Multi-Tenant Playwright</strong>
+                    <span style={{ color: '#94a3b8' }}>Known Stock Observations: </span>
+                    <strong style={{ color: gemsKPIs.inStock + gemsKPIs.oos > 0 ? '#4ade80' : '#fbbf24' }}>{gemsKPIs.inStock + gemsKPIs.oos} / {gemsKPIs.total}</strong>
                   </div>
                 </div>
               </div>
@@ -2318,12 +2315,20 @@ export default function StockTab() {
                 <div>
                   <h3 style={{ margin: 0, fontSize: 15, color: '#f1f5f9', display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ fontSize: 18 }}>📍</span> 25-City Quick Stock Health Grid
-                    <span style={{ fontSize: 11, background: 'rgba(34, 197, 94, 0.15)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '2px 8px', borderRadius: 12, fontWeight: 700 }}>
-                      ● Real-Time Price & Inventory
+                    <span style={{
+                      fontSize: 11,
+                      background: gemsGoldLive?.dataStatus === 'VERIFIED' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(100, 116, 139, 0.2)',
+                      color: gemsGoldLive?.dataStatus === 'VERIFIED' ? '#4ade80' : '#94a3b8',
+                      border: `1px solid ${gemsGoldLive?.dataStatus === 'VERIFIED' ? 'rgba(34, 197, 94, 0.3)' : 'rgba(100, 116, 139, 0.35)'}`,
+                      padding: '2px 8px',
+                      borderRadius: 12,
+                      fontWeight: 700,
+                    }}>
+                      {gemsGoldLive?.dataStatus === 'VERIFIED' ? '● Verified Live' : '○ No Verified Stock Feed'}
                     </span>
                   </h3>
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
-                    Live Inventory & Instant Delivery Speed across all 25 Swiggy Instamart PODs
+                    Configured 25 Swiggy Instamart cities ({gemsKPIs.unknown} awaiting authorized observation)
                   </div>
                 </div>
 
@@ -2662,7 +2667,7 @@ export default function StockTab() {
                             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, display: 'flex', gap: 10 }}>
                               <span>Pack: <b>{s.packType}</b> ({s.volumeMl}ml)</span>
                               <span>Discount: <b style={{ color: '#4ade80' }}>{s.discount}</b></span>
-                              <span>Rating: <b style={{ color: '#fbbf24' }}>★ {s.rating}</b></span>
+                              {s.rating != null && <span>Rating: <b style={{ color: '#fbbf24' }}>★ {s.rating}</b></span>}
                             </div>
                           </div>
 
@@ -2724,7 +2729,7 @@ export default function StockTab() {
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                        Status: Hyper-Local Dark Store Verified
+                        Status: {gemsGoldLive?.dataStatus === 'VERIFIED' ? 'Verified Dark Store Snapshot' : 'Awaiting Verified Observation Feed'}
                       </span>
                       {Object.keys(customOverrides).length > 0 && (
                         <button
@@ -2833,11 +2838,11 @@ export default function StockTab() {
                     fontWeight: 700,
                     padding: '2px 6px',
                     borderRadius: 4,
-                    background: 'rgba(34, 197, 94, 0.15)',
-                    color: '#4ade80',
-                    border: '1px solid rgba(34, 197, 94, 0.3)'
+                    background: liveAgentAllRecords.length > 0 ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                    color: liveAgentAllRecords.length > 0 ? '#4ade80' : '#fbbf24',
+                    border: `1px solid ${liveAgentAllRecords.length > 0 ? 'rgba(34, 197, 94, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`
                   }}>
-                    ● LIVE AGENT ACTIVE
+                    {liveAgentAllRecords.length > 0 ? `● ${liveAgentAllRecords.length} LIVE RECORDS` : '⚠ AWAITING AUTHORIZED FEED'}
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>

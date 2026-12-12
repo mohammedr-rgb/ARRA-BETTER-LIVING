@@ -10,7 +10,6 @@ const TAB_DEFS = [
   { key: 'logistics', icon: '🚚', label: 'Logistics' },
   { key: 'dispatch', icon: '📤', label: 'Dispatch' },
   { key: 'reports', icon: '📋', label: 'Reports' },
-  { key: 'rto', icon: '↩️', label: 'RTO' },
   { key: 'finance', icon: '💰', label: 'Finance' },
   { key: 'performance', icon: '🔬', label: 'Performance' },
   { key: 'settings', icon: '⚙️', label: 'Settings' },
@@ -61,6 +60,7 @@ export function CommandPalette({ open, onClose, onSelectTab, data = [], onOpenPO
 
   const onKey = (e) => {
     if (e.key === 'Escape') { onClose(); return }
+    if (!items.length) return
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, items.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)) }
     else if (e.key === 'Enter') { e.preventDefault(); choose(items[active]) }
@@ -81,7 +81,7 @@ export function CommandPalette({ open, onClose, onSelectTab, data = [], onOpenPO
           onKeyDown={onKey}
           aria-label="Search"
         />
-        <div className="cmdk-list">
+        <div className="cmdk-list" role="listbox" aria-label="Results">
           {items.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 13 }}>No matches</div>
           ) : (

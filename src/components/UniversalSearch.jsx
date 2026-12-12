@@ -19,10 +19,11 @@ export function UniversalSearch({ data, onSelect }) {
   const [q, setQ] = useState('')
   const [dq, setDq] = useState('')
   const [open, setOpen] = useState(false)
+  const [activeIdx, setActiveIdx] = useState(0)
   const wrapRef = useRef(null)
 
   useEffect(() => {
-    const t = setTimeout(() => setDq(q.trim()), 200)
+    const t = setTimeout(() => { setDq(q.trim()); setActiveIdx(0) }, 200)
     return () => clearTimeout(t)
   }, [q])
 
@@ -41,41 +42,42 @@ export function UniversalSearch({ data, onSelect }) {
     for (const r of data) {
       const po = r['PO Number']
       if (!po) continue
-      let hit = null
+      const rowHits = {}
       for (const f of SEARCH_FIELDS) {
         const v = r[f.key]
         if (v && String(v).toLowerCase().includes(ql)) {
-          hit = f
-          break
+          rowHits[f.key] = v
         }
       }
-      if (hit) {
-        if (!byPO.has(po)) byPO.set(po, { row: r, hits: {} })
+      if (Object.keys(rowHits).length) {
+        if (!byPO.has(po)) {
+          const releasedMs = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])?.getTime() || 0
+          byPO.set(po, { row: r, hits: {}, releasedMs })
+        }
         const rec = byPO.get(po)
-        rec.hits[hit.key] = r[hit.key]
+        Object.assign(rec.hits, rowHits)
       }
     }
-    return Array.from(byPO.values()).sort((a, b) => {
-      const da = parseMMDDDate(a.row['PO Released Date(MM-DD-YYYY)'])
-      const db = parseMMDDDate(b.row['PO Released Date(MM-DD-YYYY)'])
-      return (db || 0) - (da || 0)
-    })
+    return Array.from(byPO.values()).sort((a, b) => b.releasedMs - a.releasedMs)
   }, [dq, data])
 
   const shown = results.slice(0, 15)
-  const allCity = results.length > 0 && results.every(r => r.hits['City'])
-  const cityName = allCity ? results[0].row['City'] : null
-
-  const openFirst = () => {
-    if (results.length && onSelect) {
-      onSelect(results[0].row['PO Number'])
-      setOpen(false)
-    }
-  }
+  const uniqueCitySet = new Set(results.filter(r => r.hits['City']).map(r => String(r.row['City'] || '').trim()))
+  const cityName = results.length > 0 && uniqueCitySet.size === 1 && results.every(r => r.hits['City'])
+    ? [...uniqueCitySet][0]
+    : null
 
   const pick = (po) => {
     if (onSelect) onSelect(po)
     setOpen(false)
+  }
+
+  const openHighlighted = () => {
+    const target = shown[activeIdx] || results[0]
+    if (target && onSelect) {
+      onSelect(target.row['PO Number'])
+      setOpen(false)
+    }
   }
 
   return (
@@ -87,7 +89,9 @@ export function UniversalSearch({ data, onSelect }) {
           onChange={e => { setQ(e.target.value); setOpen(true) }}
           onFocus={() => setOpen(true)}
           onKeyDown={e => {
-            if (e.key === 'Enter') { e.preventDefault(); openFirst() }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActiveIdx(i => shown.length ? Math.min(i + 1, shown.length - 1) : 0) }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => Math.max(i - 1, 0)) }
+            else if (e.key === 'Enter') { e.preventDefault(); openHighlighted() }
             else if (e.key === 'Escape') setOpen(false)
           }}
           placeholder="Search PO number, city, GRN, tracking no, invoice no…"
@@ -140,14 +144,13 @@ export function UniversalSearch({ data, onSelect }) {
                   📍 {cityName} • {results.length} PO{results.length === 1 ? '' : 's'}
                 </div>
               )}
-              {shown.map(({ row, hits }) => (
+              {shown.map(({ row, hits }, idx) => (
                 <div
                   key={row['PO Number']}
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => pick(row['PO Number'])}
-                  style={{ padding: '10px 16px', borderBottom: '1px solid #1e293b', cursor: 'pointer', transition: 'background 0.12s ease' }}
-                  onMouseEnter={e => { e.currentTarget.style.background = 'rgba(59,130,246,0.08)' }}
-                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}
+                  style={{ padding: '10px 16px', borderBottom: '1px solid #1e293b', cursor: 'pointer', transition: 'background 0.12s ease', background: idx === activeIdx ? 'rgba(59,130,246,0.12)' : 'transparent' }}
+                  onMouseEnter={() => setActiveIdx(idx)}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 700, color: '#60a5fa' }}>{row['PO Number']}</span>

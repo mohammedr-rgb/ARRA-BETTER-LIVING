@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import defaultConfig from '../../../config/sources.json'
 import { DataTable } from '../DataTable'
 import { CSVButton, StatCard } from '../ui'
 import {
@@ -8,24 +7,7 @@ import {
   buildDetailedPlanWorkbookSheets,
 } from '../../lib/v2/demandPlanning'
 import { downloadCSV, downloadMultiSheetXLSX } from '../../lib/utils'
-import { normalizeInventorySource, normalizeSalesSource } from '../../lib/v2/salesAnalytics'
-import { loadSalesSources } from '../../lib/v2/salesDataService'
-
-const DEMAND_SOURCE_IDS = new Set([
-  'amazon-sales',
-  'insta-sales',
-  'blinkit-sales',
-  'insta-inv',
-  'blinkit-inv',
-  'amazon-inv',
-])
-
-const CONSULTANT_SOURCE = {
-  id: 'consultant-working',
-  tab: 'Consultant working',
-  kind: 'po_working',
-  headerRow: 1,
-}
+import { useSalesFeed } from '../../lib/v2/salesFeedState'
 
 const PLATFORM_COLORS = {
   Blinkit: '#eab308',
@@ -64,73 +46,32 @@ const controlStyle = {
   fontSize: 12,
 }
 
-export default function DemandProductionPlanner({ masterPoRows = [] }) {
-  const [rawSources, setRawSources] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [lastSynced, setLastSynced] = useState('')
+export default function DemandProductionPlanner({ masterPoRows = [], globalPlatform = 'All', onOpenPO }) {
+  const { config, sourceData, loading, lastSynced, refresh } = useSalesFeed()
   const [targetCoverDays, setTargetCoverDays] = useState(15)
   const [planFilter, setPlanFilter] = useState('All')
   const [planSearch, setPlanSearch] = useState('')
-  const [invPlatformFilter, setInvPlatformFilter] = useState('All')
+  const [invPlatformFilter, setInvPlatformFilter] = useState(globalPlatform || 'All')
   const [refillFilter, setRefillFilter] = useState('All')
   const [invSearch, setInvSearch] = useState('')
 
-  const sourcesToLoad = useMemo(
-    () => [
-      ...defaultConfig.sources.filter(s => DEMAND_SOURCE_IDS.has(s.id)),
-      CONSULTANT_SOURCE,
-    ],
-    [],
+  useEffect(() => {
+    setInvPlatformFilter(globalPlatform || 'All')
+  }, [globalPlatform])
+
+  const effectivePoRows = useMemo(
+    () => (masterPoRows?.length ? masterPoRows : (sourceData.consultantRows || [])),
+    [masterPoRows, sourceData.consultantRows],
   )
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    const results = await loadSalesSources(sourcesToLoad, defaultConfig.spreadsheetUrl)
-    setRawSources(results)
-    const newest = results.map(r => r.syncedAt).filter(Boolean).sort().at(-1)
-    if (newest) setLastSynced(newest)
-    setLoading(false)
-  }, [sourcesToLoad])
-
-  useEffect(() => { refresh() }, [refresh])
-
-  const parsedInputs = useMemo(() => {
-    const salesRows = []
-    const inventoryRows = []
-    let consultantRows = []
-    const health = []
-
-    for (const source of sourcesToLoad) {
-      const result = rawSources.find(r => r.id === source.id)
-      if (!result) continue
-      const options = { aliases: defaultConfig.platformAliases }
-      if (source.kind === 'po_working') {
-        consultantRows = result.rows || []
-        health.push({ id: source.id, tab: source.tab, mode: result.mode, rows: consultantRows.length })
-      } else if (source.kind === 'inventory') {
-        const normalized = normalizeInventorySource(source, result.rows, source.mapping, options)
-        inventoryRows.push(...normalized.latestRows)
-        health.push({ id: source.id, tab: source.tab, mode: result.mode, rows: normalized.latestRows.length })
-      } else {
-        const normalized = normalizeSalesSource(source, result.rows, source.mapping, options)
-        salesRows.push(...normalized.rows)
-        health.push({ id: source.id, tab: source.tab, mode: result.mode, rows: normalized.rows.length })
-      }
-    }
-
-    // Prefer live Master PO_Data from app state when available; supplement with Consultant working if empty
-    const effectivePoRows = masterPoRows?.length ? masterPoRows : consultantRows
-    return { salesRows, inventoryRows, effectivePoRows, health }
-  }, [sourcesToLoad, rawSources, masterPoRows])
-
   const plan = useMemo(() => buildDemandAndInventoryPlan({
-    salesRows: parsedInputs.salesRows,
-    inventoryRows: parsedInputs.inventoryRows,
-    masterPoRows: parsedInputs.effectivePoRows,
-    aliases: defaultConfig.platformAliases,
+    salesRows: sourceData.sales,
+    inventoryRows: sourceData.inventory,
+    masterPoRows: effectivePoRows,
+    aliases: config.platformAliases,
     targetCoverDays,
     safetyDays: 0,
-  }), [parsedInputs, targetCoverDays])
+  }), [sourceData.sales, sourceData.inventory, effectivePoRows, config.platformAliases, targetCoverDays])
 
   const downloadDetailedCsv = useCallback(() => {
     downloadCSV(buildDetailedPlanCsvLines(plan), 'production_plan_detailed.csv')
@@ -376,9 +317,19 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
             {number(r.openPoQty)} u {r.poCount > 0 ? `(${r.poCount} PO${r.poCount > 1 ? 's' : ''})` : ''}
           </div>
           {r.poRecords.length > 0 && (
-            <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }} title={r.poRecords.map(p => `${p.poNumber}: ${p.qty}u (${p.status})`).join(', ')}>
-              {r.poRecords.slice(0, 2).map(p => `${p.poNumber} (${p.qty})`).join(', ')}
-              {r.poRecords.length > 2 ? ` +${r.poRecords.length - 2}` : ''}
+            <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 3 }}>
+              {r.poRecords.slice(0, 2).map(p => (
+                <button
+                  key={p.poNumber}
+                  type="button"
+                  onClick={() => onOpenPO?.({ 'PO Number': p.poNumber })}
+                  title={`${p.poNumber}: ${p.qty}u (${p.status})`}
+                  style={{ background: 'rgba(59,130,246,0.14)', border: '1px solid rgba(59,130,246,0.35)', color: '#60a5fa', borderRadius: 4, padding: '1px 5px', fontSize: 10, cursor: 'pointer', fontFamily: 'monospace' }}
+                >
+                  {p.poNumber} ({p.qty})
+                </button>
+              ))}
+              {r.poRecords.length > 2 && <span style={{ fontSize: 10, color: '#94a3b8' }}>+{r.poRecords.length - 2}</span>}
             </div>
           )}
           {r.noStockBacklogQty > 0 && (
@@ -477,7 +428,7 @@ export default function DemandProductionPlanner({ masterPoRows = [] }) {
             icon="🏭"
             color="#3b82f6"
             value={number(plan.totals.planQty)}
-            change={`Against ${number(plan.totals.forecast15dDemand)} u (${number(plan.totals.forecast15dTonnageKg, 0)} KG) 15d forecast`}
+            change={`Against ${number(plan.totals.forecast15dDemand)} u (${number(plan.totals.forecast15dTonnageKg, 0)} KG) ${targetCoverDays}d forecast`}
           />
           <StatCard
             label="Production Tonnage"

@@ -1,19 +1,56 @@
 import { uniqueByPO, parseMMDDDate, num } from './utils'
 
-export function calculateRTRisk(row, allData, precomputedPoData) {
+export function buildRTRiskContext(allData) {
+  const poData = uniqueByPO(allData || [])
+  const cityStats = new Map()
+  const platStats = new Map()
+  const prodStats = new Map()
+
+  for (const r of poData) {
+    const city = r['City'] || ''
+    if (city) {
+      const c = cityStats.get(city) || { total: 0, rto: 0 }
+      c.total++
+      if (r['Status'] === 'RTO') c.rto++
+      cityStats.set(city, c)
+    }
+    const plat = r['Platform'] || ''
+    if (plat) {
+      const p = platStats.get(plat) || { total: 0, rto: 0 }
+      p.total++
+      if (r['Status'] === 'RTO') p.rto++
+      platStats.set(plat, p)
+    }
+  }
+
+  for (const r of (allData || [])) {
+    if (r['Status'] !== 'Delivered') continue
+    const prod = r['Product'] || ''
+    if (!prod) continue
+    const ps = prodStats.get(prod) || { qty: 0, del: 0 }
+    ps.qty += num(r['PO Qty'])
+    ps.del += num(r['Delivered QTY'])
+    prodStats.set(prod, ps)
+  }
+
+  return { poData, cityStats, platStats, prodStats }
+}
+
+export function calculateRTRisk(row, allData, precomputedContext) {
   const city = row['City'] || ''
   const platform = row['Platform'] || ''
   const product = row['Product'] || ''
   const released = parseMMDDDate(row['PO Released Date(MM-DD-YYYY)'])
 
-  const poData = precomputedPoData || uniqueByPO(allData)
+  const ctx = Array.isArray(precomputedContext) || !precomputedContext
+    ? buildRTRiskContext(allData)
+    : precomputedContext
   let riskScore = 0
   const factors = []
 
   // City RTO rate (0-30 points)
-  const cityPOs = poData.filter(r => r['City'] === city)
-  const cityRTO = cityPOs.filter(r => r['Status'] === 'RTO').length
-  const cityRTORate = cityPOs.length ? cityRTO / cityPOs.length : 0
+  const cStat = ctx.cityStats.get(city)
+  const cityRTORate = cStat?.total ? cStat.rto / cStat.total : 0
   if (cityRTORate > 0.25) {
     riskScore += 30
     factors.push({ label: 'City RTO Rate', value: `${Math.round(cityRTORate * 100)}%`, severity: 'high' })
@@ -26,9 +63,8 @@ export function calculateRTRisk(row, allData, precomputedPoData) {
   }
 
   // Platform RTO rate (0-25 points)
-  const platPOs = poData.filter(r => r['Platform'] === platform)
-  const platRTO = platPOs.filter(r => r['Status'] === 'RTO').length
-  const platRTORate = platPOs.length ? platRTO / platPOs.length : 0
+  const pStat = ctx.platStats.get(platform)
+  const platRTORate = pStat?.total ? pStat.rto / pStat.total : 0
   if (platRTORate > 0.2) {
     riskScore += 25
     factors.push({ label: 'Platform RTO Rate', value: `${Math.round(platRTORate * 100)}%`, severity: 'high' })
@@ -38,14 +74,8 @@ export function calculateRTRisk(row, allData, precomputedPoData) {
   }
 
   // Product fill rate (0-20 points)
-  const prodRows = allData.filter(r => r['Product'] === product)
-  let prodQty = 0, prodDel = 0
-  for (const r of prodRows) {
-    if (r['Status'] !== 'Delivered') continue
-    prodQty += num(r['PO Qty'])
-    prodDel += num(r['Delivered QTY'])
-  }
-  const prodFillRate = prodQty ? prodDel / prodQty : 1
+  const ps = ctx.prodStats.get(product)
+  const prodFillRate = ps?.qty ? ps.del / ps.qty : 1
   if (prodFillRate < 0.5) {
     riskScore += 20
     factors.push({ label: 'Product Fill Rate', value: `${Math.round(prodFillRate * 100)}%`, severity: 'high' })

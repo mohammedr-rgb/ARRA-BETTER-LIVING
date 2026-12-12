@@ -109,10 +109,14 @@ export default function InventoryTab({ data }) {
       const iv = num(r['Invoice Value'])
       if (po && iv > 0) map[p][mk].poValues[po] = iv
     })
-    const months = [...monthSet].sort().map(mk => {
+    const months = [...monthSet].sort((a, b) => {
+      const [ya, ma] = a.split('-').map(Number)
+      const [yb, mb] = b.split('-').map(Number)
+      return (ya * 12 + ma) - (yb * 12 + mb)
+    }).map(mk => {
       const [y, m] = mk.split('-').map(Number)
       return { key: mk, label: `${MONTH_NAMES[m]} ${String(y).slice(2)}` }
-    }).filter(x => !x.label.startsWith('May'))
+    })
     const platforms = Object.keys(map).sort()
     const rows = platforms.map(p => {
       let totalTonnage = 0, totalValue = 0
@@ -216,14 +220,14 @@ export default function InventoryTab({ data }) {
     pcRows.forEach(r => {
       rows.push([csvEscape(r.product), csvEscape(r.city), Math.round(r.qty), Math.round(r.tonnage), Math.round(r.boxes), Math.round(r.value)].join(','))
     })
-    rows.push('TOTAL,' + Math.round(pcRows.reduce((s, r) => s + r.qty, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.tonnage, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.boxes, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.value, 0)))
+    rows.push('TOTAL,,' + Math.round(pcRows.reduce((s, r) => s + r.qty, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.tonnage, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.boxes, 0)) + ',' + Math.round(pcRows.reduce((s, r) => s + r.value, 0)))
     rows.push('')
 
     rows.push('Invoice-wise Details')
     rows.push('Invoice No,Invoice Date,Product,Platform,PO Number,PO Qty,Tonnage KG,Box Count,Invoice Value')
     const detail = [...periodData]
       .filter(r => (r['Invoice No'] || '').trim())
-      .sort((a, b) => String(a['Invoice Date (MM-DD-YYYY)'] || '').localeCompare(String(b['Invoice Date (MM-DD-YYYY)'] || '')))
+      .sort((a, b) => (parseMMDDDate(a['Invoice Date (MM-DD-YYYY)'])?.getTime() || 0) - (parseMMDDDate(b['Invoice Date (MM-DD-YYYY)'])?.getTime() || 0))
     detail.forEach(r => {
       rows.push([r['Invoice No'], r['Invoice Date (MM-DD-YYYY)'], r['Product'], r['Platform'], r['PO Number'], num(r['PO Qty']), Math.round(num(r['Tonnage'])), Math.round(num(r['Box Count'])), num(r['Invoice Value'])].map(x => csvEscape(String(x ?? ''))).join(','))
     })

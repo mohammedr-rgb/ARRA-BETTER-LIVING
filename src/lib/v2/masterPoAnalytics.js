@@ -156,9 +156,13 @@ export function diagnoseLossAndFix({
     lossRootCause = `Discounted selling (₹${gmvPerUnit.toFixed(0)} vs MRP ₹${poMrp.toFixed(0)})`
   }
 
-  const breakEvenPrice = retentionRatio && netPerUnit > 0 ? Math.ceil(invCostPerUnit / retentionRatio) : null
-  const suggestedPrice = retentionRatio && netPerUnit > 0 ? Math.ceil((invCostPerUnit * 1.05) / retentionRatio) : null
-  const targetInvoiceCost = netPerUnit > 0 ? Math.floor((netPerUnit / 1.05) * 100) / 100 : null
+  const breakEvenPrice = retentionRatio && netPerUnit > 0
+    ? Math.ceil(invCostPerUnit / retentionRatio)
+    : Math.ceil(invCostPerUnit * 1.10)
+  const suggestedPrice = retentionRatio && netPerUnit > 0
+    ? Math.ceil((invCostPerUnit * 1.05) / retentionRatio)
+    : Math.ceil(invCostPerUnit * 1.15)
+  const targetInvoiceCost = netPerUnit > 0 ? Math.floor((netPerUnit / 1.05) * 100) / 100 : 0
   const costReductionNeeded = targetInvoiceCost != null ? Math.max(0, invCostPerUnit - targetInvoiceCost) : null
   const priceExceedsMrp = Boolean(poMrp > 0 && suggestedPrice != null && suggestedPrice > poMrp)
 
@@ -215,9 +219,17 @@ export function buildCityCompetitorProfile(competitorRows = [], parityRows = [])
 
   const profileMap = new Map()
   for (const [city, bucket] of byCity.entries()) {
+    const allEntries = bucket.compEntries.map(r => ({
+      ...r,
+      vol: detectVolumeMl(r.productName || ''),
+    }))
+    // Prefer comparing pack-matched SKUs (e.g., dominant 1000ml tier) so 200ml sprays don't dilute 1L benchmarks
+    const benchVolEntries = allEntries.filter(r => r.vol === 1000)
+    const scopedEntries = benchVolEntries.length >= 2 ? benchVolEntries : allEntries
+
     const gemPrices = []
     const rivals = []
-    for (const r of bucket.compEntries) {
+    for (const r of scopedEntries) {
       if (/^gem\b/i.test(r.brand)) gemPrices.push(r.price)
       else rivals.push({ brand: r.brand, product: r.productName, price: r.price })
     }

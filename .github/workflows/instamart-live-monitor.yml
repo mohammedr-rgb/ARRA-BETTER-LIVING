@@ -3,6 +3,8 @@ name: Instamart Live Monitor
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -34,11 +36,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run monitoring regression tests
+      - name: Run linter
+        run: npm run lint
+
+      - name: Run unit & regression tests
         run: npm test
 
       - name: Check authorized feed configuration
         id: feed
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           INSTAMART_FEED_URL: ${{ secrets.INSTAMART_FEED_URL }}
@@ -53,7 +59,7 @@ jobs:
           fi
 
       - name: Fetch and validate live observations
-        if: steps.feed.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.feed.outputs.configured == 'true'
         env:
           INSTAMART_FEED_URL: ${{ secrets.INSTAMART_FEED_URL }}
           INSTAMART_FEED_TOKEN: ${{ secrets.INSTAMART_FEED_TOKEN }}
@@ -65,7 +71,7 @@ jobs:
         run: npm run monitor:instamart
 
       - name: Commit updated observations
-        if: steps.feed.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.feed.outputs.configured == 'true'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
@@ -79,13 +85,13 @@ jobs:
           fi
 
       - name: Build dashboard
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.feed.outputs.configured == 'true'
+        if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.feed.outputs.configured == 'true'
         env:
           VITE_SALES_METRICS_URL: ${{ vars.VITE_SALES_METRICS_URL }}
         run: npm run build
 
       - name: Deploy GitHub Pages
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.feed.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.feed.outputs.configured == 'true')
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

@@ -1,8 +1,10 @@
-import { useState, useContext } from 'react'
+import { useState, useContext, useEffect } from 'react'
 import { UserContext } from '../lib/userContext'
 import { ProfileSection } from '../components/ui'
 import { EMPTY_JIOMART_CONFIG, JIOMART_DATASETS, loadJioMartConfig, saveJioMartConfig, getSpreadsheetId } from '../lib/jiomartConfig'
-import { parseCSV } from '../lib/utils'
+import { parseCSVRaw, recordsToObjects } from '../lib/utils'
+import { useSalesFeed } from '../lib/v2/salesFeedState'
+import { autoDetectMapping } from '../lib/v2/salesAnalytics'
 
 const inputStyle = { width: '100%', boxSizing: 'border-box', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '10px 12px', fontSize: 13 }
 
@@ -14,6 +16,62 @@ export default function SettingsTab() {
   const [mappingText, setMappingText] = useState(() => Object.fromEntries(JIOMART_DATASETS.map(({ id }) => [id, JSON.stringify(loadJioMartConfig().datasets[id].mapping, null, 2)])))
   const [sourceMessage, setSourceMessage] = useState('')
   const [sourceBusy, setSourceBusy] = useState(false)
+
+  // Q-Commerce & Master PO feed configuration (powered by SalesFeedContext)
+  const feed = useSalesFeed()
+  const feedSources = feed?.config?.sources || []
+  const [selectedQcSource, setSelectedQcSource] = useState(() => feedSources[0]?.id || 'blinkit-sales')
+  const [qcUrlDraft, setQcUrlDraft] = useState(() => feed?.config?.spreadsheetUrl || '')
+  const [qcTabDrafts, setQcTabDrafts] = useState({})
+  const [qcHeaderDrafts, setQcHeaderDrafts] = useState({})
+  const [qcMappingDrafts, setQcMappingDrafts] = useState({})
+  const [qcAliasesDraft, setQcAliasesDraft] = useState(() => JSON.stringify(feed?.config?.platformAliases || {}, null, 2))
+  const [qcSkuDraft, setQcSkuDraft] = useState(() => JSON.stringify(feed?.config?.skuMaster || {}, null, 2))
+  const [qcMessage, setQcMessage] = useState('')
+  const [qcError, setQcError] = useState('')
+
+  useEffect(() => {
+    if (!feed?.config) return
+    setQcUrlDraft(feed.config.spreadsheetUrl || '')
+    setQcTabDrafts(Object.fromEntries(feed.config.sources.map(s => [s.id, s.tab])))
+    setQcHeaderDrafts(Object.fromEntries(feed.config.sources.map(s => [s.id, s.headerRow || 1])))
+    setQcMappingDrafts(Object.fromEntries(feed.config.sources.map(s => [s.id, JSON.stringify(s.mapping || {}, null, 2)])))
+    setQcAliasesDraft(JSON.stringify(feed.config.platformAliases || {}, null, 2))
+    setQcSkuDraft(JSON.stringify(feed.config.skuMaster || {}, null, 2))
+  }, [feed?.config])
+
+  const activeQcSource = feedSources.find(s => s.id === selectedQcSource) || feedSources[0]
+  const activeQcRaw = (feed?.rawSources || []).find(r => r.id === activeQcSource?.id)
+  const qcPreviewRows = activeQcRaw?.rows?.slice(0, 5) || []
+  const qcPreviewHeaders = qcPreviewRows.length ? Object.keys(qcPreviewRows[0]).slice(0, 10) : []
+
+  const detectQcMapping = () => {
+    if (!activeQcSource) return
+    const headers = Object.keys(activeQcRaw?.rows?.[0] || {})
+    const detected = { ...(activeQcSource.mapping || {}), ...autoDetectMapping(headers, activeQcSource.kind) }
+    setQcMappingDrafts(curr => ({ ...curr, [activeQcSource.id]: JSON.stringify(detected, null, 2) }))
+  }
+
+  const saveQcMappings = () => {
+    if (!feed?.config || !feed?.saveConfig) return
+    try {
+      const sources = feed.config.sources.map(src => ({
+        ...src,
+        tab: qcTabDrafts[src.id] || src.tab,
+        headerRow: Number(qcHeaderDrafts[src.id]) || 1,
+        mapping: JSON.parse(qcMappingDrafts[src.id] || '{}'),
+      }))
+      const platformAliases = JSON.parse(qcAliasesDraft || '{}')
+      const skuMaster = JSON.parse(qcSkuDraft || '{}')
+      const next = { ...feed.config, spreadsheetUrl: qcUrlDraft, sources, platformAliases, skuMaster }
+      feed.saveConfig(next)
+      setQcError('')
+      setQcMessage('Saved Q-Commerce & Inventory feed mappings in this browser.')
+    } catch (error) {
+      setQcError(`Mapping JSON is invalid: ${error.message}`)
+      setQcMessage('')
+    }
+  }
 
   const updateDataset = (id, key, value) => setConfig(current => ({
     ...current,
@@ -43,7 +101,14 @@ export default function SettingsTab() {
         const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}&t=${Date.now()}`
         const response = await fetch(url, { cache: 'no-store' })
         if (!response.ok) throw new Error(`${dataset.label}: HTTP ${response.status}. Check that the sheet is viewable to this app.`)
-        const rows = parseCSV(await response.text())
+        const text = await response.text()
+        if (/^\s*<(?:!doctype|html|meta|head|body)/i.test(text)) {
+          throw new Error(`${dataset.label}: Returned an HTML page instead of CSV. Verify sheet sharing permissions.`)
+        }
+        const raw = parseCSVRaw(text)
+        const hIdx = Math.max(0, (Number(config.datasets[dataset.id]?.headerRow) || 1) - 1)
+        const dIdx = Math.max(hIdx + 1, (Number(config.datasets[dataset.id]?.firstDataRow) || hIdx + 2) - 1)
+        const rows = raw.length > hIdx ? recordsToObjects(raw[hIdx], raw.slice(dIdx)) : []
         return `${dataset.label}: ${rows.length} data rows${rows[0] ? `; headers: ${Object.keys(rows[0]).join(', ')}` : ''}.`
       }))
       setSourceMessage(results.join('\n'))
@@ -60,8 +125,20 @@ export default function SettingsTab() {
         <ProfileSection />
       </header>
 
-      <div style={{ display: 'flex', gap: 8, margin: '0 0 16px' }}>
-        {[['profile', 'User Profile'], ['sources', 'Data Sources']].map(([id, label]) => <button key={id} onClick={() => setSection(id)} style={{ background: section === id ? 'rgba(59,130,246,.18)' : '#0f172a', border: '1px solid #334155', color: '#cbd5e1', borderRadius: 8, padding: '9px 14px', cursor: 'pointer' }}>{label}</button>)}
+      <div style={{ display: 'flex', gap: 8, margin: '0 0 16px', flexWrap: 'wrap' }}>
+        {[
+          ['profile', 'User Profile'],
+          ['sources', 'JioMart Data Sources'],
+          ['qcommerce', 'Q-Commerce & Master PO Feeds'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setSection(id)}
+            style={{ background: section === id ? 'rgba(59,130,246,.18)' : '#0f172a', border: `1px solid ${section === id ? '#3b82f6' : '#334155'}`, color: section === id ? '#60a5fa' : '#cbd5e1', borderRadius: 8, padding: '9px 14px', cursor: 'pointer', fontWeight: section === id ? 600 : 500 }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {section === 'profile' ? <div className="recent-orders" style={{ padding: 24 }}>
@@ -107,6 +184,133 @@ export default function SettingsTab() {
         </div>
         {sourceMessage && <pre style={{ whiteSpace: 'pre-wrap', color: '#94a3b8', fontSize: 12, marginTop: 14 }}>{sourceMessage}</pre>}
       </div>}
+
+      {section === 'qcommerce' && (
+        <div className="recent-orders" style={{ padding: 24 }}>
+          <div className="orders-header" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <div className="orders-title">Q-Commerce Sales, Inventory &amp; Consultant Sheet Mappings</div>
+              <div className="chart-period">
+                Shared configuration powering Online Sales, 15d Demand Production Plan, and Dispatch SLA Stock Coverage. Saved in this browser.
+              </div>
+            </div>
+            {feed?.refresh && (
+              <button
+                type="button"
+                onClick={feed.refresh}
+                disabled={feed.loading}
+                style={{ background: '#2563eb', border: 0, borderRadius: 8, color: '#fff', padding: '8px 14px', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+              >
+                {feed.loading ? 'Syncing Feeds…' : '↻ Refresh Feeds'}
+              </button>
+            )}
+          </div>
+
+          <label style={{ display: 'block', color: '#94a3b8', fontSize: 12, marginBottom: 12 }}>
+            Google Sheets Workbook URL
+            <input value={qcUrlDraft} onChange={e => setQcUrlDraft(e.target.value)} style={{ ...inputStyle, marginTop: 5 }} />
+          </label>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+            {feedSources.map(source => (
+              <button
+                key={source.id}
+                type="button"
+                onClick={() => setSelectedQcSource(source.id)}
+                style={{ background: activeQcSource?.id === source.id ? '#2563eb' : '#1e293b', color: '#f8fafc', border: '1px solid #334155', borderRadius: 6, padding: '7px 10px', cursor: 'pointer', fontSize: 12 }}
+              >
+                {source.tab}
+              </button>
+            ))}
+          </div>
+
+          {activeQcSource && (
+            <>
+              <div style={{ color: '#cbd5e1', fontSize: 12, marginBottom: 6 }}>
+                Preview: <strong>{activeQcSource.tab}</strong> ({qcPreviewRows.length ? 'first 5 rows' : 'click Refresh Feeds to load sample rows'})
+              </div>
+              {qcPreviewRows.length > 0 && (
+                <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+                  <table style={{ borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
+                    <thead>
+                      <tr>{qcPreviewHeaders.map(h => <th key={h} style={{ textAlign: 'left', padding: 6, color: '#94a3b8', borderBottom: '1px solid #334155' }}>{h}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {qcPreviewRows.map((row, idx) => (
+                        <tr key={idx}>{qcPreviewHeaders.map(h => <td key={h} style={{ padding: 6, color: '#cbd5e1', borderBottom: '1px solid #1e293b' }}>{String(row[h] ?? '').slice(0, 60)}</td>)}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <label style={{ color: '#94a3b8', fontSize: 12, flex: '1 1 220px' }}>
+                  Sheet tab
+                  <input
+                    value={qcTabDrafts[activeQcSource.id] ?? activeQcSource.tab}
+                    onChange={e => setQcTabDrafts(curr => ({ ...curr, [activeQcSource.id]: e.target.value }))}
+                    style={{ ...inputStyle, marginTop: 4 }}
+                  />
+                </label>
+                <label style={{ color: '#94a3b8', fontSize: 12, width: 130 }}>
+                  Header row
+                  <input
+                    type="number"
+                    min="1"
+                    value={qcHeaderDrafts[activeQcSource.id] ?? (activeQcSource.headerRow || 1)}
+                    onChange={e => setQcHeaderDrafts(curr => ({ ...curr, [activeQcSource.id]: e.target.value }))}
+                    style={{ ...inputStyle, marginTop: 4 }}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                <span style={{ color: '#94a3b8', fontSize: 12 }}>Canonical field → sheet header JSON</span>
+                <button type="button" onClick={detectQcMapping} style={{ background: '#334155', color: '#f8fafc', border: 0, borderRadius: 6, padding: '6px 10px', cursor: 'pointer', fontSize: 11 }}>
+                  Auto-detect headers
+                </button>
+              </div>
+              <textarea
+                rows={7}
+                value={qcMappingDrafts[activeQcSource.id] || '{}'}
+                onChange={e => setQcMappingDrafts(curr => ({ ...curr, [activeQcSource.id]: e.target.value }))}
+                style={{ ...inputStyle, fontFamily: 'monospace', fontSize: 12 }}
+              />
+            </>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, marginTop: 14 }}>
+            <label style={{ color: '#94a3b8', fontSize: 12 }}>
+              Platform aliases JSON
+              <textarea
+                rows={6}
+                value={qcAliasesDraft}
+                onChange={e => setQcAliasesDraft(e.target.value)}
+                style={{ ...inputStyle, marginTop: 5, fontFamily: 'monospace', fontSize: 12 }}
+              />
+            </label>
+            <label style={{ color: '#94a3b8', fontSize: 12 }}>
+              SKU crosswalk JSON
+              <textarea
+                rows={6}
+                value={qcSkuDraft}
+                onChange={e => setQcSkuDraft(e.target.value)}
+                placeholder={'{ "Amazon Vendor:B0...": "INTERNAL-SKU", "748784": "INTERNAL-SKU" }'}
+                style={{ ...inputStyle, marginTop: 5, fontFamily: 'monospace', fontSize: 12 }}
+              />
+            </label>
+          </div>
+
+          {qcError && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>{qcError}</div>}
+          {qcMessage && <div style={{ color: '#4ade80', fontSize: 12, marginTop: 10 }}>{qcMessage}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+            <button type="button" onClick={saveQcMappings} style={{ background: '#059669', border: 0, borderRadius: 8, color: 'white', padding: '10px 16px', cursor: 'pointer', fontWeight: 700 }}>
+              Save Q-Commerce mappings
+            </button>
+          </div>
+        </div>
+      )}
     </>
   )
 }

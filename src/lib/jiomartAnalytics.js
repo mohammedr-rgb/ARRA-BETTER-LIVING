@@ -125,13 +125,16 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
       const payoutShare = payable ? (orderGross ? Math.round(orderPayout * gross / orderGross) : Math.round(orderPayout / lines.length)) : 0
       const productName = field(order, 'productName') || sku || 'Unmapped'
       const productKey = productName.toLowerCase()
-      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, payableUnits: 0, orders: new Set(), deliveredOrders: new Set(), mrp: 0, gmv: 0, cost: 0, packaging: 0, payout: 0 }
+      const product = skuMap.get(productKey) || { sku: sku || 'Unmapped', productName, units: 0, payableUnits: 0, costedUnits: 0, orders: new Set(), deliveredOrders: new Set(), mrp: 0, gmv: 0, cost: 0, packaging: 0, payout: 0 }
       product.units += lineQty
       if (orderId) {
         product.orders.add(orderId)
         if (field(order, 'status').toLowerCase() === 'delivered') product.deliveredOrders.add(orderId)
       }
-      if (payable) product.payableUnits += lineQty
+      if (payable) {
+        product.payableUnits += lineQty
+        if (unitCost != null) product.costedUnits += lineQty
+      }
       product.mrp = Math.max(product.mrp, lineMrp)
       if (payable && field(order, 'status').toLowerCase() === 'delivered' && gross > 0 && payoutShare > 0) {
         product.deliveredGmv = (product.deliveredGmv || 0) + gross
@@ -150,7 +153,7 @@ export function calculateJioMartMetrics({ orders = [], payments = [], costs = []
   const products = [...skuMap.values()].map(row => {
     const estimatedProfit = row.payout - row.cost - row.packaging
     const retention = row.deliveredGmv > 0 ? row.deliveredPayout / row.deliveredGmv : deliveredRetention
-    const currentUnitCost = row.payableUnits > 0 ? row.cost / row.payableUnits : null
+    const currentUnitCost = row.costedUnits > 0 ? row.cost / row.costedUnits : null
     const packagingPerUnit = row.payableUnits > 0 ? row.packaging / row.payableUnits : 0
     const targetPrice = currentUnitCost == null || !(retention > 0) ? null : Math.ceil(((currentUnitCost + packagingPerUnit) * 1.05 / retention) / 100) * 100
     const priceCappedByMrp = targetPrice != null && row.mrp > 0 && targetPrice > row.mrp

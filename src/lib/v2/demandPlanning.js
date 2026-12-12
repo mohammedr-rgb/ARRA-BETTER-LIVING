@@ -366,9 +366,10 @@ export function buildDemandAndInventoryPlan({
     if (row.itemCode) sigByPlatCode.set(`${row.platform}|${row.itemCode}`, sig)
 
     const units = row.units ?? 0
-    const cityLabel = String(row.city || '').trim() || 'Unspecified'
+    const rawCity = String(row.city || '').trim()
+    const cityLabel = rawCity || 'Unspecified'
     const stateLabel = String(row.state || '').trim()
-    const boxType = boxTypeForLocation({ platform: row.platform, city: cityLabel, state: stateLabel, facilityName: row.cluster })
+    const boxType = boxTypeForLocation({ platform: row.platform, city: rawCity, state: stateLabel, facilityName: row.cluster })
 
     const key = `${row.platform}|${sig}`
     const agg = salesByPlatSig.get(key) || {

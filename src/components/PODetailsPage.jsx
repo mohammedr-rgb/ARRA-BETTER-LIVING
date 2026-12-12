@@ -3,46 +3,81 @@ import { num, sumField } from '../lib/utils'
 import { StatusPill } from './ui'
 import './PODetailsPage.css'
 
+const firstNonEmpty = (lines, ...keys) => {
+  for (const r of lines) {
+    for (const k of keys) {
+      const v = r?.[k]
+      if (v != null && String(v).trim() !== '' && String(v).trim() !== '—') return String(v).trim()
+    }
+  }
+  return ''
+}
+
+const maxNumField = (lines, ...keys) => {
+  let best = 0
+  for (const r of lines) {
+    for (const k of keys) {
+      const v = num(r?.[k])
+      if (v > best) best = v
+    }
+  }
+  return best
+}
+
 export function PODetailsPage({ po, data, onBack }) {
   const lines = useMemo(() => {
     if (!po) return []
-    return data.filter(r => r['PO Number'] === po)
+    const needle = String(po).trim().toLowerCase()
+    return (data || []).filter(r => String(r['PO Number'] || '').trim().toLowerCase() === needle)
   }, [po, data])
+
+  if (!lines.length) {
+    return (
+      <main className="po-detail-page">
+        <button className="po-back-button" onClick={onBack}>← Back</button>
+        <div className="po-section" style={{ textAlign: 'center', padding: 40, marginTop: 20 }}>
+          <div style={{ fontSize: 36, marginBottom: 12 }}>🔍</div>
+          <h2 style={{ margin: '0 0 8px', color: '#f1f5f9' }}>Purchase Order Not Found</h2>
+          <p style={{ color: '#94a3b8', margin: 0 }}>PO <strong>{po || '—'}</strong> does not match any record in the currently loaded dataset.</p>
+        </div>
+      </main>
+    )
+  }
 
   const base = lines[0] || {}
   const summary = {
-    city: base['City'] || '—',
-    platform: base['Platform'] || '—',
-    entity: base['Entity'] || '—',
-    status: base['Status'] || '—',
+    city: firstNonEmpty(lines, 'City') || '—',
+    platform: firstNonEmpty(lines, 'Platform') || '—',
+    entity: firstNonEmpty(lines, 'Entity') || '—',
+    status: firstNonEmpty(lines, 'Status') || '—',
     qty: sumField(lines, 'PO Qty'),
     tonnage: sumField(lines, 'Tonnage'),
     boxes: sumField(lines, 'Box Count'),
-    mrp: num(base['MRP']),
-    unitCost: num(base['Unit Cost']),
-    poValue: num(base['PO Value with Tax']),
-    invoiceNo: base['Invoice No'] || '—',
-    invoiceValue: num(base['Invoice Value']),
-    invoiceDate: base['Invoice Date (MM-DD-YYYY)'] || '—',
-    released: base['PO Released Date(MM-DD-YYYY)'] || '—',
-    apptDate: base['Appointment Date(MM-DD-YYYY)'] || '—',
-    expiry: base['Expiry Date(MM-DD-YYYY)'] || '—',
-    facility: base['FacilityName'] || '—',
-    transporter: base['Transporter'] || '—',
-    trackingNo: base['Tracking No'] || '—',
-    apptId: base['Appointment ID'] || '—',
-    actualDelivery: base['Actual Delivery Date(MM-DD-YYYY)'] || '—',
-    grn: base['GRN details'] || '—',
-    pincode: base['Pincode'] || '—',
-    rtoStatus: base['RTO Status'] || '—',
-    rtoQty: num(base['RTO Tonnage (MT)']),
-    rtoValue: num(base['RTO Value at Risk']),
-    paymentStatus: base['Payment status'] || '—',
-    finalSettlement: num(base['Final Peding Settlement'] || base['Final Pending Settlement']),
-    utr: base['UTR Details'] || '—',
-    dn: num(base['DN amount']),
-    overdue: base['Payment Overdue Alert'] || '—',
-    fillRate: base['Final Fill Rate'] || '—',
+    mrp: num(firstNonEmpty(lines, 'MRP')),
+    unitCost: num(firstNonEmpty(lines, 'Unit Cost')),
+    poValue: maxNumField(lines, 'PO Value with Tax'),
+    invoiceNo: firstNonEmpty(lines, 'Invoice No') || '—',
+    invoiceValue: maxNumField(lines, 'Invoice Value'),
+    invoiceDate: firstNonEmpty(lines, 'Invoice Date (MM-DD-YYYY)') || '—',
+    released: firstNonEmpty(lines, 'PO Released Date(MM-DD-YYYY)') || '—',
+    apptDate: firstNonEmpty(lines, 'Appointment Date(MM-DD-YYYY)') || '—',
+    expiry: firstNonEmpty(lines, 'Expiry Date(MM-DD-YYYY)') || '—',
+    facility: firstNonEmpty(lines, 'FacilityName') || '—',
+    transporter: firstNonEmpty(lines, 'Transporter') || '—',
+    trackingNo: firstNonEmpty(lines, 'Tracking No') || '—',
+    apptId: firstNonEmpty(lines, 'Appointment ID') || '—',
+    actualDelivery: firstNonEmpty(lines, 'Actual Delivery Date(MM-DD-YYYY)') || '—',
+    grn: firstNonEmpty(lines, 'GRN details') || '—',
+    pincode: firstNonEmpty(lines, 'Pincode') || '—',
+    rtoStatus: firstNonEmpty(lines, 'RTO Status') || '—',
+    rtoQty: sumField(lines, 'RTO Tonnage (MT)'),
+    rtoValue: maxNumField(lines, 'RTO Value at Risk'),
+    paymentStatus: firstNonEmpty(lines, 'Payment status', 'Payment Status') || '—',
+    finalSettlement: maxNumField(lines, 'Final Peding Settlement', 'Final Pending Settlement'),
+    utr: firstNonEmpty(lines, 'UTR Details') || '—',
+    dn: maxNumField(lines, 'DN amount'),
+    overdue: firstNonEmpty(lines, 'Payment Overdue Alert') || '—',
+    fillRate: firstNonEmpty(lines, 'Final Fill Rate') || '—',
   }
 
   const hasRTO = summary.rtoStatus !== '—' || summary.rtoQty > 0 || summary.rtoValue > 0
@@ -72,13 +107,14 @@ export function PODetailsPage({ po, data, onBack }) {
     { label: 'Destination', icon: '📍', value: summary.city, sub: summary.pincode !== '—' ? `Pincode ${summary.pincode}` : '' },
   ]
   const journeySteps = steps.map((step, index) => {
+    const hasVal = Boolean(step.value && step.value !== '—')
     const destination = index === 5
     let color = '#64748b'
-    if (isRTO) color = step.value ? '#ef4444' : '#64748b'
+    if (isRTO) color = hasVal ? '#ef4444' : '#64748b'
     else if (destination) color = rank >= 5 ? '#22c55e' : '#64748b'
     else if (index < rank) color = '#22c55e'
     else if (index === Math.min(rank, 4)) color = '#3b82f6'
-    return { ...step, color }
+    return { ...step, hasVal, color }
   })
 
   const item = (label, value, color) => {
@@ -100,7 +136,7 @@ export function PODetailsPage({ po, data, onBack }) {
 
   return (
     <main className="po-detail-page">
-      <button className="po-back-button" onClick={onBack}>← Back to dashboard</button>
+      <button className="po-back-button" onClick={onBack}>← Back</button>
 
       <header className="po-page-header">
         <div className="po-title-row">
@@ -135,7 +171,7 @@ export function PODetailsPage({ po, data, onBack }) {
               <div className="po-step-icon" aria-hidden="true">{step.icon}</div>
               <div className="po-step-copy">
                 <div className="po-step-label">{step.label}</div>
-                <div className={`po-step-value${step.value ? '' : ' is-empty'}`}>{step.value || 'Not recorded'}</div>
+                <div className={`po-step-value${step.hasVal ? '' : ' is-empty'}`}>{step.hasVal ? step.value : 'Not recorded'}</div>
                 {step.sub && <div className="po-step-note">{step.sub}</div>}
               </div>
             </li>

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { num, parseDate, parseMMDDDate, formatDate, uniqueByPO, sumPOField, sumField, csvEscape, statusFilters, toNumKG } from '../lib/utils'
+import { num, parseDate, parseMMDDDate, formatDate, uniqueByPO, sumPOField, sumField, csvEscape, statusFilters, toNumKG, isClosedPOStatus } from '../lib/utils'
 import { useSort, applySort } from '../lib/useSort'
 import { Tooltip, StatusPill, EmptyState, DateRangePicker, CSVButton, ProfileSection, SortTh } from '../components/ui'
 import { PONumberLink } from '../components/PONumberLink'
@@ -8,12 +8,17 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
   const poData = useMemo(() => uniqueByPO(data), [data])
   const today = useMemo(() => new Date(), [])
   const releasedFrom = useMemo(() => new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1), [today])
-  const monthFrom = useMemo(() => new Date(today.getFullYear(), today.getMonth(), 1), [today])
   const thirtyDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 30)
   const [dateFrom, setDateFrom] = useState(formatDate(thirtyDaysAgo))
   const [dateTo, setDateTo] = useState(formatDate(today))
   const [statusFilter, setStatusFilter] = useState('Active')
   const [hoverFilter, setHoverFilter] = useState(null)
+
+  const parsedFrom = useMemo(() => parseDate(dateFrom), [dateFrom])
+  const parsedTo = useMemo(() => {
+    const d = parseDate(dateTo)
+    return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999) : null
+  }, [dateTo])
 
   const statusSummary = useMemo(() => {
     const result = {}
@@ -21,14 +26,15 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
       const poSet = new Set()
       let items
       if (f === 'All') items = poData
-      else if (f === 'Active') items = poData.filter(r => ['In-Transit', 'Pending', 'Processing'].includes(r['Status'] || ''))
+      else if (f === 'Active') items = poData.filter(r => !isClosedPOStatus(r['Status']))
       else items = poData.filter(r => (r['Status'] || '') === f)
       items.forEach(r => poSet.add(r['PO Number']))
       const matchingRows = data.filter(r => poSet.has(r['PO Number']))
       const withinRange = matchingRows.filter(r => {
         const d = parseDate(r['DATE(MM-DD-YYYY)'])
         if (!d) return false
-        if (d < parseDate(dateFrom) || d > parseDate(dateTo)) return false
+        if (parsedFrom && d < parsedFrom) return false
+        if (parsedTo && d > parsedTo) return false
         if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return false
         return true
       })
@@ -39,14 +45,14 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
       }
     })
     return result
-  }, [data, poData, dateFrom, dateTo, platformFilter])
+  }, [data, poData, parsedFrom, parsedTo, platformFilter])
 
   const filteredData = useMemo(() => {
     const poSet = new Set()
     const base = poData.filter(r => {
       const s = r['Status'] || ''
       if (statusFilter === 'All') return true
-      if (statusFilter === 'Active') return ['In-Transit', 'Pending', 'Processing'].includes(s)
+      if (statusFilter === 'Active') return !isClosedPOStatus(s)
       return s === statusFilter
     })
     base.forEach(r => poSet.add(r['PO Number']))
@@ -54,18 +60,17 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
     return matchingRows.filter(r => {
       const d = parseDate(r['DATE(MM-DD-YYYY)'])
       if (!d) return false
-      if (d < parseDate(dateFrom) || d > parseDate(dateTo)) return false
+      if (parsedFrom && d < parsedFrom) return false
+      if (parsedTo && d > parsedTo) return false
       if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return false
       return true
     })
-  }, [data, poData, statusFilter, dateFrom, dateTo, platformFilter])
+  }, [data, poData, statusFilter, parsedFrom, parsedTo, platformFilter])
 
   const citySummary = useMemo(() => {
     const map = {}
     for (const r of filteredData) {
-      const c = r['City']; if (!c) continue
-      const d = parseMMDDDate(r['DATE(MM-DD-YYYY)'])
-      if (!d || d < monthFrom || d > today) continue
+      const c = r['City'] || 'Unspecified'
       if (!map[c]) map[c] = { city: c, orders: new Set(), poValueMap: {}, tonnage: 0 }
       map[c].orders.add(r['PO Number'])
       const v = num(r['PO Value with Tax'])
@@ -81,27 +86,30 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
         tonnage: x.tonnage,
       }))
       .sort((a, b) => b.orders - a.orders)
-  }, [filteredData, monthFrom, today])
+  }, [filteredData])
 
   const summaryTotals = useMemo(() => ({
-    orders: citySummary.reduce((s, c) => s + c.orders, 0),
-    value: citySummary.reduce((s, c) => s + c.value, 0),
-    tonnage: citySummary.reduce((s, c) => s + c.tonnage, 0),
-  }), [citySummary])
+    orders: new Set(filteredData.map(r => r['PO Number']).filter(Boolean)).size,
+    value: sumPOField(filteredData, 'PO Value with Tax'),
+    tonnage: sumField(filteredData, 'Tonnage'),
+  }), [filteredData])
 
   const todayReleased = useMemo(() => {
-    const seen = new Set()
-    const rows = []
+    const map = new Map()
     data.forEach(r => {
       if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return
       const d = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
       if (!d || d < releasedFrom) return
       const po = r['PO Number']
-      if (seen.has(po)) return
-      seen.add(po)
-      rows.push(r)
+      if (!po) return
+      if (!map.has(po)) map.set(po, { ...r, _qty: 0, _tonnage: 0, _value: 0 })
+      const entry = map.get(po)
+      entry._qty += num(r['PO Qty'])
+      entry._tonnage += num(r['Tonnage'])
+      const v = num(r['PO Value with Tax'])
+      if (v > entry._value) entry._value = v
     })
-    return rows.sort((a, b) => (a['City'] || '').localeCompare(b['City'] || ''))
+    return [...map.values()].sort((a, b) => (a['City'] || '').localeCompare(b['City'] || ''))
   }, [data, platformFilter, releasedFrom])
 
   const todayReleasedAll = useMemo(() => {
@@ -202,9 +210,9 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
                   <td><PONumberLink row={row} onOpenPO={onOpenPO} /></td>
                   <td>{row['City']}</td>
                   <td style={{ color: '#3b82f6', fontWeight: 600 }}>{row['Platform']}</td>
-                  <td className="num">{num(row['PO Qty'])}</td>
-                  <td className="num">{num(row['Tonnage'])}</td>
-                  <td className="num">₹{num(row['PO Value with Tax']).toLocaleString()}</td>
+                  <td className="num">{Math.round(row._qty).toLocaleString()}</td>
+                  <td className="num">{Math.round(row._tonnage).toLocaleString()}</td>
+                  <td className="num">₹{Math.round(row._value).toLocaleString()}</td>
                   <td><StatusPill status={row['Status']} /></td>
                 </tr>
               ))}
@@ -219,7 +227,7 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
       <div className="recent-orders" style={{ marginTop: 0 }}>
         <div className="orders-header">
           <div className="orders-title">City-wise {statusFilter} Orders</div>
-          <div className="chart-period">{formatDate(monthFrom)} to {formatDate(today)}</div>
+          <div className="chart-period">{dateFrom || 'Start'} to {dateTo || 'Present'}</div>
         </div>
         <div className="table-scroll">
         <table>
@@ -390,7 +398,7 @@ function AppointmentView({ data, onOpenPO }) {
     tracking: r => r['Tracking No'],
     status: r => r['Status'],
     remarks: r => r['Remarks'],
-    rtoCount: r => rtoByCityFac.get((r['City'] || '') + '||' + (r['FacilityName'] || ''))?.lines || 0,
+    rtoCount: r => rtoByCityFac.get((r['City'] || '') + '||' + (r['FacilityName'] || ''))?.pos?.size || 0,
     rtoTonnage: r => rtoByCityFac.get((r['City'] || '') + '||' + (r['FacilityName'] || ''))?.tonnage || 0,
     rtoValue: r => rtoByCityFac.get((r['City'] || '') + '||' + (r['FacilityName'] || ''))?.value || 0,
   }
@@ -400,13 +408,19 @@ function AppointmentView({ data, onOpenPO }) {
     data.forEach(r => {
       if ((r['Status'] || '') !== 'RTO') return
       if ((r['RTO Received Date(MM-DD-YYYY)'] || '').trim()) return
+      const po = r['PO Number']
+      if (!po) return
       const key = (r['City'] || '') + '||' + (r['FacilityName'] || '')
-      if (!map.has(key)) map.set(key, { lines: 0, tonnage: 0, value: 0 })
+      if (!map.has(key)) map.set(key, { pos: new Set(), tonnage: 0, poVal: {} })
       const agg = map.get(key)
-      agg.lines++
+      agg.pos.add(po)
       agg.tonnage += toNumKG(r['RTO Tonnage (MT)'])
-      agg.value += num(r['RTO Value at Risk'])
+      const v = num(r['RTO Value at Risk'])
+      if (v > (agg.poVal[po] || 0)) agg.poVal[po] = v
     })
+    for (const agg of map.values()) {
+      agg.value = Object.values(agg.poVal).reduce((s, v) => s + v, 0)
+    }
     return map
   }, [data])
 
@@ -416,6 +430,7 @@ function AppointmentView({ data, onOpenPO }) {
       const d = parseMMDDDate(r['Appointment Date(MM-DD-YYYY)'])
       if (!d) return
       const po = r['PO Number']
+      if (!po) return
       const ton = num(r['Tonnage'])
       const bx = num(r['Box Count'])
       const ds = formatDate(d)
@@ -433,20 +448,26 @@ function AppointmentView({ data, onOpenPO }) {
         wMap.get(po)._boxes += bx
       }
     })
-    const statusT = {}; const statusTm = {}; const statusW = {}
-    const seenTStat = new Set(); const seenTmStat = new Set(); const seenWStat = new Set()
-    data.forEach(r => {
-      const d = parseMMDDDate(r['Appointment Date(MM-DD-YYYY)'])
-      if (!d) return
-      const po = r['PO Number']
-      const s = r['Status'] || 'Unknown'
-      const ds = formatDate(d)
-      if (ds === todayStr) { if (!seenTStat.has(po)) { seenTStat.add(po); statusT[s] = (statusT[s] || 0) + 1 } }
-      else if (ds === tomorrowStr) { if (!seenTmStat.has(po)) { seenTmStat.add(po); statusTm[s] = (statusTm[s] || 0) + 1 } }
-      else if (d >= today && d <= weekEnd) { if (!seenWStat.has(po)) { seenWStat.add(po); statusW[s] = (statusW[s] || 0) + 1 } }
-    })
+    const countStatuses = (rows) => {
+      const counts = {}
+      rows.forEach(r => {
+        const s = r['Status'] || 'Unknown'
+        counts[s] = (counts[s] || 0) + 1
+      })
+      return counts
+    }
     const sortByCity = (arr) => arr.sort((a, b) => (a['City'] || '').localeCompare(b['City'] || ''))
-    return { today: sortByCity([...tMap.values()]), tomorrow: sortByCity([...tmMap.values()]), week: sortByCity([...wMap.values()]).slice(0, 20), statusT, statusTm, statusW }
+    const todayRows = sortByCity([...tMap.values()])
+    const tomorrowRows = sortByCity([...tmMap.values()])
+    const weekRows = sortByCity([...wMap.values()])
+    return {
+      today: todayRows,
+      tomorrow: tomorrowRows,
+      week: weekRows,
+      statusT: countStatuses(todayRows),
+      statusTm: countStatuses(tomorrowRows),
+      statusW: countStatuses(weekRows),
+    }
   }, [data, todayStr, tomorrowStr, weekEnd, today])
 
   const renderTable = (rows, sort) => {

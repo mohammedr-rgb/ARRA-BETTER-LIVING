@@ -1,23 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
   ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis,
 } from 'recharts'
 import { DataTable } from '../DataTable'
 import { ChartEmpty, StatCard, TooltipRow } from '../ui'
-import defaultConfig from '../../../config/sources.json'
-import {
-  autoDetectMapping,
-  calculateQCommerceDashboard,
-  normalizeCompetitorSource,
-  normalizeInventorySource,
-  normalizeParitySource,
-  normalizeSalesSource,
-} from '../../lib/v2/salesAnalytics'
-import { loadSalesSources } from '../../lib/v2/salesDataService'
-
-const SETTINGS_KEY = 'arra_sales_raw_settings_v5'
-const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v4'
+import { calculateQCommerceDashboard } from '../../lib/v2/salesAnalytics'
+import { useSalesFeed } from '../../lib/v2/salesFeedState'
 
 const CITY_LINE_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#f87171', '#a855f7', '#ec4899']
 
@@ -43,58 +32,6 @@ const FOCUS_BADGE = {
   'Focus: Stockouts': { bg: 'rgba(249, 115, 22, 0.16)', color: '#fb923c', border: 'rgba(249, 115, 22, 0.35)' },
   'Focus: Margin Loss': { bg: 'rgba(234, 179, 8, 0.16)', color: '#facc15', border: 'rgba(234, 179, 8, 0.35)' },
   Watch: { bg: 'rgba(100, 116, 139, 0.16)', color: '#94a3b8', border: 'rgba(100, 116, 139, 0.3)' },
-}
-
-function readSettings() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null')
-    const legacy = !saved ? JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null') : null
-    if (!saved) {
-      return {
-        ...structuredClone(defaultConfig),
-        platformAliases: { ...defaultConfig.platformAliases, ...(legacy?.platformAliases || {}) },
-        skuMaster: legacy?.skuMaster || {},
-      }
-    }
-    return {
-      ...structuredClone(defaultConfig),
-      ...saved,
-      platformAliases: { ...defaultConfig.platformAliases, ...(saved.platformAliases || {}) },
-      skuMaster: saved.skuMaster || {},
-      sources: defaultConfig.sources.map(source => {
-        const override = saved.sources?.find(row => row.id === source.id) || {}
-        return {
-          ...source,
-          ...override,
-          mapping: { ...source.mapping, ...(override.mapping || {}) },
-        }
-      }),
-    }
-  } catch {
-    return structuredClone(defaultConfig)
-  }
-}
-
-const currency = value => (value == null || !Number.isFinite(value))
-  ? '—'
-  : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value)
-
-const number = (value, digits = 0) => (value == null || !Number.isFinite(value))
-  ? '—'
-  : Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits })
-
-const controlStyle = {
-  background: '#1e293b',
-  border: '1px solid #334155',
-  borderRadius: 8,
-  color: '#f1f5f9',
-  padding: '7px 10px',
-  fontSize: 12,
-}
-
-function shiftIso(iso, deltaDays) {
-  const [y, m, d] = iso.split('-').map(Number)
-  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
 }
 
 function ToggleGroup({ options, value, onChange }) {
@@ -126,102 +63,54 @@ function ToggleGroup({ options, value, onChange }) {
   )
 }
 
-export default function SalesRawAnalytics() {
-  const [config, setConfig] = useState(readSettings)
-  const [rawSources, setRawSources] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [lastSynced, setLastSynced] = useState('')
+const currency = value => (value == null || !Number.isFinite(value))
+  ? '—'
+  : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value)
+
+const number = (value, digits = 0) => (value == null || !Number.isFinite(value))
+  ? '—'
+  : Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits })
+
+const controlStyle = {
+  background: '#1e293b',
+  border: '1px solid #334155',
+  borderRadius: 8,
+  color: '#f1f5f9',
+  padding: '7px 10px',
+  fontSize: 12,
+}
+
+function shiftIso(iso, deltaDays) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
+}
+
+export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows = [], onOpenPO }) {
+  const { config, sourceData, loading, lastSynced, refresh } = useSalesFeed()
 
   // Global dashboard filters
   const [rangePreset, setRangePreset] = useState('30D')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [platformFilter, setPlatformFilter] = useState('All')
+  const [platformFilter, setPlatformFilter] = useState(globalPlatform || 'All')
   const [categoryFilter, setCategoryFilter] = useState('All')
   const [cityFilter, setCityFilter] = useState('All')
+
+  // Sync sidebar Platform selector into Sales sub-dashboard filter
+  useEffect(() => {
+    setPlatformFilter(globalPlatform || 'All')
+  }, [globalPlatform])
 
   // Zone-specific controls
   const [trendMetric, setTrendMetric] = useState('net') // 'net' | 'gmv' | 'orders' | 'tonnage'
   const [trendChartType, setTrendChartType] = useState('area') // 'area' | 'line'
-  const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster' | 'focus'
+  const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster'
   const [geoMetric, setGeoMetric] = useState('netRevenue') // 'netRevenue' | 'orders' | 'tonnageKg'
   const [cityTrendMode, setCityTrendMode] = useState('focus') // 'focus' | 'top'
   const [cityGrowthFilter, setCityGrowthFilter] = useState('All')
   const [citySearch, setCitySearch] = useState('')
   const [skuSearch, setSkuSearch] = useState('')
   const [stockStatusFilter, setStockStatusFilter] = useState('All')
-
-  // Settings / mapping drafts
-  const [selectedSource, setSelectedSource] = useState(defaultConfig.sources[0].id)
-  const [mappingDrafts, setMappingDrafts] = useState(() => Object.fromEntries(readSettings().sources.map(source => [source.id, JSON.stringify(source.mapping, null, 2)])))
-  const [tabsDrafts, setTabsDrafts] = useState(() => Object.fromEntries(readSettings().sources.map(source => [source.id, source.tab])))
-  const [headerRowsDrafts, setHeaderRowsDrafts] = useState(() => Object.fromEntries(readSettings().sources.map(source => [source.id, source.headerRow || 1])))
-  const [spreadsheetUrlDraft, setSpreadsheetUrlDraft] = useState(() => readSettings().spreadsheetUrl)
-  const [aliasesDraft, setAliasesDraft] = useState(() => JSON.stringify(readSettings().platformAliases, null, 2))
-  const [skuDraft, setSkuDraft] = useState(() => JSON.stringify(readSettings().skuMaster || {}, null, 2))
-  const [configError, setConfigError] = useState('')
-
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    const results = await loadSalesSources(config.sources, config.spreadsheetUrl)
-    setRawSources(results)
-    const newest = results.map(row => row.syncedAt).filter(Boolean).sort().at(-1)
-    if (newest) setLastSynced(newest)
-    setLoading(false)
-  }, [config.sources, config.spreadsheetUrl])
-
-  useEffect(() => { refresh() }, [refresh])
-
-  const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], competitors: [], parity: [], health: [] }
-    for (const source of config.sources) {
-      const result = rawSources.find(row => row.id === source.id)
-      if (!result) continue
-      const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
-      const mapping = source.mapping || {}
-      if (source.kind === 'competitor') {
-        const normalized = normalizeCompetitorSource(source, result.rows, mapping)
-        data.competitors.push(...normalized.rows)
-        data.health.push({
-          source,
-          ...result,
-          rawCount: result.rows.length,
-          accepted: normalized.rows.length,
-          latestDate: normalized.latestDate,
-        })
-      } else if (source.kind === 'parity') {
-        const normalized = normalizeParitySource(source, result.rows, mapping)
-        data.parity.push(...normalized.rows)
-        data.health.push({
-          source,
-          ...result,
-          rawCount: result.rows.length,
-          accepted: normalized.rows.length,
-          latestDate: normalized.latestDate,
-        })
-      } else if (source.kind === 'inventory') {
-        const normalized = normalizeInventorySource(source, result.rows, mapping, options)
-        data.inventory.push(...normalized.latestRows)
-        data.health.push({
-          source,
-          ...result,
-          rawCount: result.rows.length,
-          accepted: normalized.latestRows.length,
-          latestDate: normalized.latestDate,
-        })
-      } else {
-        const normalized = normalizeSalesSource(source, result.rows, mapping, options)
-        data.sales.push(...normalized.rows)
-        data.health.push({
-          source,
-          ...result,
-          rawCount: result.rows.length,
-          accepted: normalized.rows.length,
-        })
-      }
-    }
-    return data
-  }, [config, rawSources])
 
   const dateBounds = useMemo(() => {
     let min = ''
@@ -252,13 +141,14 @@ export default function SalesRawAnalytics() {
     inventory: sourceData.inventory,
     competitors: sourceData.competitors,
     parity: sourceData.parity,
+    masterPoRows,
     from: effectiveRange.from,
     to: effectiveRange.to,
     platform: platformFilter,
     category: categoryFilter,
     city: cityFilter,
     skuSearch: '',
-  }), [sourceData, effectiveRange, platformFilter, categoryFilter, cityFilter])
+  }), [sourceData, masterPoRows, effectiveRange, platformFilter, categoryFilter, cityFilter])
 
   const cityTrendCities = useMemo(() => {
     if (cityTrendMode === 'focus') {
@@ -319,9 +209,9 @@ export default function SalesRawAnalytics() {
   }, [geoMode, dashboard.geoByCity, dashboard.geoByCluster])
 
   const activePlatformsInTrend = useMemo(() => {
-    const all = ['Blinkit', 'Amazon Vendor', 'Swiggy Instamart']
-    return platformFilter === 'All' ? all : all.filter(p => p === platformFilter)
-  }, [platformFilter])
+    const detected = platforms.length > 0 ? platforms : ['Blinkit', 'Amazon Vendor', 'Swiggy Instamart']
+    return platformFilter === 'All' ? detected : detected.filter(p => p === platformFilter)
+  }, [platforms, platformFilter])
 
   const trendSeriesKey = (p) => {
     if (trendMetric === 'gmv') return `${p}Gmv`
@@ -330,34 +220,28 @@ export default function SalesRawAnalytics() {
     return p
   }
 
-  const activeSource = config.sources.find(source => source.id === selectedSource)
-  const activeSourceData = rawSources.find(source => source.id === selectedSource)
-  const previewRows = activeSourceData?.rows?.slice(0, 5) || []
-  const previewHeaders = previewRows.length ? Object.keys(previewRows[0]).slice(0, 10) : []
-
-  const applySettings = () => {
-    try {
-      const sources = config.sources.map(source => ({
-        ...source,
-        tab: tabsDrafts[source.id] || source.tab,
-        headerRow: Number(headerRowsDrafts[source.id]) || 1,
-        mapping: JSON.parse(mappingDrafts[source.id] || '{}'),
-      }))
-      const platformAliases = JSON.parse(aliasesDraft || '{}')
-      const skuMaster = JSON.parse(skuDraft || '{}')
-      const next = { ...config, spreadsheetUrl: spreadsheetUrlDraft, sources, platformAliases, skuMaster }
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next))
-      setConfig(next)
-      setConfigError('')
-    } catch (error) {
-      setConfigError(`Settings JSON is invalid: ${error.message}`)
-    }
-  }
-
-  const detectMapping = () => {
-    const headers = Object.keys(activeSourceData?.rows?.[0] || {})
-    const detected = { ...activeSource.mapping, ...autoDetectMapping(headers, activeSource.kind) }
-    setMappingDrafts(current => ({ ...current, [activeSource.id]: JSON.stringify(detected, null, 2) }))
+  const renderTrendTooltip = ({ active, payload }) => {
+    if (!active || !payload?.length) return null
+    const row = payload[0].payload
+    const total = activePlatformsInTrend.reduce((s, p) => s + (row[trendSeriesKey(p)] || 0), 0)
+    const fmtVal = v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v, 1)} KG` : currency(v)
+    return (
+      <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
+        <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
+          {row.date} ({row.dayOfWeek}) {row.isWeekend && <span style={{ color: '#facc15', fontSize: 10 }}>WEEKEND</span>}
+        </div>
+        {activePlatformsInTrend.map(p => (
+          <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#cbd5e1', marginBottom: 3 }}>
+            <span style={{ color: PLATFORM_COLORS[p] || '#94a3b8' }}>{p}</span>
+            <span style={{ fontWeight: 700 }}>{fmtVal(row[trendSeriesKey(p)])}</span>
+          </div>
+        ))}
+        <div style={{ borderTop: '1px solid #334155', marginTop: 6, paddingTop: 6, display: 'flex', justifyContent: 'space-between', color: '#f8fafc', fontWeight: 700 }}>
+          <span>Total</span>
+          <span>{fmtVal(total)}</span>
+        </div>
+      </div>
+    )
   }
 
   const platformComparisonColumns = [
@@ -407,52 +291,6 @@ export default function SalesRawAnalytics() {
       align: 'right',
       accessor: r => r.stockoutRate ?? -1,
       render: r => r.stockoutRate == null ? '—' : <span style={{ color: r.stockoutRate >= 25 ? '#f87171' : r.stockoutRate >= 12 ? '#facc15' : '#4ade80', fontWeight: 700 }}>{r.stockoutRate.toFixed(1)}%</span>,
-    },
-  ]
-
-  const cityFocusColumns = [
-    { key: 'city', label: 'City', accessor: r => r.city, render: r => <strong style={{ color: '#f1f5f9' }}>{r.city}</strong> },
-    { key: 'netRevenue', label: 'Net Revenue', align: 'right', accessor: r => r.netRevenue, render: r => <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</span> },
-    {
-      key: 'cityGrowthPct',
-      label: 'Trend',
-      align: 'right',
-      accessor: r => r.cityGrowthPct ?? -999,
-      render: r => r.cityGrowthPct == null
-        ? '—'
-        : <span style={{ fontWeight: 700, color: r.cityGrowthPct >= 0 ? '#4ade80' : '#f87171' }}>{r.cityGrowthPct >= 0 ? '▲' : '▼'} {Math.abs(r.cityGrowthPct).toFixed(1)}%</span>,
-    },
-    { key: 'tonnageKg', label: 'Tonnage', align: 'right', accessor: r => r.tonnageKg, render: r => `${number(r.tonnageKg, 1)} KG` },
-    { key: 'boxes', label: 'Boxes', align: 'right', accessor: r => r.boxes, render: r => number(r.boxes, 1) },
-    {
-      key: 'netVsInvoice',
-      label: 'Net P&L',
-      align: 'right',
-      accessor: r => r.netVsInvoice ?? -99999999,
-      render: r => r.netVsInvoice == null ? '—' : <span style={{ fontWeight: 700, color: r.netVsInvoice >= 0 ? '#4ade80' : '#f87171' }}>{currency(r.netVsInvoice)}</span>,
-    },
-    {
-      key: 'stockoutRate',
-      label: 'OOS %',
-      align: 'right',
-      accessor: r => r.stockoutRate ?? -1,
-      render: r => r.stockoutRate == null ? '—' : `${r.stockoutRate.toFixed(1)}%`,
-    },
-    {
-      key: 'focusStatus',
-      label: 'Status / Action',
-      accessor: r => r.focusStatus,
-      render: r => {
-        const b = FOCUS_BADGE[r.focusStatus] || FOCUS_BADGE.Watch
-        return (
-          <div>
-            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: b.bg, color: b.color, border: `1px solid ${b.border}` }}>
-              {r.focusStatus}
-            </span>
-            <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>{r.focusReason}</div>
-          </div>
-        )
-      },
     },
   ]
 
@@ -722,6 +560,44 @@ export default function SalesRawAnalytics() {
       },
     },
     {
+      key: 'openPoQty',
+      label: 'Open POs & Dispatch',
+      align: 'right',
+      accessor: r => r.openPoQty ?? 0,
+      render: r => {
+        if (!r.openPoQty && !r.openPoRecords?.length) return <span style={{ color: '#64748b' }}>—</span>
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 110 }}>
+            <div style={{ color: '#38bdf8', fontWeight: 700 }}>
+              Open: {number(r.openPoQty)}u
+              {r.incomingPoQty > 0 ? <span style={{ color: '#64748b', fontWeight: 500 }}> ({number(r.incomingPoQty)} in)</span> : null}
+            </div>
+            {r.noStockBacklogQty > 0 && (
+              <div style={{ color: '#f87171', fontSize: 10, fontWeight: 600 }}>Backlog: {number(r.noStockBacklogQty)}u</div>
+            )}
+            {r.nextAppointmentDate && (
+              <div style={{ color: '#94a3b8', fontSize: 10 }}>Appt: {r.nextAppointmentDate}</div>
+            )}
+            {r.openPoRecords?.length > 0 && (
+              <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 2 }}>
+                {r.openPoRecords.slice(0, 2).map(po => (
+                  <button
+                    key={po.poNumber}
+                    type="button"
+                    onClick={() => onOpenPO?.({ 'PO Number': po.poNumber })}
+                    title={`${po.poNumber}: ${po.qty}u (${po.status})`}
+                    style={{ background: 'rgba(59,130,246,0.14)', border: '1px solid rgba(59,130,246,0.35)', color: '#60a5fa', borderRadius: 4, padding: '1px 5px', fontSize: 10, cursor: 'pointer', fontFamily: 'monospace' }}
+                  >
+                    {po.poNumber}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      },
+    },
+    {
       key: 'stockStatus',
       label: 'Inventory Action',
       accessor: r => r.stockStatus,
@@ -853,7 +729,7 @@ export default function SalesRawAnalytics() {
           deltaTitle="vs preceding period"
         />
         <StatCard
-          label="Total Orders"
+          label="Total Units Sold"
           icon="📦"
           color="#a855f7"
           value={number(kpis.totalOrders)}
@@ -862,11 +738,11 @@ export default function SalesRawAnalytics() {
           deltaTitle="vs preceding period"
         />
         <StatCard
-          label="Average Order Value (AOV)"
+          label="Avg GMV / Unit"
           icon="🏷️"
           color="#06b6d4"
           value={currency(kpis.aov)}
-          change={kpis.netAov != null ? `Net realization/unit: ${currency(kpis.netAov)}` : 'GMV ÷ Orders'}
+          change={kpis.netAov != null ? `Net realization/unit: ${currency(kpis.netAov)}` : 'GMV ÷ Units Sold'}
           delta={kpis.deltas.aov}
           deltaTitle="vs preceding period"
         />
@@ -1019,31 +895,7 @@ export default function SalesRawAnalytics() {
                     tick={{ fontSize: 11 }}
                     tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
                   />
-                  <ReTooltip
-                    content={({ active, payload }) => {
-                      if (!active || !payload?.length) return null
-                      const row = payload[0].payload
-                      const total = activePlatformsInTrend.reduce((s, p) => s + (row[trendSeriesKey(p)] || 0), 0)
-                      const fmtVal = v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v, 1)} KG` : currency(v)
-                      return (
-                        <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
-                          <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
-                            {row.date} ({row.dayOfWeek}) {row.isWeekend && <span style={{ color: '#facc15', fontSize: 10 }}>WEEKEND</span>}
-                          </div>
-                          {activePlatformsInTrend.map(p => (
-                            <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#cbd5e1', marginBottom: 3 }}>
-                              <span style={{ color: PLATFORM_COLORS[p] }}>{p}</span>
-                              <span style={{ fontWeight: 700 }}>{fmtVal(row[trendSeriesKey(p)])}</span>
-                            </div>
-                          ))}
-                          <div style={{ borderTop: '1px solid #334155', marginTop: 6, paddingTop: 6, display: 'flex', justifyContent: 'space-between', color: '#f8fafc', fontWeight: 700 }}>
-                            <span>Total</span>
-                            <span>{fmtVal(total)}</span>
-                          </div>
-                        </div>
-                      )
-                    }}
-                  />
+                  <ReTooltip content={renderTrendTooltip} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   {activePlatformsInTrend.map(p => (
                     <Area
@@ -1052,8 +904,8 @@ export default function SalesRawAnalytics() {
                       dataKey={trendSeriesKey(p)}
                       name={p}
                       stackId="1"
-                      stroke={PLATFORM_COLORS[p]}
-                      fill={PLATFORM_COLORS[p]}
+                      stroke={PLATFORM_COLORS[p] || '#94a3b8'}
+                      fill={PLATFORM_COLORS[p] || '#94a3b8'}
                       fillOpacity={0.28}
                       strokeWidth={2}
                     />
@@ -1068,26 +920,7 @@ export default function SalesRawAnalytics() {
                     tick={{ fontSize: 11 }}
                     tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
                   />
-                  <ReTooltip
-                    content={({ active, payload }) => {
-                      if (!active || !payload?.length) return null
-                      const row = payload[0].payload
-                      const fmtVal = v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v, 1)} KG` : currency(v)
-                      return (
-                        <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '10px 14px', fontSize: 12 }}>
-                          <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
-                            {row.date} ({row.dayOfWeek}) {row.isWeekend && <span style={{ color: '#facc15', fontSize: 10 }}>WEEKEND</span>}
-                          </div>
-                          {activePlatformsInTrend.map(p => (
-                            <div key={p} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#cbd5e1', marginBottom: 3 }}>
-                              <span style={{ color: PLATFORM_COLORS[p] }}>{p}</span>
-                              <span style={{ fontWeight: 700 }}>{fmtVal(row[trendSeriesKey(p)])}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    }}
-                  />
+                  <ReTooltip content={renderTrendTooltip} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   {activePlatformsInTrend.map(p => (
                     <Line
@@ -1095,7 +928,7 @@ export default function SalesRawAnalytics() {
                       type="monotone"
                       dataKey={trendSeriesKey(p)}
                       name={p}
-                      stroke={PLATFORM_COLORS[p]}
+                      stroke={PLATFORM_COLORS[p] || '#94a3b8'}
                       strokeWidth={2.2}
                       dot={false}
                     />
@@ -1114,9 +947,7 @@ export default function SalesRawAnalytics() {
               <div className="chart-period">
                 {geoMode === 'city'
                   ? `Top cities (${dashboard.geoByCity.length} total) · click bar to filter`
-                  : geoMode === 'cluster'
-                    ? `Top dark-store & fulfillment clusters (${dashboard.geoByCluster.length} total)`
-                    : 'Performing cities vs focus cities needing attention'}
+                  : `Top dark-store & fulfillment clusters (${dashboard.geoByCluster.length} total)`}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1126,32 +957,21 @@ export default function SalesRawAnalytics() {
                 options={[
                   { value: 'city', label: 'Cities' },
                   { value: 'cluster', label: 'Dark-Store Clusters' },
-                  { value: 'focus', label: 'City Focus Matrix' },
                 ]}
               />
-              {geoMode !== 'focus' && (
-                <ToggleGroup
-                  value={geoMetric}
-                  onChange={setGeoMetric}
-                  options={[
-                    { value: 'netRevenue', label: 'Revenue' },
-                    { value: 'orders', label: 'Orders' },
-                    { value: 'tonnageKg', label: 'Tonnage' },
-                  ]}
-                />
-              )}
+              <ToggleGroup
+                value={geoMetric}
+                onChange={setGeoMetric}
+                options={[
+                  { value: 'netRevenue', label: 'Revenue' },
+                  { value: 'orders', label: 'Units' },
+                  { value: 'tonnageKg', label: 'Tonnage' },
+                ]}
+              />
             </div>
           </div>
 
-          {geoMode === 'focus' ? (
-            <DataTable
-              columns={cityFocusColumns}
-              rows={dashboard.geoByCity}
-              pageSize={6}
-              filename="qcommerce_city_focus_matrix.csv"
-              emptyMessage="No city performance rows available."
-            />
-          ) : geoChartData.length === 0 ? (
+          {geoChartData.length === 0 ? (
             <ChartEmpty icon="🗺️" message={loading ? 'Loading geographic breakdown…' : 'No geographic data for the selected filters'} />
           ) : (
             <ResponsiveContainer width="100%" height={310}>
@@ -1204,7 +1024,7 @@ export default function SalesRawAnalytics() {
                   radius={[0, 6, 6, 0]}
                   style={{ cursor: geoMode === 'city' ? 'pointer' : 'default' }}
                   onClick={bar => {
-                    const clickedCity = bar?.city
+                    const clickedCity = bar?.payload?.city ?? bar?.city
                     if (geoMode === 'city' && clickedCity && clickedCity !== 'Unspecified') {
                       setCityFilter(prev => prev === clickedCity ? 'All' : clickedCity)
                     }
@@ -1405,12 +1225,12 @@ export default function SalesRawAnalytics() {
         />
       </section>
 
-      {/* Collapsible Data Health & Sheet Mapping Configuration */}
+      {/* Collapsible Data Health Summary */}
       <details className="recent-orders" style={{ padding: 16 }}>
         <summary style={{ color: '#cbd5e1', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>
-          Data sources, sync health &amp; column mappings ({sourceData.health.filter(h => h.mode === 'live').length}/{config.sources.length} live)
+          Data sources &amp; sync health ({sourceData.health.filter(h => h.mode === 'live').length}/{sourceData.health.length || config.sources.length} live)
         </summary>
-        <div style={{ overflowX: 'auto', margin: '12px 0 16px' }}>
+        <div style={{ overflowX: 'auto', margin: '12px 0 8px' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
             <thead>
               <tr style={{ color: '#94a3b8', textAlign: 'left' }}>
@@ -1434,57 +1254,9 @@ export default function SalesRawAnalytics() {
             </tbody>
           </table>
         </div>
-
-        <div style={{ color: '#94a3b8', fontSize: 12, marginBottom: 10 }}>Workbook URL, source tabs, per-sheet column mapping, platform aliases, and SKU crosswalk save in this browser only.</div>
-        <label style={{ display: 'block', color: '#94a3b8', fontSize: 11 }}>
-          Spreadsheet URL
-          <input value={spreadsheetUrlDraft} onChange={event => setSpreadsheetUrlDraft(event.target.value)} style={{ display: 'block', width: '100%', background: '#0f172a', color: '#f8fafc', border: '1px solid #334155', borderRadius: 6, padding: 8, marginTop: 4 }} />
-        </label>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '12px 0' }}>
-          {config.sources.map(source => (
-            <button key={source.id} type="button" onClick={() => setSelectedSource(source.id)} style={{ background: selectedSource === source.id ? '#2563eb' : '#334155', color: 'white', border: 0, borderRadius: 6, padding: '7px 9px', cursor: 'pointer', fontSize: 12 }}>
-              {source.tab}
-            </button>
-          ))}
+        <div style={{ color: '#94a3b8', fontSize: 12 }}>
+          Spreadsheet URL, tab mappings, platform aliases, and SKU crosswalks can be edited in <strong>Settings → Q-Commerce &amp; Master PO Feeds</strong>.
         </div>
-        <div style={{ color: '#cbd5e1', fontSize: 12, marginBottom: 6 }}>Preview: {activeSource?.tab} · first five rows</div>
-        <div style={{ overflowX: 'auto', marginBottom: 10 }}>
-          <table style={{ borderCollapse: 'collapse', fontSize: 10, whiteSpace: 'nowrap' }}>
-            <thead>
-              <tr>{previewHeaders.map(header => <th key={header} style={{ textAlign: 'left', padding: 5, color: '#94a3b8', borderBottom: '1px solid #334155' }}>{header}</th>)}</tr>
-            </thead>
-            <tbody>
-              {previewRows.map((row, index) => (
-                <tr key={index}>{previewHeaders.map(header => <td key={header} style={{ padding: 5, color: '#cbd5e1', borderBottom: '1px solid #1e293b' }}>{String(row[header] ?? '').slice(0, 60)}</td>)}</tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-          <span style={{ color: '#94a3b8', fontSize: 11 }}>Canonical field → sheet header JSON</span>
-          <button type="button" onClick={detectMapping} style={{ background: '#334155', color: '#f8fafc', border: 0, borderRadius: 5, padding: '5px 8px', cursor: 'pointer', fontSize: 11 }}>Auto-detect headers</button>
-        </div>
-        <label style={{ color: '#94a3b8', fontSize: 11, display: 'inline-block', margin: '4px 0 8px' }}>
-          Sheet tab
-          <input value={tabsDrafts[selectedSource] || activeSource?.tab || ''} onChange={event => setTabsDrafts(current => ({ ...current, [selectedSource]: event.target.value }))} style={{ display: 'block', background: '#0f172a', color: '#f8fafc', border: '1px solid #334155', borderRadius: 5, padding: 6, marginTop: 3 }} />
-        </label>
-        <label style={{ color: '#94a3b8', fontSize: 11, display: 'inline-block', margin: '4px 0 8px 8px' }}>
-          Header row
-          <input type="number" min="1" value={headerRowsDrafts[selectedSource] || activeSource?.headerRow || 1} onChange={event => setHeaderRowsDrafts(current => ({ ...current, [selectedSource]: event.target.value }))} style={{ display: 'block', width: 90, background: '#0f172a', color: '#f8fafc', border: '1px solid #334155', borderRadius: 5, padding: 6, marginTop: 3 }} />
-        </label>
-        <textarea value={mappingDrafts[selectedSource] || '{}'} onChange={event => setMappingDrafts(current => ({ ...current, [selectedSource]: event.target.value }))} rows={7} style={{ width: '100%', boxSizing: 'border-box', background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} />
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px,1fr))', gap: 10, marginTop: 10 }}>
-          <label style={{ color: '#94a3b8', fontSize: 11 }}>
-            Platform aliases JSON
-            <textarea value={aliasesDraft} onChange={event => setAliasesDraft(event.target.value)} rows={6} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 5, background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} />
-          </label>
-          <label style={{ color: '#94a3b8', fontSize: 11 }}>
-            SKU crosswalk JSON
-            <textarea value={skuDraft} onChange={event => setSkuDraft(event.target.value)} rows={6} placeholder={'{ "Amazon Vendor:B0...": "INTERNAL-SKU", "748784": "INTERNAL-SKU" }'} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 5, background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }} />
-          </label>
-        </div>
-        {configError && <div style={{ color: '#f87171', fontSize: 12, marginTop: 8 }}>{configError}</div>}
-        <button type="button" onClick={applySettings} style={{ background: '#059669', color: 'white', border: 0, borderRadius: 6, padding: '8px 12px', marginTop: 10, cursor: 'pointer', fontWeight: 700 }}>Save mappings</button>
       </details>
     </div>
   )

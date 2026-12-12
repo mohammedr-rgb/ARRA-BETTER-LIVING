@@ -2,18 +2,55 @@ export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Au
 
 export const statusFilters = ['All', 'Active', 'Delivered', 'RTO']
 
-import * as XLSX from 'xlsx'
+export const CLOSED_PO_STATUSES = new Set([
+  'delivered',
+  'rto',
+  'cancelled',
+  'canceled',
+  'skipped due to over stock',
+])
+
+export function isClosedPOStatus(status) {
+  return CLOSED_PO_STATUSES.has(String(status ?? '').trim().toLowerCase())
+}
+
+export function calcFillRate(rows) {
+  let poQtySum = 0
+  let deliveredSum = 0
+  let rejectedSum = 0
+  let hasDeliveredQty = false
+  for (const r of rows || []) {
+    if (String(r['Status'] || '').trim().toLowerCase() !== 'delivered') continue
+    const q = num(r['PO Qty'])
+    const d = num(r['Delivered QTY'] ?? r['Delivered Qty'])
+    const rej = num(r['Rejected Qty'])
+    poQtySum += q
+    if (d > 0) hasDeliveredQty = true
+    deliveredSum += d
+    rejectedSum += rej
+  }
+  if (!poQtySum) return 0
+  const fulfilled = hasDeliveredQty ? deliveredSum : Math.max(0, poQtySum - rejectedSum)
+  return Math.round((fulfilled / poQtySum) * 100)
+}
 
 export function num(val) {
-  const cleaned = String(val).replace(/[^0-9.-]/g, '')
+  const raw = String(val ?? '').trim()
+  if (!raw || raw === '-' || raw === '—') return 0
+  const neg = /^\(.*\)$/.test(raw)
+  const cleaned = raw.replace(/[^0-9.-]/g, '')
   const n = parseFloat(cleaned)
-  return isNaN(n) ? 0 : n
+  if (!Number.isFinite(n)) return 0
+  return neg && n > 0 ? -n : n
 }
 
 export const toNumKG = num
 
-export function parseCSV(text) {
-  const s = text.trim().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+const SHEET_ERROR_RE = /^#(REF!|N\/A|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!)$/
+
+export function parseCSVRaw(text) {
+  if (!text) return []
+  const s = String(text).trim().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   const records = []
   let row = []
   let field = ''
@@ -36,15 +73,34 @@ export function parseCSV(text) {
   }
   pushField()
   if (row.length) pushRow()
-  if (records.length < 2) return []
-  const headers = records[0].map(h => h.replace(/\s*\n\s*/g, ' '))
-  return records.slice(1)
-    .filter(vals => vals.length >= headers.length)
+  return records
+}
+
+export function recordsToObjects(headerRow, dataRows) {
+  if (!headerRow?.length || !dataRows?.length) return []
+  const seenHeaders = new Map()
+  const headers = headerRow.map((h, idx) => {
+    const clean = String(h || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim() || `Column_${idx + 1}`
+    const count = (seenHeaders.get(clean) || 0) + 1
+    seenHeaders.set(clean, count)
+    return count === 1 ? clean : `${clean} (${count})`
+  })
+  return dataRows
+    .filter(vals => vals.some(v => v !== ''))
     .map(vals => {
       const r = {}
-      headers.forEach((h, idx) => { r[h] = vals[idx] ? vals[idx].replace(/^#REF!$/, '') : '' })
+      headers.forEach((h, idx) => {
+        const val = vals[idx] || ''
+        r[h] = SHEET_ERROR_RE.test(val) ? '' : val
+      })
       return r
     })
+}
+
+export function parseCSV(text) {
+  const records = parseCSVRaw(text)
+  if (records.length < 2) return []
+  return recordsToObjects(records[0], records.slice(1))
 }
 
 export function csvEscape(v) {
@@ -69,13 +125,15 @@ export function downloadCSV(rows, filename) {
   URL.revokeObjectURL(url)
 }
 
-export function downloadXLSX(aoa, filename, sheetName = 'Sheet1') {
+export async function downloadXLSX(aoa, filename, sheetName = 'Sheet1') {
+  const XLSX = await import('xlsx')
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sheetName)
   XLSX.writeFile(wb, filename)
 }
 
-export function downloadMultiSheetXLSX(sheets, filename) {
+export async function downloadMultiSheetXLSX(sheets, filename) {
+  const XLSX = await import('xlsx')
   const wb = XLSX.utils.book_new()
   for (const s of sheets || []) {
     const safeName = String(s.name || 'Sheet').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Sheet'
@@ -372,41 +430,39 @@ export function purchaseStats(arr, rate = PURCHASE_GST_RATE) {
   return { lines: rows.length, populated, blank, base, withGST: base * (1 + rate), gstRate: rate }
 }
 
-export function parseDate(str) {
-  if (!str) return null
-  const parts = String(str).trim().replace(/\//g, '-').split('-')
-  if (parts.length === 3) {
-    if (parts[0].length === 4) return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
-    if (parts[2].length === 4) return new Date(parseInt(parts[2], 10), parseInt(parts[0], 10) - 1, parseInt(parts[1], 10))
-  }
-  const d = new Date(str)
-  return isNaN(d.getTime()) ? null : d
+function makeValidLocalDate(year, month1Based, day) {
+  if (!Number.isFinite(year) || !Number.isFinite(month1Based) || !Number.isFinite(day)) return null
+  if (month1Based < 1 || month1Based > 12 || day < 1 || day > 31) return null
+  const d = new Date(year, month1Based - 1, day)
+  return d.getFullYear() === year && d.getMonth() === month1Based - 1 && d.getDate() === day ? d : null
 }
 
 export function parseMMDDDate(str) {
   if (!str) return null
   const cleaned = String(str).trim()
   if (!cleaned) return null
-  const parts = cleaned.replace(/\//g, '-').split('-')
+  const datePart = cleaned.split(/\s+/)[0]
+  const parts = datePart.replace(/\//g, '-').split('-')
   if (parts.length === 3) {
     if (parts[0].length === 4) {
-      const y = parseInt(parts[0], 10)
-      const m = parseInt(parts[1], 10) - 1
-      const d = parseInt(parts[2], 10)
-      if (!isNaN(y) && !isNaN(m) && !isNaN(d)) return new Date(y, m, d)
+      return makeValidLocalDate(parseInt(parts[0], 10), parseInt(parts[1], 10), parseInt(parts[2], 10))
     }
-    if (parts[2].length === 4) {
-      const y = parseInt(parts[2], 10)
+    if (parts[2].length === 4 || parts[2].length === 2) {
+      let y = parseInt(parts[2], 10)
+      if (y < 100) y += 2000
       const p0 = parseInt(parts[0], 10)
       const p1 = parseInt(parts[1], 10)
-      if (p0 > 12) {
-        return new Date(y, p1 - 1, p0)
-      }
-      return new Date(y, p0 - 1, p1)
+      if (p0 > 12 && p1 <= 12) return makeValidLocalDate(y, p1, p0)
+      if (p1 > 12 && p0 <= 12) return makeValidLocalDate(y, p0, p1)
+      return makeValidLocalDate(y, p0, p1)
     }
   }
   const d = new Date(cleaned)
   return isNaN(d.getTime()) ? null : d
+}
+
+export function parseDate(str) {
+  return parseMMDDDate(str)
 }
 
 export function formatDate(d) {

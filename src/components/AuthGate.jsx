@@ -56,8 +56,15 @@ export function AuthGate({ children }) {
 
     if (window.google?.accounts?.id) init()
     else {
+      const started = Date.now()
       const t = setInterval(() => {
-        if (window.google?.accounts?.id) { init(); clearInterval(t) }
+        if (window.google?.accounts?.id) {
+          init()
+          clearInterval(t)
+        } else if (Date.now() - started > 8000) {
+          clearInterval(t)
+          setAuthError('Google Sign-In could not load. Check your network or ad-blocker and refresh the page.')
+        }
       }, 150)
       return () => clearInterval(t)
     }
@@ -83,7 +90,7 @@ export function AuthGate({ children }) {
 
       {notConfigured ? (
         <div style={{ color: '#eab308', fontSize: 13, maxWidth: 420, background: 'rgba(234,179,8,0.1)', border: '1px solid rgba(234,179,8,0.3)', borderRadius: 8, padding: 16 }}>
-          ⚠️ Google Sign-In isn't configured yet. Set <code>GOOGLE_CLIENT_ID</code> in <code>src/components/AuthGate.jsx</code> with a real OAuth Client ID from Google Cloud Console.
+          ⚠️ Google Sign-In isn't configured yet. Set <code>GOOGLE_CLIENT_ID</code> in <code>src/lib/auth.js</code> with a real OAuth Client ID from Google Cloud Console.
         </div>
       ) : (
         <div ref={btnRef} />

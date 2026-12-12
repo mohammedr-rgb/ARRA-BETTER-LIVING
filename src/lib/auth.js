@@ -17,10 +17,11 @@ export const ALLOWED_DOMAIN = 'gemedible.com'
 export const SESSION_KEY = 'arra_auth_session_v1'
 
 export function decodeJwt(token) {
-  const payload = token.split('.')[1]
-  const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+  const payload = token.split('.')[1] || ''
+  const rawBase64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = rawBase64 + '='.repeat((4 - rawBase64.length % 4) % 4)
   const json = decodeURIComponent(
-    atob(base64)
+    atob(padded)
       .split('')
       .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
       .join('')

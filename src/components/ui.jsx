@@ -139,11 +139,14 @@ export function RangePresets({ onFrom, onTo, style }) {
 
 export function CSVButton({ makeRows, filename, children = '⬇ Download CSV', style }) {
   const [savedMsg, setSavedMsg] = useState(null)
+  const timerRef = useRef(null)
+  useEffect(() => () => clearTimeout(timerRef.current), [])
   const onClick = () => {
     const rows = makeRows()
     downloadCSV(rows, filename)
     setSavedMsg(`✓ Saved (${rows.length} rows)`)
-    setTimeout(() => setSavedMsg(null), 2000)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setSavedMsg(null), 2000)
   }
   return (
     <button
@@ -264,14 +267,20 @@ export function ChartEmpty({ icon = '📊', message = 'No data to display' }) {
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const idRef = useRef(0)
+  const timersRef = useRef([])
 
   useEffect(() => {
     setToastDispatch((t) => {
       const id = ++idRef.current
       setToasts(prev => [...prev, { id, ...t }])
-      setTimeout(() => setToasts(prev => prev.filter(x => x.id !== id)), t.duration || 2800)
+      const tid = setTimeout(() => setToasts(prev => prev.filter(x => x.id !== id)), t.duration || 2800)
+      timersRef.current.push(tid)
     })
-    return () => clearToastDispatch()
+    const timers = timersRef.current
+    return () => {
+      clearToastDispatch()
+      timers.forEach(clearTimeout)
+    }
   }, [])
 
   return (
@@ -281,7 +290,7 @@ export function ToastProvider({ children }) {
         {toasts.map(t => {
           const icon = t.type === 'success' ? '✓' : t.type === 'error' ? '⚠' : t.type === 'warn' ? '!' : 'i'
           return (
-            <div key={t.id} className={`toast show ${t.type === 'success' ? 'success' : t.type === 'error' ? 'error' : ''}`} role="alert">
+            <div key={t.id} className={`toast show ${t.type === 'success' ? 'success' : t.type === 'error' ? 'error' : t.type === 'warn' ? 'warn' : ''}`} role="alert">
               <span style={{ fontWeight: 800, color: t.type === 'success' ? '#22c55e' : t.type === 'error' ? '#ef4444' : t.type === 'warn' ? '#eab308' : '#3b82f6' }}>{icon}</span>
               <span>{t.message}</span>
             </div>

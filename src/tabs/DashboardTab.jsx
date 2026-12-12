@@ -4,10 +4,8 @@ import {
   PieChart, Pie, Cell, Legend, ComposedChart, Line,
 } from 'recharts'
 import {
-  num, parseDate, parseMMDDDate, uniqueByPO, sumPOField, sumField, csvEscape, MONTH_NAMES,
-  getPurchaseDate, getPurchaseEntity, getPurchaseInvoiceNo, getPurchaseProduct,
-  getPurchaseTonnage, getPurchaseQty, getPurchaseBox, getPurchaseValue,
-  isGemEdibleEntity,
+  num, parseMMDDDate, uniqueByPO, sumPOField, sumField, csvEscape, MONTH_NAMES,
+  calcFillRate, isClosedPOStatus,
 } from '../lib/utils'
 import { Tooltip, TooltipRow, StatCard, StatusPill, CSVButton, ProfileSection, ChartEmpty } from '../components/ui'
 import { DataTable } from '../components/DataTable'
@@ -43,158 +41,6 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
     })
   }, [data, selectedMonths])
 
-  // Purchase period: rows filtered by Purchase Date(MM-DD-YYYY) matching the selected period
-  const purchasePeriodData = useMemo(() => {
-    const hasPurchaseData = (r) => {
-      const d = getPurchaseDate(r)
-      const val = getPurchaseValue(r)
-      const ton = getPurchaseTonnage(r)
-      const qty = getPurchaseQty(r)
-      const inv = getPurchaseInvoiceNo(r)
-      const ent = getPurchaseEntity(r)
-      return Boolean(d || val > 0 || ton > 0 || qty > 0 || inv || ent)
-    }
-
-    if (!selectedMonths.size) {
-      return (data || []).filter(hasPurchaseData)
-    }
-
-    return (data || []).filter(r => {
-      if (!hasPurchaseData(r)) return false
-      const dStr = getPurchaseDate(r)
-      const d = parseMMDDDate(dStr)
-      return d && selectedMonths.has(d.getFullYear() * 12 + d.getMonth())
-    })
-  }, [data, selectedMonths])
-
-  const purchaseSummary = useMemo(() => {
-    let totalTonnage = 0
-    let totalQty = 0
-    let totalBoxes = 0
-    const invoiceValueMap = {}
-    const invoiceEntityMap = {}
-    const invoiceLinesMap = {}
-    const standaloneRows = []
-
-    const entityMap = {}
-    const productMap = {}
-
-    for (const r of purchasePeriodData) {
-      const ent = (getPurchaseEntity(r) || '').trim() || 'General / Direct'
-      // Consider only Gem Edible Oils Private Limited for purchase calculations
-      if (!isGemEdibleEntity(ent)) continue
-
-      const tonG = getPurchaseTonnage(r)
-      const valJ = getPurchaseValue(r)
-      const qty = getPurchaseQty(r)
-      const box = getPurchaseBox(r)
-      const inv = (getPurchaseInvoiceNo(r) || '').trim()
-      const prod = (getPurchaseProduct(r) || '').trim() || 'General Product'
-
-      totalTonnage += tonG
-      totalQty += qty
-      totalBoxes += box
-
-      const rowObj = { tonG, valJ, qty, box, inv, ent, prod }
-
-      // Entity stats
-      if (!entityMap[ent]) {
-        entityMap[ent] = { entity: ent, tonnage: 0, value: 0, qty: 0, boxes: 0, invoices: new Set() }
-      }
-      entityMap[ent].tonnage += tonG
-      entityMap[ent].qty += qty
-      entityMap[ent].boxes += box
-
-      // Product stats
-      if (!productMap[prod]) {
-        productMap[prod] = { product: prod, tonnage: 0, value: 0, qty: 0, boxes: 0, lines: 0 }
-      }
-      productMap[prod].tonnage += tonG
-      productMap[prod].qty += qty
-      productMap[prod].boxes += box
-      productMap[prod].lines += 1
-
-      if (inv) {
-        if (!invoiceValueMap[inv] || valJ > invoiceValueMap[inv]) {
-          invoiceValueMap[inv] = valJ
-        }
-        invoiceEntityMap[inv] = ent
-        if (!invoiceLinesMap[inv]) invoiceLinesMap[inv] = []
-        invoiceLinesMap[inv].push(rowObj)
-        entityMap[ent].invoices.add(inv)
-      } else {
-        standaloneRows.push(rowObj)
-      }
-    }
-
-    const uniqueInvoices = Object.keys(invoiceValueMap)
-    const uniqueInvoiceValueSum = uniqueInvoices.reduce((s, inv) => s + (invoiceValueMap[inv] || 0), 0)
-    const standaloneValueSum = standaloneRows.reduce((s, r) => s + r.valJ, 0)
-    const totalValue = uniqueInvoiceValueSum + standaloneValueSum
-
-    // Assign invoice values to entities
-    uniqueInvoices.forEach(inv => {
-      const ent = invoiceEntityMap[inv] || 'General / Direct'
-      if (entityMap[ent]) {
-        entityMap[ent].value += invoiceValueMap[inv] || 0
-      }
-    })
-    standaloneRows.forEach(r => {
-      const ent = r.ent || 'General / Direct'
-      if (entityMap[ent]) {
-        entityMap[ent].value += r.valJ
-      }
-    })
-
-    // Assign invoice values to products based on tonnage share
-    uniqueInvoices.forEach(inv => {
-      const invVal = invoiceValueMap[inv] || 0
-      const lines = invoiceLinesMap[inv] || []
-      const invTotalTonnage = lines.reduce((s, l) => s + l.tonG, 0)
-      const invTotalQty = lines.reduce((s, l) => s + l.qty, 0)
-
-      lines.forEach(l => {
-        const prod = l.prod || 'General Product'
-        if (productMap[prod]) {
-          const share = invTotalTonnage > 0
-            ? (l.tonG / invTotalTonnage)
-            : invTotalQty > 0
-            ? (l.qty / invTotalQty)
-            : (1 / lines.length)
-          productMap[prod].value += invVal * share
-        }
-      })
-    })
-    standaloneRows.forEach(r => {
-      const prod = r.prod || 'General Product'
-      if (productMap[prod]) {
-        productMap[prod].value += r.valJ
-      }
-    })
-
-    const entityList = Object.values(entityMap)
-      .map(e => ({ ...e, invoiceCount: e.invoices.size }))
-      .sort((a, b) => b.tonnage - a.tonnage)
-
-    const productList = Object.values(productMap)
-      .sort((a, b) => b.tonnage - a.tonnage)
-
-    return {
-      lines: purchasePeriodData.length,
-      tonnage: Math.round(totalTonnage),
-      tonnageExact: totalTonnage,
-      value: Math.round(totalValue),
-      qty: Math.round(totalQty),
-      boxes: Math.round(totalBoxes),
-      uniqueInvoices: uniqueInvoices.length,
-      uniqueEntities: Object.keys(entityMap).length,
-      avgInvoiceValue: uniqueInvoices.length ? Math.round(totalValue / uniqueInvoices.length) : 0,
-      avgCostPerKg: totalTonnage ? Math.round((totalValue / totalTonnage) * 100) / 100 : 0,
-      entities: entityList,
-      products: productList,
-    }
-  }, [purchasePeriodData])
-
   const toggleMonth = (mk) => {
     setSelectedMonths(prev => {
       const next = new Set(prev)
@@ -208,58 +54,70 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
 
   const drillPOs = useMemo(() => {
     if (!drill) return []
-    const poSet = new Set()
+    const poMap = new Map()
     for (const r of periodData) {
       if (drill.city && r['City'] !== drill.city) continue
       if (drill.status && (r['Status'] || '') !== drill.status) continue
-      poSet.add(r['PO Number'])
-    }
-    const seen = new Set()
-    return periodData.filter(r => {
       const po = r['PO Number']
-      if (!po || !poSet.has(po) || seen.has(po)) return false
-      seen.add(po)
-      return true
-    })
+      if (!po) continue
+      if (!poMap.has(po)) {
+        poMap.set(po, { ...r, _qty: 0, _tonnage: 0, _value: 0, _products: new Set() })
+      }
+      const agg = poMap.get(po)
+      agg._qty += num(r['PO Qty'])
+      agg._tonnage += num(r['Tonnage'])
+      const v = num(r['PO Value with Tax'])
+      if (v > agg._value) agg._value = v
+      if (r['Product']) agg._products.add(r['Product'])
+    }
+    return [...poMap.values()].map(x => ({
+      ...x,
+      _productSummary: [...x._products].join(', '),
+    }))
   }, [periodData, drill])
 
   const drillColumns = [
     { key: 'po', label: 'PO #', accessor: r => r['PO Number'], render: r => <PONumberLink row={r} onOpenPO={onOpenPO} /> },
     { key: 'city', label: 'City', accessor: r => r['City'] },
     { key: 'platform', label: 'Platform', accessor: r => r['Platform'] },
-    { key: 'product', label: 'Product', accessor: r => r['Product'], render: r => <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r['Product']}</span> },
-    { key: 'qty', label: 'Qty', accessor: r => num(r['PO Qty']), align: 'right' },
-    { key: 'tonnage', label: 'Tonnage', accessor: r => num(r['Tonnage']), align: 'right' },
-    { key: 'value', label: 'Value', accessor: r => num(r['PO Value with Tax']), align: 'right', render: r => '₹' + num(r['PO Value with Tax']).toLocaleString() },
+    { key: 'product', label: 'Product', accessor: r => r._productSummary || r['Product'], render: r => <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r._productSummary || r['Product']}</span> },
+    { key: 'qty', label: 'Qty', accessor: r => r._qty ?? num(r['PO Qty']), align: 'right' },
+    { key: 'tonnage', label: 'Tonnage', accessor: r => Math.round(r._tonnage ?? num(r['Tonnage'])), align: 'right' },
+    { key: 'value', label: 'Value', accessor: r => Math.round(r._value ?? num(r['PO Value with Tax'])), align: 'right', render: r => '₹' + Math.round(r._value ?? num(r['PO Value with Tax'])).toLocaleString() },
     { key: 'released', label: 'Released', accessor: r => r['PO Released Date(MM-DD-YYYY)'] },
     { key: 'status', label: 'Status', accessor: r => r['Status'], render: r => <StatusPill status={r['Status']} /> },
   ]
 
   const platformPerf = useMemo(() => {
-    const now = new Date()
-    const currentMk = now.getFullYear() * 12 + now.getMonth()
-    const allRows = selectedMonths.size
-      ? periodData
-      : data.filter(r => {
-          const d = parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
-          return d && (d.getFullYear() * 12 + d.getMonth()) === currentMk
-        })
-    const poRows = uniqueByPO(allRows)
+    const allRows = selectedMonths.size ? periodData : data
     const map = {}
-    for (const r of poRows) {
-      const p = r['Platform'] || 'Unknown'
-      if (!map[p]) map[p] = { platform: p, orders: 0, delivered: 0, rto: 0, tonnage: 0, value: 0 }
-      map[p].orders++
-      map[p].value += num(r['PO Value with Tax'])
-      if (r['Status'] === 'Delivered') map[p].delivered++
-      if (r['Status'] === 'RTO') map[p].rto++
-    }
+    const poValByPlat = {}
     for (const r of allRows) {
       const p = r['Platform'] || 'Unknown'
-      if (!map[p]) continue
+      if (!map[p]) {
+        map[p] = { platform: p, orders: new Set(), delivered: new Set(), rto: new Set(), tonnage: 0, value: 0 }
+        poValByPlat[p] = {}
+      }
+      const po = r['PO Number']
+      if (po) {
+        map[p].orders.add(po)
+        if (r['Status'] === 'Delivered') map[p].delivered.add(po)
+        if (r['Status'] === 'RTO') map[p].rto.add(po)
+        const pv = num(r['PO Value with Tax'])
+        if (pv > (poValByPlat[p][po] || 0)) poValByPlat[p][po] = pv
+      }
       map[p].tonnage += num(r['Tonnage'])
     }
-    return Object.values(map).sort((a, b) => b.orders - a.orders)
+    return Object.values(map)
+      .map(x => ({
+        platform: x.platform,
+        orders: x.orders.size,
+        delivered: x.delivered.size,
+        rto: x.rto.size,
+        tonnage: x.tonnage,
+        value: Object.values(poValByPlat[x.platform] || {}).reduce((s, v) => s + v, 0),
+      }))
+      .sort((a, b) => b.orders - a.orders)
   }, [data, periodData, selectedMonths])
 
   const monthData = useMemo(() => {
@@ -275,7 +133,7 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
       cell.boxes += num(r['Box Count'])
       const po = r['PO Number']
       const pv = num(r['PO Value with Tax'])
-      if (po && pv > 0) cell.poValues[po] = pv
+      if (po && pv > 0 && pv > (cell.poValues[po] || 0)) cell.poValues[po] = pv
       if (r['Status'] === 'Delivered') cell.delivered.add(po)
       if (r['Status'] === 'RTO') cell.rto.add(po)
       if (r['City']) cell.cities.add(r['City'])
@@ -327,17 +185,6 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
 
   const periodMetrics = useMemo(() => {
     const poData = uniqueByPO(periodData)
-    const fillByPO = {}
-    for (const r of periodData) {
-      if (r['Status'] !== 'Delivered') continue
-      const po = r['PO Number']
-      if (!po) continue
-      if (!fillByPO[po]) fillByPO[po] = { qty: 0, rejected: 0 }
-      fillByPO[po].qty += num(r['PO Qty'])
-      fillByPO[po].rejected += num(r['Rejected Qty'])
-    }
-    const totalPOQty = Object.values(fillByPO).reduce((s, v) => s + v.qty, 0)
-    const totalRejectedQty = Object.values(fillByPO).reduce((s, v) => s + v.rejected, 0)
     const delivered = periodData.filter(r => r['Status'] === 'Delivered')
     const cities = [...new Set(poData.map(r => r['City']).filter(Boolean))]
     return {
@@ -348,18 +195,9 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
       deliveredOrders: poData.filter(r => r['Status'] === 'Delivered').length,
       deliveredTonnage: Math.round(sumField(delivered, 'Tonnage')),
       cities: cities.length,
-      avgFillRate: totalPOQty ? Math.round((totalPOQty - totalRejectedQty) / totalPOQty * 100) : 0,
-      purchaseLines: purchaseSummary.lines,
-      purchaseValue: purchaseSummary.value,
-      purchaseUniqueInvoices: purchaseSummary.uniqueInvoices,
-      purchaseUniquePOs: purchaseSummary.uniqueInvoices,
-      purchaseEntitiesCount: purchaseSummary.uniqueEntities,
-      purchaseTonnage: purchaseSummary.tonnage,
-      purchaseQty: purchaseSummary.qty,
-      purchaseBoxes: purchaseSummary.boxes,
-      purchaseAvgInvoiceValue: purchaseSummary.avgInvoiceValue,
+      avgFillRate: calcFillRate(periodData),
     }
-  }, [periodData, purchaseSummary])
+  }, [periodData])
 
   const periodInvoiced = useMemo(() => {
     const seen = new Set()
@@ -388,19 +226,26 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
     const map = {}
     for (const r of periodData) {
       const c = r['City']; if (!c) continue
-      if (!map[c]) map[c] = { city: c, orders: new Set(), tonnage: 0, delivered: 0, deliveredTonnage: 0, poValues: {} }
-      map[c].orders.add(r['PO Number'])
-      map[c].tonnage += num(r['Tonnage'])
+      if (!map[c]) map[c] = { city: c, orders: new Set(), tonnage: 0, deliveredSet: new Set(), deliveredTonnage: 0, poValues: {} }
       const po = r['PO Number']
+      if (po) map[c].orders.add(po)
+      map[c].tonnage += num(r['Tonnage'])
       const v = num(r['PO Value with Tax'])
       if (po && v > 0 && v > (map[c].poValues[po] || 0)) map[c].poValues[po] = v
       if (r['Status'] === 'Delivered') {
-        map[c].delivered++
+        if (po) map[c].deliveredSet.add(po)
         map[c].deliveredTonnage += num(r['Tonnage'])
       }
     }
     return Object.values(map)
-      .map(x => ({ ...x, orders: x.orders.size, value: Math.round(Object.values(x.poValues).reduce((s, v) => s + v, 0)) }))
+      .map(x => ({
+        city: x.city,
+        orders: x.orders.size,
+        delivered: x.deliveredSet.size,
+        tonnage: x.tonnage,
+        deliveredTonnage: x.deliveredTonnage,
+        value: Math.round(Object.values(x.poValues).reduce((s, v) => s + v, 0)),
+      }))
       .sort((a, b) => b.orders - a.orders)
   }, [periodData])
 
@@ -429,23 +274,13 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
     if (!selectedMonths.size || !prevWindowData) return null
     const stats = (rows) => {
       const po = uniqueByPO(rows)
-      const fillByPO = {}
-      for (const r of rows) {
-        if (r['Status'] !== 'Delivered') continue
-        const poKey = r['PO Number']
-        if (!poKey) continue
-        if (!fillByPO[poKey]) fillByPO[poKey] = { qty: 0, rejected: 0 }
-        fillByPO[poKey].qty += num(r['PO Qty'])
-        fillByPO[poKey].rejected += num(r['Rejected Qty'])
-      }
-      const tq = Object.values(fillByPO).reduce((s, v) => s + v.qty, 0)
-      const tr = Object.values(fillByPO).reduce((s, v) => s + v.rejected, 0)
+      const fr = calcFillRate(rows)
       return {
         orders: po.length,
         value: sumPOField(rows, 'PO Value with Tax'),
         tonnage: sumField(rows, 'Tonnage'),
         boxes: sumField(rows, 'Box Count'),
-        fillRate: tq ? Math.round((tq - tr) / tq * 100) : null,
+        fillRate: po.some(r => r['Status'] === 'Delivered') ? fr : null,
       }
     }
     const cur = stats(periodData)
@@ -461,7 +296,7 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
   }, [selectedMonths, prevWindowData, periodData])
 
   const openMetrics = useMemo(() => {
-    const active = periodData.filter(r => !['Delivered', 'RTO'].includes(r['Status'] || ''))
+    const active = periodData.filter(r => !isClosedPOStatus(r['Status']))
     const poSet = new Set(active.map(r => r['PO Number']).filter(Boolean))
     const byPO = {}
     for (const r of active) {
@@ -489,7 +324,7 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
   const periodDeltas = useMemo(() => {
     let maxDate = null
     for (const r of data) {
-      const d = parseDate(r['DATE(MM-DD-YYYY)'])
+      const d = parseMMDDDate(r['DATE(MM-DD-YYYY)'])
       if (d && (!maxDate || d > maxDate)) maxDate = d
     }
     if (!maxDate) return { orders: null, value: null, tonnage: null, boxes: null, fillRate: null }
@@ -497,28 +332,18 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
     const prevEnd = new Date(currStart.getFullYear(), currStart.getMonth(), currStart.getDate() - 1)
     const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), prevEnd.getDate() - 29)
     const inWindow = (start, end) => data.filter(r => {
-      const d = parseDate(r['DATE(MM-DD-YYYY)'])
+      const d = parseMMDDDate(r['DATE(MM-DD-YYYY)'])
       return d && d >= start && d <= end
     })
     const stats = (rows) => {
       const po = uniqueByPO(rows)
-      const fillByPO = {}
-      for (const r of rows) {
-        if (r['Status'] !== 'Delivered') continue
-        const poKey = r['PO Number']
-        if (!poKey) continue
-        if (!fillByPO[poKey]) fillByPO[poKey] = { qty: 0, rejected: 0 }
-        fillByPO[poKey].qty += num(r['PO Qty'])
-        fillByPO[poKey].rejected += num(r['Rejected Qty'])
-      }
-      const tq = Object.values(fillByPO).reduce((s, v) => s + v.qty, 0)
-      const tr = Object.values(fillByPO).reduce((s, v) => s + v.rejected, 0)
+      const fr = calcFillRate(rows)
       return {
         orders: po.length,
         value: sumPOField(rows, 'PO Value with Tax'),
         tonnage: sumField(rows, 'Tonnage'),
         boxes: sumField(rows, 'Box Count'),
-        fillRate: tq ? Math.round((tq - tr) / tq * 100) : null,
+        fillRate: po.some(r => r['Status'] === 'Delivered') ? fr : null,
       }
     }
     const curr = stats(inWindow(currStart, maxDate))
@@ -529,13 +354,13 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
       value: delta(curr.value, prev.value),
       tonnage: delta(curr.tonnage, prev.tonnage),
       boxes: delta(curr.boxes, prev.boxes),
-      fillRate: curr.fillRate !== null && prev.fillRate !== null ? delta(curr.fillRate, prev.fillRate) : null,
+      fillRate: curr.fillRate !== null && prev.fillRate !== null ? delta(curr.fillRate, pre.fillRate) : null,
     }
   }, [data])
 
   const cardDeltas = selectedMonths.size ? (periodDeltasScoped || {}) : periodDeltas
 
-  const trendMonths = useMemo(() => monthData.slice(0, 6), [monthData])
+  const trendMonths = useMemo(() => monthData.slice(-6), [monthData])
 
   const monthCSVRows = () => {
     const rows = ['Month-wise Overview']

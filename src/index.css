@@ -312,6 +312,15 @@ body {
   text-align: center;
 }
 
+.sidebar-nav-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--text-muted);
+  padding: 12px 14px 4px;
+}
+
 .main-content {
   margin-right: var(--sidebar-width);
   flex: 1;
@@ -628,7 +637,7 @@ header .profile .role {
   .recent-orders .orders-header { flex-direction: column; align-items: flex-start; gap: 8px; }
   .recent-orders th, .recent-orders td { padding: 8px 10px; font-size: 12px; white-space: nowrap; }
   .recent-orders td { font-size: 12px; }
-  header { flex-direction: column; align-items: flex-start; gap: 12px; }
+  header { flex-direction: column; align-items: flex-start; gap: 12px; padding-right: 52px; }
   header h1 { font-size: 20px; }
   header .profile { align-self: flex-start; }
   .stat-card { padding: 14px 16px; }
@@ -640,14 +649,9 @@ header .profile .role {
   .chart-card .chart-title { font-size: 15px; }
   .chart-card .chart-period { font-size: 11px; padding: 4px 10px; }
   .orders-title { font-size: 14px; }
-  input, select, button { font-size: 13px !important; }
-  input[type="date"], select { width: 100%; }
-  [style*="display: flex"][style*="gap"] { flex-wrap: wrap; }
-  [style*="flex: 1 1 200px"] { flex: 1 1 100% !important; }
-  .status { font-size: 10px !important; padding: 3px 8px !important; }
+  .recent-orders .status { font-size: 10px; padding: 3px 8px; }
   .sidebar .logo { font-size: 13px; margin-bottom: 24px; }
   .sidebar nav a { font-size: 13px; padding: 10px 12px; }
-  [style*="grid-template-columns: repeat(4, 1fr)"] { grid-template-columns: 1fr 1fr !important; }
 }
 
 @media (max-width: 480px) {

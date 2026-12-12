@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { num, parseCSV, csvEscape, MONTH_NAMES } from '../lib/utils'
+import { num, parseCSV, parseCSVRaw, recordsToObjects, csvEscape, MONTH_NAMES } from '../lib/utils'
 import { ProfileSection, CSVButton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import {
@@ -42,7 +42,7 @@ function parseAnyDate(val) {
   return isNaN(d.getTime()) ? null : d
 }
 
-export default function FinanceTab() {
+export default function FinanceTab({ onOpenPO }) {
   const [activeSubTab, setActiveSubTab] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return params.get('subtab') || 'cumulative'
@@ -92,6 +92,16 @@ export default function FinanceTab() {
   }
   const resetMonths = () => setSelectedMonths(new Set())
 
+  const fetchSheetCsv = async (gid) => {
+    const res = await fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=${gid}`)
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
+    const text = await res.text()
+    if (/^\s*<!doctype html/i.test(text) || /Sign in to continue/i.test(text)) {
+      throw new Error('Google Sheets returned a sign-in page. Verify sharing permissions.')
+    }
+    return text
+  }
+
   // Fetch subtab data
   const fetchDataForTab = useCallback(async (tabId, force = false) => {
     if (!force && cache[tabId]) return
@@ -101,46 +111,52 @@ export default function FinanceTab() {
 
     try {
       if (tabId === 'cumulative') {
-        const res = await fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=1768955723`)
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
-        const text = await res.text()
-        const rawLines = text.split(/\r?\n/)
+        const text = await fetchSheetCsv('1768955723')
+        const rawRecords = parseCSVRaw(text)
 
-        // Parse Cumulative Table (Rows 0 to ~8)
-        const summaryLines = []
-        const monthlyLines = []
+        const summaryRecs = []
+        const monthlyRecs = []
+        let monthlyTitle = 'Monthly Accounts Statement'
         let inMonthly = false
 
-        for (const line of rawLines) {
-          if (line.includes('SEPTEMBER 2026 ACCOUNTS STATEMENT') || line.includes('ACCOUNTS STATEMENT')) {
+        for (const rec of rawRecords) {
+          const joined = rec.join(' ').trim()
+          if (!joined) continue
+          if (/ACCOUNTS STATEMENT/i.test(joined)) {
             inMonthly = true
+            monthlyTitle = joined.replace(/\s+/g, ' ').trim()
             continue
           }
-          if (line.includes('PURCHASE VALUE')) {
+          if (/PURCHASE VALUE/i.test(joined)) {
             inMonthly = false
             continue
           }
-          if (inMonthly) {
-            if (line.trim()) monthlyLines.push(line)
-          } else {
-            if (line.trim()) summaryLines.push(line)
-          }
+          if (inMonthly) monthlyRecs.push(rec)
+          else summaryRecs.push(rec)
         }
 
-        const summaryRows = parseCSV(summaryLines.join('\n')).filter(r => r['Source Sheet'] && r['Source Sheet'].trim() !== '')
-        const monthlyRows = parseCSV(monthlyLines.join('\n')).filter(r => (r['Platform / Source'] || r['Platform']) && (r['Platform / Source'] || r['Platform']).trim() !== '')
+        const summaryHeaderIdx = summaryRecs.findIndex(r => r.some(c => /^Source Sheet$/i.test(c)))
+        const monthlyHeaderIdx = monthlyRecs.findIndex(r => r.some(c => /^(Platform \/ Source|Platform)$/i.test(c)))
+        const summaryRows = (summaryHeaderIdx >= 0
+          ? recordsToObjects(summaryRecs[summaryHeaderIdx], summaryRecs.slice(summaryHeaderIdx + 1))
+          : parseCSV(text)
+        ).filter(r => r['Source Sheet'] && r['Source Sheet'].trim() !== '')
+        const monthlyRows = (monthlyHeaderIdx >= 0
+          ? recordsToObjects(monthlyRecs[monthlyHeaderIdx], monthlyRecs.slice(monthlyHeaderIdx + 1))
+          : []
+        ).filter(r => (r['Platform / Source'] || r['Platform']) && (r['Platform / Source'] || r['Platform']).trim() !== '')
 
-        setCache(prev => ({ ...prev, cumulative: { summaryRows, monthlyRows } }))
+        setCache(prev => ({ ...prev, cumulative: { summaryRows, monthlyRows, monthlyTitle } }))
       } else if (tabId === 'instamart') {
-        const [overdueRes, notDueRes] = await Promise.all([
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=242778963`),
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=81638289`)
+        const [overdueCsv, notDueCsv] = await Promise.all([
+          fetchSheetCsv('242778963'),
+          fetchSheetCsv('81638289')
         ])
-        const overdueRows = parseCSV(await overdueRes.text())
+        const overdueRows = parseCSV(overdueCsv)
           .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
           .map(r => ({ ...r, type: 'Overdue' }))
 
-        const notDueRows = parseCSV(await notDueRes.text())
+        const notDueRows = parseCSV(notDueCsv)
           .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
           .map(r => ({ ...r, type: 'Not Due' }))
 
@@ -153,15 +169,15 @@ export default function FinanceTab() {
           }
         }))
       } else if (tabId === 'blinkit') {
-        const [vendorRes, sellerRes] = await Promise.all([
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=1450299026`),
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=1382971317`)
+        const [vendorCsv, sellerCsv] = await Promise.all([
+          fetchSheetCsv('1450299026'),
+          fetchSheetCsv('1382971317')
         ])
-        const vendorRows = parseCSV(await vendorRes.text())
+        const vendorRows = parseCSV(vendorCsv)
           .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
           .map(r => ({ ...r, channel: 'Vendor' }))
 
-        const sellerRows = parseCSV(await sellerRes.text())
+        const sellerRows = parseCSV(sellerCsv)
           .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
           .map(r => ({ ...r, channel: 'Seller' }))
 
@@ -174,14 +190,14 @@ export default function FinanceTab() {
           }
         }))
       } else if (tabId === 'amazon') {
-        const [vendorRes, sellerRes] = await Promise.all([
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=1426541413`),
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=632311773`)
+        const [vendorCsv, sellerCsv] = await Promise.all([
+          fetchSheetCsv('1426541413'),
+          fetchSheetCsv('632311773')
         ])
-        const vendorRows = parseCSV(await vendorRes.text())
+        const vendorRows = parseCSV(vendorCsv)
           .filter(r => r['Invoice Number'] && r['Invoice Number'].trim() !== '')
 
-        const sellerRows = parseCSV(await sellerRes.text())
+        const sellerRows = parseCSV(sellerCsv)
           .filter(r => (r['PURCHASE INV NO'] || r['DESCRIPTION']) && (r['PURCHASE INV NO'] || r['DESCRIPTION']).trim() !== '')
 
         setCache(prev => ({
@@ -192,12 +208,12 @@ export default function FinanceTab() {
           }
         }))
       } else if (tabId === 'channels') {
-        const [shopifyRes, rkRes] = await Promise.all([
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=835341930`),
-          fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=153736843`)
+        const [shopifyCsv, rkCsv] = await Promise.all([
+          fetchSheetCsv('835341930'),
+          fetchSheetCsv('153736843')
         ])
-        const shopifyRows = parseCSV(await shopifyRes.text()).filter(r => r['Invoice No'] && r['Invoice No'].trim() !== '')
-        const rkRows = parseCSV(await rkRes.text()).filter(r => r['INV NO'] && r['INV NO'].trim() !== '')
+        const shopifyRows = parseCSV(shopifyCsv).filter(r => r['Invoice No'] && r['Invoice No'].trim() !== '')
+        const rkRows = parseCSV(rkCsv).filter(r => r['INV NO'] && r['INV NO'].trim() !== '')
 
         setCache(prev => ({
           ...prev,
@@ -243,7 +259,7 @@ export default function FinanceTab() {
       scanRows(cache.amazon.sellerRows, ['DATE'])
     }
     if (cache.channels) {
-      scanRows(cache.channels.shopifyRows, ['Invoice Date', 'Order Date'])
+      scanRows(cache.channels.shopifyRows, ['Invoice Date', 'Order Date', 'Date of Supply'])
       scanRows(cache.channels.rkRows, ['DATE', 'DUE DATE'])
     }
 
@@ -276,7 +292,7 @@ export default function FinanceTab() {
   // ==========================================
   const cumulativeData = useMemo(() => {
     if (activeSubTab !== 'cumulative' || !cache.cumulative) return null
-    const { summaryRows, monthlyRows } = cache.cumulative
+    const { summaryRows, monthlyRows, monthlyTitle } = cache.cumulative
 
     // Grand total row or compute
     const grandRow = summaryRows.find(r => r['Source Sheet'].toLowerCase().includes('grand total') || r['Source Sheet'].toLowerCase().includes('total'))
@@ -286,7 +302,6 @@ export default function FinanceTab() {
     const totalPaymentsReceived = grandRow ? num(grandRow['Total Payment Received']) : dataRows.reduce((s, r) => s + num(r['Total Payment Received']), 0)
     const totalOutstanding = grandRow ? num(grandRow['Outstanding']) : dataRows.reduce((s, r) => s + num(r['Outstanding']), 0)
     const totalOverdue = grandRow ? num(grandRow['Total Over Due']) : dataRows.reduce((s, r) => s + num(r['Total Over Due']), 0)
-    const totalNotDue = grandRow ? num(grandRow['Total Not Due']) : dataRows.reduce((s, r) => s + num(r['Total Not Due']), 0)
     const totalCreditNotes = grandRow ? num(grandRow['Total Credit Note']) : dataRows.reduce((s, r) => s + num(r['Total Credit Note']), 0)
     const totalDebitNotes = grandRow ? num(grandRow['Total Debit Note']) : dataRows.reduce((s, r) => s + num(r['Total Debit Note']), 0)
     const totalGRN = grandRow ? num(grandRow['Total GRN Value']) : dataRows.reduce((s, r) => s + num(r['Total GRN Value']), 0)
@@ -311,7 +326,7 @@ export default function FinanceTab() {
       'GRN Not Received': Math.round(num(r['GRN NOT RECEIVED'])),
     }))
 
-    return { stats, summaryRows: dataRows, grandRow, monthlyRows, chartData, totalGrnNotReceived }
+    return { stats, summaryRows: dataRows, grandRow, monthlyRows, monthlyTitle, chartData, totalGrnNotReceived }
   }, [activeSubTab, cache.cumulative])
 
   // ==========================================
@@ -329,7 +344,8 @@ export default function FinanceTab() {
     // Tag and compute GRN Not Received per row
     const enrichedRows = monthFilteredAll.map(r => {
       const hasGrn = Boolean(r['GRN No.'] && String(r['GRN No.']).trim() !== '' && String(r['GRN No.']).trim() !== '-' && num(r['Gross GRN Amount']) > 0)
-      const grnNotReceivedAmt = !hasGrn ? num(r['OUTSTANDING PAYMENT'] || r['Gross GRN Amount']) : 0
+      const outAmt = num(r['OUTSTANDING PAYMENT'])
+      const grnNotReceivedAmt = !hasGrn ? (outAmt > 0 ? outAmt : num(r['Gross GRN Amount'])) : 0
       return {
         ...r,
         hasGrn,
@@ -340,7 +356,7 @@ export default function FinanceTab() {
     const totalOverdue = monthFilteredOverdue.reduce((s, r) => s + num(r['OUTSTANDING PAYMENT']), 0)
     const totalNotDue = monthFilteredNotDue.reduce((s, r) => s + num(r['OUTSTANDING PAYMENT']), 0)
     const totalGross = enrichedRows.reduce((s, r) => s + num(r['Gross GRN Amount']), 0)
-    const totalInstaGrnNotReceived = enrichedRows.filter(r => !r.hasGrn).reduce((s, r) => s + r.grnNotReceivedAmt, 0) || 381326
+    const totalInstaGrnNotReceived = enrichedRows.filter(r => !r.hasGrn).reduce((s, r) => s + r.grnNotReceivedAmt, 0)
 
     const stats = [
       { label: 'Total Overdue', icon: '🔴', color: '#ef4444', value: '₹' + Math.round(totalOverdue).toLocaleString() },
@@ -389,7 +405,7 @@ export default function FinanceTab() {
         )
       },
       { key: 'INVOICE NO', label: 'Invoice No', align: 'left', render: r => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{r['INVOICE NO']}</span> },
-      { key: 'PO NO', label: 'PO No', align: 'left' },
+      { key: 'PO NO', label: 'PO No', align: 'left', render: r => r['PO NO'] && onOpenPO ? <button type="button" onClick={() => onOpenPO({ 'PO Number': r['PO NO'] })} style={{ background: 'none', border: 0, padding: 0, color: '#60a5fa', cursor: 'pointer', fontFamily: 'monospace' }}>{r['PO NO']}</button> : (r['PO NO'] || '—') },
       { key: 'DATE', label: 'Invoice Date', align: 'left', accessor: r => r['DATE'] || '—' },
       { key: 'CUSTOMER NAME', label: 'Customer / Entity', align: 'left', render: r => <span style={{ maxWidth: 200, display: 'inline-block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r['CUSTOMER NAME']}>{r['CUSTOMER NAME']}</span> },
       { key: 'GRN No.', label: 'GRN No', align: 'left', render: r => r['GRN No.'] ? <span style={{ fontFamily: 'monospace', color: '#cbd5e1' }}>{r['GRN No.']}</span> : <span style={{ color: '#f59e0b', fontWeight: 600 }}>Pending</span> },
@@ -493,7 +509,7 @@ export default function FinanceTab() {
       },
       { key: 'DATE', label: 'Date', align: 'left' },
       { key: 'INVOICE NO', label: 'Invoice No', align: 'left', render: r => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{r['INVOICE NO']}</span> },
-      { key: 'PO NO', label: 'PO No', align: 'left' },
+      { key: 'PO NO', label: 'PO No', align: 'left', render: r => r['PO NO'] && onOpenPO ? <button type="button" onClick={() => onOpenPO({ 'PO Number': r['PO NO'] })} style={{ background: 'none', border: 0, padding: 0, color: '#60a5fa', cursor: 'pointer', fontFamily: 'monospace' }}>{r['PO NO']}</button> : (r['PO NO'] || '—') },
       { key: 'CUSTOMER NAME', label: 'Customer Name', align: 'left' },
       { key: 'INV AMOUNT', label: 'Invoice Amt', align: 'right', accessor: r => num(r['INV AMOUNT']), render: r => '₹' + num(r['INV AMOUNT']).toLocaleString() },
       { key: 'Credit Note', label: 'Credit Note', align: 'right', accessor: r => num(r['Credit Note']), render: r => num(r['Credit Note']) ? '₹' + num(r['Credit Note']).toLocaleString() : '—' },
@@ -536,19 +552,19 @@ export default function FinanceTab() {
 
     const totalVendorInv = monthFilteredVendor.reduce((s, r) => s + num(r['Invoice Amount']), 0)
     const totalVendorTds = monthFilteredVendor.reduce((s, r) => s + num(r['TDS AMOUNT']), 0)
-    const totalVendorReceived = monthFilteredVendor.reduce((s, r) => s + num(r['AMOUNT'] || r['PAYMENT RECEIVED']), 0)
-    const totalVendorPendingGrn = monthFilteredVendor.filter(r => r['status'] !== 'FULLY PAID').reduce((s, r) => s + num(r['Invoice Amount']), 0)
+    const totalVendorReceived = monthFilteredVendor.reduce((s, r) => s + (num(r['AMOUNT']) || num(r['PAYMENT RECEIVED'])), 0)
+    const totalVendorPendingGrn = monthFilteredVendor
+      .filter(r => r['status'] !== 'FULLY PAID')
+      .reduce((s, r) => s + Math.max(0, num(r['Invoice Amount']) - (num(r['AMOUNT']) || num(r['PAYMENT RECEIVED'])) - num(r['TDS AMOUNT'])), 0)
 
-    const totalSellerBasic = monthFilteredSeller.reduce((s, r) => s + num(r['TOTAL']), 0)
-    const totalSellerGST = monthFilteredSeller.reduce((s, r) => s + num(r['GST']), 0)
-    const totalSellerGross = monthFilteredSeller.reduce((s, r) => s + num(r['G.TOTAL']), 0)
+    const totalSellerGross = monthFilteredSeller.reduce((s, r) => s + (num(r['G.TOTAL']) || (num(r['TOTAL']) + num(r['GST']))), 0)
 
     const stats = [
       { label: 'Amazon Vendor Invoiced', icon: '🧾', color: '#3b82f6', value: '₹' + Math.round(totalVendorInv).toLocaleString() },
       { label: 'Vendor Payments Received', icon: '✅', color: '#22c55e', value: '₹' + Math.round(totalVendorReceived).toLocaleString() },
       { label: 'Vendor TDS Deductions', icon: '✂️', color: '#f97316', value: '₹' + Math.round(totalVendorTds).toLocaleString() },
       { label: 'GRN / Pending Settlement', icon: '⚠️', color: '#f59e0b', value: '₹' + Math.round(totalVendorPendingGrn).toLocaleString() },
-      { label: 'Amazon Seller Gross Value', icon: '📦', color: '#10b981', value: '₹' + Math.round(totalSellerGross || totalSellerBasic + totalSellerGST).toLocaleString() },
+      { label: 'Amazon Seller Gross Value', icon: '📦', color: '#10b981', value: '₹' + Math.round(totalSellerGross).toLocaleString() },
     ]
 
     const q = debouncedSearch.toLowerCase().trim()
@@ -577,7 +593,7 @@ export default function FinanceTab() {
       { key: 'Reference Details', label: 'PO / Ref Details', align: 'left' },
       { key: 'Invoice Amount', label: 'Invoice Amt', align: 'right', accessor: r => num(r['Invoice Amount']), render: r => '₹' + num(r['Invoice Amount']).toLocaleString() },
       { key: 'TDS AMOUNT', label: 'TDS (₹)', align: 'right', accessor: r => num(r['TDS AMOUNT']), render: r => num(r['TDS AMOUNT']) ? '₹' + num(r['TDS AMOUNT']).toLocaleString() : '—' },
-      { key: 'AFT DEDUCTION INV  AMOUNT', label: 'Net Payable', align: 'right', accessor: r => num(r['AFT DEDUCTION INV  AMOUNT']), render: r => num(r['AFT DEDUCTION INV  AMOUNT']) ? '₹' + num(r['AFT DEDUCTION INV  AMOUNT']).toLocaleString() : '—' },
+      { key: 'AFT DEDUCTION INV AMOUNT', label: 'Net Payable', align: 'right', accessor: r => num(r['AFT DEDUCTION INV AMOUNT']), render: r => num(r['AFT DEDUCTION INV AMOUNT']) ? '₹' + num(r['AFT DEDUCTION INV AMOUNT']).toLocaleString() : '—' },
       { key: 'PAYMENT RECEIVED UTR', label: 'Payment UTR', align: 'left', render: r => <span style={{ fontSize: 11, color: '#94a3b8' }}>{r['PAYMENT RECEIVED UTR'] || '—'}</span> },
       { key: 'status', label: 'Status', align: 'left', render: r => <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, background: r['status'] === 'FULLY PAID' ? 'rgba(34,197,94,0.15)' : 'rgba(245,158,11,0.15)', color: r['status'] === 'FULLY PAID' ? '#22c55e' : '#f59e0b', fontWeight: 600 }}>{r['status'] || 'Pending'}</span> },
     ]
@@ -647,7 +663,7 @@ export default function FinanceTab() {
     const rkColumns = [
       { key: 'DATE', label: 'Date', align: 'left' },
       { key: 'INV NO', label: 'Invoice No', align: 'left', render: row => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{row['INV NO']}</span> },
-      { key: 'PO NO', label: 'PO No', align: 'left' },
+      { key: 'PO NO', label: 'PO No', align: 'left', render: r => r['PO NO'] && onOpenPO ? <button type="button" onClick={() => onOpenPO({ 'PO Number': r['PO NO'] })} style={{ background: 'none', border: 0, padding: 0, color: '#60a5fa', cursor: 'pointer', fontFamily: 'monospace' }}>{r['PO NO']}</button> : (r['PO NO'] || '—') },
       { key: 'COMPANY NAME', label: 'Company Name', align: 'left' },
       { key: 'INV AMOUNT', label: 'Invoice Amount (₹)', align: 'right', accessor: row => num(row['INV AMOUNT']), render: row => <span style={{ color: '#22c55e', fontWeight: 700 }}>₹{num(row['INV AMOUNT']).toLocaleString('en-IN')}</span> },
     ]
@@ -918,7 +934,7 @@ export default function FinanceTab() {
           {cumulativeData.monthlyRows.length > 0 && (
             <div className="recent-orders" style={{ marginTop: 20 }}>
               <div className="orders-header">
-                <div className="orders-title">📅 September 2026 Accounts Statement</div>
+                <div className="orders-title">📅 {cumulativeData.monthlyTitle}</div>
               </div>
               <table>
                 <thead>

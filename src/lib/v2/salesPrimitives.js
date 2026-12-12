@@ -44,7 +44,8 @@ export function salesDate(value, format = 'day-first') {
     return validDate(Number(namedParts[3]), month, Number(namedParts[1]))
   }
   const parsedDate = new Date(text)
-  return Number.isNaN(parsedDate.getTime()) ? null : parsedDate.toISOString().slice(0, 10)
+  if (Number.isNaN(parsedDate.getTime())) return null
+  return validDate(parsedDate.getFullYear(), parsedDate.getMonth() + 1, parsedDate.getDate())
 }
 
 export function normalizeAlias(value, aliases = {}) {
