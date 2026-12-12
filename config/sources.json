@@ -180,6 +180,159 @@
         "mrp": "MRP",
         "sellingPrice": "Gem"
       }
+    },
+    {
+      "id": "ads-instamart",
+      "tab": "Ads - Instamart",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Swiggy Instamart",
+      "subChannel": "Swiggy Instamart",
+      "adType": "INSTAMART_CAMPAIGNS",
+      "granularity": "month",
+      "dateFormat": "month-name-year",
+      "mapping": {
+        "month": "Month",
+        "campaignId": "CAMPAIGN_ID",
+        "campaignName": "CAMPAIGN_NAME",
+        "brand": "BRAND_NAME",
+        "impressions": "TOTAL_IMPRESSIONS",
+        "clicks": "TOTAL_CLICKS",
+        "spend": "TOTAL_BUDGET_BURNT",
+        "attributedGmv": "TOTAL_GMV",
+        "conversions": "TOTAL_CONVERSIONS",
+        "roi": "TOTAL_ROI"
+      }
+    },
+    {
+      "id": "ads-amazon",
+      "tab": "Ads - Amazon Vendor",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Amazon Vendor",
+      "subChannel": "Amazon Vendor",
+      "adType": "AMAZON_SPONSORED",
+      "granularity": "month",
+      "dateFormat": "month-name-year",
+      "mapping": {
+        "month": "Month-Year",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign name",
+        "clicks": "Clicks",
+        "spend": "Total cost",
+        "spendFallback": "Total cost (converted)"
+      }
+    },
+    {
+      "id": "ads-blinkit-seller-listing",
+      "tab": "Ads - Blinkit Seller PRODUCT_LISTING",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "subChannel": "Blinkit Seller",
+      "adType": "PRODUCT_LISTING",
+      "granularity": "day",
+      "dateFormat": "day-first",
+      "mapping": {
+        "date": "Date",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign Name",
+        "impressions": "Impressions",
+        "directUnits": "Direct Quantities Sold",
+        "indirectUnits": "Indirect Quantities Sold",
+        "directSales": "Direct Sales",
+        "indirectSales": "Indirect Sales",
+        "spend": "Estimated Budget Consumed",
+        "roi": "Total RoAS"
+      }
+    },
+    {
+      "id": "ads-blinkit-seller-booster",
+      "tab": "Ads - Blinkit Seller BRAND_BOOSTER",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "subChannel": "Blinkit Seller",
+      "adType": "BRAND_BOOSTER",
+      "granularity": "day",
+      "dateFormat": "day-first",
+      "mapping": {
+        "date": "Date",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign Name",
+        "impressions": "Impressions",
+        "clicks": "Unique Clicks",
+        "spend": "Estimated Budget Consumed"
+      }
+    },
+    {
+      "id": "ads-blinkit-seller-reco",
+      "tab": "Ads - Blinkit Seller PRODUCT_RECOMMENDATION",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "subChannel": "Blinkit Seller",
+      "adType": "PRODUCT_RECOMMENDATION",
+      "granularity": "day",
+      "dateFormat": "day-first",
+      "mapping": {
+        "date": "Date",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign Name",
+        "impressions": "Impressions",
+        "directUnits": "Direct Quantities Sold",
+        "indirectUnits": "Indirect Quantities Sold",
+        "directSales": "Direct Sales",
+        "indirectSales": "Indirect Sales",
+        "spend": "Estimated Budget Consumed",
+        "roi": "Total RoAS"
+      }
+    },
+    {
+      "id": "ads-blinkit-vendor-listing",
+      "tab": "Ads - Blinkit Vendor PRODUCT_LISTING",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "subChannel": "Blinkit Vendor",
+      "adType": "PRODUCT_LISTING",
+      "granularity": "day",
+      "dateFormat": "day-first",
+      "mapping": {
+        "date": "Date",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign Name",
+        "impressions": "Impressions",
+        "directUnits": "Direct Quantities Sold",
+        "indirectUnits": "Indirect Quantities Sold",
+        "directSales": "Direct Sales",
+        "indirectSales": "Indirect Sales",
+        "spend": "Estimated Budget Consumed",
+        "roi": "Total RoAS"
+      }
+    },
+    {
+      "id": "ads-blinkit-vendor-reco",
+      "tab": "Ads - Blinkit Vendor PRODUCT_RECOMMENDATION",
+      "kind": "ads",
+      "headerRow": 1,
+      "platform": "Blinkit",
+      "subChannel": "Blinkit Vendor",
+      "adType": "PRODUCT_RECOMMENDATION",
+      "granularity": "day",
+      "dateFormat": "day-first",
+      "mapping": {
+        "date": "Date",
+        "campaignId": "Campaign ID",
+        "campaignName": "Campaign Name",
+        "impressions": "Impressions",
+        "directUnits": "Direct Quantities Sold",
+        "indirectUnits": "Indirect Quantities Sold",
+        "directSales": "Direct Sales",
+        "indirectSales": "Indirect Sales",
+        "spend": "Estimated Budget Consumed",
+        "roi": "Total RoAS"
+      }
     }
   ]
 }

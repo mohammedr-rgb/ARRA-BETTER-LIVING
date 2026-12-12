@@ -99,6 +99,7 @@ export function diagnoseLossAndFix({
   grossSales = 0,
   netRevenue = 0,
   invoiceCostTotal = null,
+  adsCostTotal = 0,
   offerTotal = 0,
   poMrp = null,
 }) {
@@ -106,77 +107,125 @@ export function diagnoseLossAndFix({
     return {
       netVsInvoice: null,
       netVsInvoicePct: null,
+      netVsInvoiceAfterAds: null,
+      netVsInvoiceAfterAdsPct: null,
       gmvVsInvoice: null,
       isLoss: false,
+      isLossAfterAds: false,
       lossRootCause: null,
       suggestedPrice: null,
       breakEvenPrice: null,
       targetInvoiceCost: null,
+      suggestedMaxInvoiceCost: null,
+      suggestedSellingPrice: null,
+      suggestedMrpFixation: poMrp || null,
+      mrpIncreaseNeeded: 0,
       costReductionNeeded: null,
       priceExceedsMrp: false,
     }
   }
 
+  const ads = adsCostTotal || 0
   const netVsInvoice = netRevenue - invoiceCostTotal
   const netVsInvoicePct = invoiceCostTotal > 0 ? (netVsInvoice / invoiceCostTotal) * 100 : null
+  const netVsInvoiceAfterAds = netVsInvoice - ads
+  const netVsInvoiceAfterAdsPct = invoiceCostTotal > 0 ? (netVsInvoiceAfterAds / invoiceCostTotal) * 100 : null
   const gmvVsInvoice = grossSales - invoiceCostTotal
-  const isLoss = netVsInvoice < -0.5
+  const isLossPreAds = netVsInvoice < -0.5
+  const isLossAfterAds = netVsInvoiceAfterAds < -0.5
+  const isLoss = isLossAfterAds
+
+  const invCostPerUnit = invoiceCostTotal / unitsSold
+  const adsPerUnit = ads / unitsSold
+  const netPerUnit = netRevenue / unitsSold
+  const gmvPerUnit = grossSales / unitsSold
+  const offerPerUnit = offerTotal / unitsSold
+  const lossPerUnit = Math.abs(netVsInvoiceAfterAds) / unitsSold
+  const retentionRatio = grossSales > 0 ? Math.max(0.05, netRevenue / grossSales) : null
+  const retentionPct = grossSales > 0 ? (netRevenue / grossSales) * 100 : null
+
+  const effectiveRetention = retentionRatio || 0.85
+  const breakEvenPrice = retentionRatio && netPerUnit > 0
+    ? Math.ceil((invCostPerUnit + adsPerUnit) / retentionRatio)
+    : Math.ceil((invCostPerUnit + adsPerUnit) * 1.10)
+  const suggestedSellingPrice = retentionRatio && netPerUnit > 0
+    ? Math.ceil((invCostPerUnit * 1.05 + adsPerUnit) / retentionRatio)
+    : Math.ceil((invCostPerUnit + adsPerUnit) * 1.15)
+  const suggestedMaxInvoiceCost = netPerUnit > 0
+    ? Math.max(0, Math.floor(((netPerUnit - adsPerUnit) / 1.05) * 100) / 100)
+    : 0
+
+  // Shelf discount vs MRP (e.g., if MRP ₹275 and selling GMV/u ₹220 -> 20% markdown); project fixed MRP at same markdown
+  const shelfDiscountRatio = (poMrp > 0 && gmvPerUnit > 0 && gmvPerUnit < poMrp)
+    ? Math.min(0.6, Math.max(0, 1 - gmvPerUnit / poMrp))
+    : 0
+  const computedMrp = Math.ceil(suggestedSellingPrice / Math.max(0.4, 1 - shelfDiscountRatio))
+  const suggestedMrpFixation = poMrp > 0 ? Math.max(poMrp, computedMrp) : computedMrp
+  const mrpIncreaseNeeded = poMrp > 0 ? Math.max(0, suggestedMrpFixation - poMrp) : 0
 
   if (!isLoss) {
     return {
       netVsInvoice,
       netVsInvoicePct,
+      netVsInvoiceAfterAds,
+      netVsInvoiceAfterAdsPct,
       gmvVsInvoice,
       isLoss: false,
+      isLossAfterAds: false,
       lossRootCause: null,
       suggestedPrice: null,
       breakEvenPrice: null,
       targetInvoiceCost: null,
-      costReductionNeeded: null,
-      priceExceedsMrp: false,
+      suggestedMaxInvoiceCost,
+      suggestedSellingPrice,
+      suggestedMrpFixation,
+      mrpIncreaseNeeded,
+      costReductionNeeded: 0,
+      priceExceedsMrp: Boolean(poMrp > 0 && suggestedSellingPrice > poMrp),
     }
   }
 
-  const invCostPerUnit = invoiceCostTotal / unitsSold
-  const netPerUnit = netRevenue / unitsSold
-  const gmvPerUnit = grossSales / unitsSold
-  const offerPerUnit = offerTotal / unitsSold
-  const lossPerUnit = Math.abs(netVsInvoice) / unitsSold
-  const retentionRatio = grossSales > 0 ? Math.max(0.05, netRevenue / grossSales) : null
-  const retentionPct = grossSales > 0 ? (netRevenue / grossSales) * 100 : null
-
-  let lossRootCause = `Invoice cost (₹${invCostPerUnit.toFixed(0)}/u) exceeds realized net (₹${netPerUnit.toFixed(0)}/u)`
+  let lossRootCause = adsPerUnit > 0
+    ? `Invoice cost (₹${invCostPerUnit.toFixed(0)}/u) + Ads (₹${adsPerUnit.toFixed(0)}/u) exceed net (₹${netPerUnit.toFixed(0)}/u)`
+    : `Invoice cost (₹${invCostPerUnit.toFixed(0)}/u) exceeds realized net (₹${netPerUnit.toFixed(0)}/u)`
   if (netPerUnit <= 0) {
     lossRootCause = `Negative net realization (₹${netPerUnit.toFixed(0)}/u) after promos & fees`
+  } else if (!isLossPreAds && isLossAfterAds) {
+    lossRootCause = `Pre-ads profit (+₹${(netVsInvoice / unitsSold).toFixed(0)}/u) wiped out by ₹${adsPerUnit.toFixed(0)}/u Ads burn`
+  } else if (adsPerUnit > 0 && adsPerUnit >= lossPerUnit * 0.45 && (adsPerUnit / Math.max(1, netPerUnit)) >= 0.1) {
+    lossRootCause = `High Ads + promo burn (Ads ₹${adsPerUnit.toFixed(0)}/u${offerPerUnit > 0 ? `, Offer ₹${offerPerUnit.toFixed(0)}/u` : ''} vs ₹${lossPerUnit.toFixed(0)}/u loss)`
   } else if (offerPerUnit > 0 && offerPerUnit >= lossPerUnit * 0.6 && gmvPerUnit > 0 && (offerPerUnit / gmvPerUnit) >= 0.12) {
     lossRootCause = `Heavy promo burn (₹${offerPerUnit.toFixed(0)}/u offer vs ₹${lossPerUnit.toFixed(0)}/u loss)`
   } else if (retentionPct != null && retentionPct < 72) {
-    lossRootCause = `High platform fees/discounts (only ${retentionPct.toFixed(0)}% net retention)`
+    lossRootCause = `High platform fees/discounts (only ${retentionPct.toFixed(0)}% net retention${adsPerUnit > 0 ? ` + ₹${adsPerUnit.toFixed(0)}/u ads` : ''})`
   } else if (poMrp > 0 && gmvPerUnit > 0 && gmvPerUnit < poMrp * 0.85) {
-    lossRootCause = `Discounted selling (₹${gmvPerUnit.toFixed(0)} vs MRP ₹${poMrp.toFixed(0)})`
+    lossRootCause = `Discounted selling (₹${gmvPerUnit.toFixed(0)} vs MRP ₹${poMrp.toFixed(0)}${adsPerUnit > 0 ? ` + ₹${adsPerUnit.toFixed(0)}/u ads` : ''})`
   }
 
-  const breakEvenPrice = retentionRatio && netPerUnit > 0
-    ? Math.ceil(invCostPerUnit / retentionRatio)
-    : Math.ceil(invCostPerUnit * 1.10)
-  const suggestedPrice = retentionRatio && netPerUnit > 0
-    ? Math.ceil((invCostPerUnit * 1.05) / retentionRatio)
-    : Math.ceil(invCostPerUnit * 1.15)
-  const targetInvoiceCost = netPerUnit > 0 ? Math.floor((netPerUnit / 1.05) * 100) / 100 : 0
-  const costReductionNeeded = targetInvoiceCost != null ? Math.max(0, invCostPerUnit - targetInvoiceCost) : null
-  const priceExceedsMrp = Boolean(poMrp > 0 && suggestedPrice != null && suggestedPrice > poMrp)
+  const targetInvoiceCost = suggestedMaxInvoiceCost
+  const costReductionNeeded = Math.max(0, invCostPerUnit - targetInvoiceCost)
+  const priceExceedsMrp = Boolean(poMrp > 0 && suggestedSellingPrice > poMrp)
 
   return {
     netVsInvoice,
     netVsInvoicePct,
+    netVsInvoiceAfterAds,
+    netVsInvoiceAfterAdsPct,
     gmvVsInvoice,
     isLoss: true,
+    isLossAfterAds: true,
     lossRootCause,
-    suggestedPrice,
+    suggestedPrice: suggestedSellingPrice,
     breakEvenPrice,
     targetInvoiceCost,
+    suggestedMaxInvoiceCost,
+    suggestedSellingPrice,
+    suggestedMrpFixation,
+    mrpIncreaseNeeded,
     costReductionNeeded,
     priceExceedsMrp,
+    adsPerUnit,
+    effectiveRetention,
   }
 }
 

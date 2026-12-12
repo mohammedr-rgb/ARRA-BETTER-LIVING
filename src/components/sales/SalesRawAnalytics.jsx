@@ -141,6 +141,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     inventory: sourceData.inventory,
     competitors: sourceData.competitors,
     parity: sourceData.parity,
+    ads: sourceData.ads,
     masterPoRows,
     from: effectiveRange.from,
     to: effectiveRange.to,
@@ -244,54 +245,131 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     )
   }
 
-  const platformComparisonColumns = [
+  const channelEconomicsColumns = [
     {
-      key: 'platform',
-      label: 'Platform',
-      accessor: r => r.platform,
+      key: 'channel',
+      label: 'Platform / Channel',
+      accessor: r => r.channel,
       render: r => {
         const c = PLATFORM_COLORS[r.platform] || '#94a3b8'
-        return <span style={{ fontWeight: 700, color: c }}>{r.platform}</span>
+        return (
+          <div>
+            <div style={{ fontWeight: 700, color: c }}>{r.channel}</div>
+            <div style={{ fontSize: 10, color: '#64748b' }}>{r.productScope}</div>
+          </div>
+        )
       },
     },
     { key: 'grossSales', label: 'GMV', align: 'right', accessor: r => r.grossSales, render: r => currency(r.grossSales) },
     { key: 'netRevenue', label: 'Net Revenue', align: 'right', accessor: r => r.netRevenue, render: r => <span style={{ color: '#38bdf8', fontWeight: 700 }}>{currency(r.netRevenue)}</span> },
-    { key: 'invoiceCostTotal', label: 'Invoice Cost', align: 'right', accessor: r => r.invoiceCostTotal, render: r => r.hasInvoiceCost ? currency(r.invoiceCostTotal) : '—' },
-    { key: 'purchaseCostTotal', label: 'GEM / Purchase Cost', align: 'right', accessor: r => r.purchaseCostTotal, render: r => r.purchaseCostTotal > 0 ? currency(r.purchaseCostTotal) : '—' },
     {
-      key: 'netVsInvoice',
-      label: 'Net P&L vs Inv',
+      key: 'invoiceCostTotal',
+      label: 'Invoice Cost',
       align: 'right',
-      accessor: r => r.netVsInvoice ?? -99999999,
+      accessor: r => r.invoiceCostTotal,
+      render: r => r.hasInvoiceCost ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div>{currency(r.invoiceCostTotal)}</div>
+          {r.currentInvCostPerUnit != null && <div style={{ fontSize: 10, color: '#64748b' }}>₹{number(r.currentInvCostPerUnit, 1)}/u</div>}
+        </div>
+      ) : '—',
+    },
+    {
+      key: 'adsSpend',
+      label: 'Ads Spend',
+      align: 'right',
+      accessor: r => r.adsSpend,
+      render: r => r.adsSpend > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: '#f59e0b', fontWeight: 700 }}>{currency(r.adsSpend)}</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            {r.adsPerUnit != null ? `₹${number(r.adsPerUnit, 1)}/u · ` : ''}
+            {r.adsRoas != null ? `ROAS ${r.adsRoas.toFixed(1)}x` : ''}
+          </div>
+        </div>
+      ) : <span style={{ color: '#64748b' }}>₹0</span>,
+    },
+    {
+      key: 'netProfitAfterAds',
+      label: 'Net P&L (After Ads)',
+      align: 'right',
+      accessor: r => r.netProfitAfterAds ?? -99999999,
       render: r => {
-        if (r.netVsInvoice == null) return '—'
-        const pos = r.netVsInvoice >= 0
+        if (r.netProfitAfterAds == null) return '—'
+        const pos = r.netProfitAfterAds >= 0
         return (
-          <span style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
-            {pos ? '+' : ''}{currency(r.netVsInvoice)} {r.netVsInvoicePct != null ? `(${r.netVsInvoicePct >= 0 ? '+' : ''}${r.netVsInvoicePct.toFixed(1)}%)` : ''}
-          </span>
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
+              {pos ? '+' : ''}{currency(r.netProfitAfterAds)}
+              {r.netProfitAfterAdsPct != null ? ` (${r.netProfitAfterAdsPct >= 0 ? '+' : ''}${r.netProfitAfterAdsPct.toFixed(1)}%)` : ''}
+            </div>
+            {r.netVsInvoice != null && (
+              <div style={{ fontSize: 10, color: '#64748b' }}>Pre-Ads: {r.netVsInvoice >= 0 ? '+' : ''}{currency(r.netVsInvoice)}</div>
+            )}
+          </div>
         )
       },
     },
-    { key: 'unitsSold', label: 'Units', align: 'right', accessor: r => r.unitsSold, render: r => number(r.unitsSold) },
-    { key: 'tonnageKg', label: 'Tonnage', align: 'right', accessor: r => r.tonnageKg, render: r => `${number(r.tonnageKg, 1)} KG` },
-    { key: 'boxes', label: 'Boxes', align: 'right', accessor: r => r.boxes, render: r => number(r.boxes, 1) },
     {
-      key: 'growthPct',
-      label: 'Momentum',
+      key: 'suggestedMaxInvoiceCost',
+      label: 'Suggested Invoice Cost / u',
       align: 'right',
-      accessor: r => r.growthPct ?? -999,
-      render: r => r.growthPct == null
-        ? '—'
-        : <span style={{ fontWeight: 700, color: r.growthPct >= 0 ? '#4ade80' : '#f87171' }}>{r.growthPct >= 0 ? '▲' : '▼'} {Math.abs(r.growthPct).toFixed(1)}%</span>,
+      accessor: r => r.suggestedMaxInvoiceCost ?? -1,
+      render: r => r.suggestedMaxInvoiceCost != null ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: '#38bdf8' }}>Max ₹{number(r.suggestedMaxInvoiceCost, 1)}/u</div>
+          {r.currentInvCostPerUnit != null && (
+            <div style={{ fontSize: 10, color: r.costReductionNeeded > 0 ? '#fbbf24' : '#4ade80' }}>
+              Cur ₹{number(r.currentInvCostPerUnit, 1)}/u{r.costReductionNeeded > 0 ? ` (Cut -₹${number(r.costReductionNeeded, 1)})` : ' ✓'}
+            </div>
+          )}
+        </div>
+      ) : '—',
     },
     {
-      key: 'stockoutRate',
-      label: 'OOS %',
+      key: 'suggestedMrpFixation',
+      label: 'Suggested MRP Fixation',
       align: 'right',
-      accessor: r => r.stockoutRate ?? -1,
-      render: r => r.stockoutRate == null ? '—' : <span style={{ color: r.stockoutRate >= 25 ? '#f87171' : r.stockoutRate >= 12 ? '#facc15' : '#4ade80', fontWeight: 700 }}>{r.stockoutRate.toFixed(1)}%</span>,
+      accessor: r => r.suggestedMrpFixation ?? -1,
+      render: r => r.suggestedMrpFixation != null ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: r.mrpIncreaseNeeded > 0 ? '#facc15' : '#4ade80' }}>
+            Fix MRP: ₹{number(r.suggestedMrpFixation)}
+            {r.mrpIncreaseNeeded > 0 ? ` (+₹${number(r.mrpIncreaseNeeded)})` : ''}
+          </div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            Target Sell: ₹{number(r.suggestedSellingPrice)}/u{r.avgMrp ? ` · Cur MRP ₹${number(r.avgMrp)}` : ''}
+          </div>
+        </div>
+      ) : '—',
     },
+    {
+      key: 'unitsSold',
+      label: 'Units / KG',
+      align: 'right',
+      accessor: r => r.unitsSold,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 600 }}>{number(r.unitsSold)}</div>
+          <div style={{ fontSize: 10, color: '#64748b' }}>{number(r.tonnageKg, 0)} KG</div>
+        </div>
+      ),
+    },
+  ]
+
+  const adsBreakdownColumns = [
+    {
+      key: 'channel',
+      label: 'Channel',
+      accessor: r => r.channel,
+      render: r => <strong style={{ color: PLATFORM_COLORS[r.platform] || '#f1f5f9' }}>{r.channel}</strong>,
+    },
+    { key: 'adType', label: 'Ad Format / Sheet', accessor: r => r.adType },
+    { key: 'spend', label: 'Ad Spend (₹)', align: 'right', accessor: r => r.spend, render: r => <span style={{ color: '#f59e0b', fontWeight: 700 }}>{currency(r.spend)}</span> },
+    { key: 'attributedSales', label: 'Ad Sales (₹)', align: 'right', accessor: r => r.attributedSales, render: r => r.attributedSales > 0 ? currency(r.attributedSales) : '—' },
+    { key: 'roas', label: 'ROAS', align: 'right', accessor: r => r.roas ?? -1, render: r => r.roas != null && r.attributedSales > 0 ? `${r.roas.toFixed(2)}x` : '—' },
+    { key: 'impressions', label: 'Impressions', align: 'right', accessor: r => r.impressions, render: r => r.impressions > 0 ? number(r.impressions) : '—' },
+    { key: 'clicks', label: 'Clicks', align: 'right', accessor: r => r.clicks, render: r => r.clicks > 0 ? number(r.clicks) : '—' },
   ]
 
   const cityGrowthPlannerColumns = [
@@ -432,14 +510,19 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     },
     {
       key: 'platform',
-      label: 'Platform',
-      accessor: r => r.platform,
+      label: 'Platform / Channel',
+      accessor: r => r.salesChannel || r.platform,
       render: r => {
         const c = PLATFORM_COLORS[r.platform] || '#94a3b8'
         return (
-          <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600, background: `${c}20`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
-            {r.platform}
-          </span>
+          <div>
+            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600, background: `${c}20`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
+              {r.platform}
+            </span>
+            {r.salesChannel && r.salesChannel !== r.platform && (
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>{r.salesChannel}</div>
+            )}
+          </div>
         )
       },
     },
@@ -495,44 +578,67 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
         ),
     },
     {
-      key: 'netVsInvoice',
-      label: 'Net P&L vs Inv',
+      key: 'adsSpend',
+      label: 'Ads Spend',
       align: 'right',
-      accessor: r => r.netVsInvoice ?? -99999999,
+      accessor: r => r.adsSpend ?? 0,
+      render: r => r.adsSpend > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ color: '#f59e0b', fontWeight: 600 }}>{currency(r.adsSpend)}</div>
+          {r.adsPerUnit != null && <div style={{ fontSize: 10, color: '#64748b' }}>₹{number(r.adsPerUnit, 1)}/u</div>}
+        </div>
+      ) : <span style={{ color: '#64748b' }}>—</span>,
+    },
+    {
+      key: 'netVsInvoiceAfterAds',
+      label: 'Net P&L (Incl. Ads)',
+      align: 'right',
+      accessor: r => (r.netVsInvoiceAfterAds ?? r.netVsInvoice) ?? -99999999,
       render: r => {
-        if (r.netVsInvoice == null) return <span style={{ color: '#64748b' }}>—</span>
-        const pos = r.netVsInvoice >= 0
+        const val = r.netVsInvoiceAfterAds ?? r.netVsInvoice
+        if (val == null) return <span style={{ color: '#64748b' }}>—</span>
+        const pos = val >= 0
+        const pct = r.netVsInvoiceAfterAdsPct ?? r.netVsInvoicePct
         return (
           <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>{pos ? '+' : ''}{currency(r.netVsInvoice)}</div>
-            {r.netVsInvoicePct != null && <div style={{ fontSize: 10, color: pos ? '#4ade80' : '#fca5a5' }}>{r.netVsInvoicePct >= 0 ? '+' : ''}{r.netVsInvoicePct.toFixed(1)}%</div>}
+            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>{pos ? '+' : ''}{currency(val)}</div>
+            {pct != null && <div style={{ fontSize: 10, color: pos ? '#4ade80' : '#fca5a5' }}>{pct >= 0 ? '+' : ''}{pct.toFixed(1)}%</div>}
           </div>
         )
       },
     },
     {
       key: 'lossRootCause',
-      label: 'Root Cause & Fix (to +5% Profit)',
-      accessor: r => r.lossRootCause || '',
+      label: 'Cost & MRP Fixation (Post-Ads +5%)',
+      accessor: r => r.lossRootCause || (r.suggestedMrpFixation ? `Fix MRP ₹${r.suggestedMrpFixation}` : ''),
       render: r => {
         if (!r.isLoss) {
-          return r.netVsInvoice != null
-            ? <span style={{ color: '#4ade80', fontSize: 11, fontWeight: 600 }}>Profitable</span>
-            : <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
+          return r.netVsInvoice != null ? (
+            <div style={{ fontSize: 11, lineHeight: 1.35 }}>
+              <span style={{ color: '#4ade80', fontWeight: 600 }}>Profitable</span>
+              {r.suggestedMaxInvoiceCost != null && (
+                <div style={{ color: '#94a3b8', fontSize: 10 }}>
+                  Max Inv: ₹{number(r.suggestedMaxInvoiceCost, 1)}/u
+                  {r.suggestedMrpFixation ? ` · MRP ₹${number(r.suggestedMrpFixation)}` : ''}
+                </div>
+              )}
+            </div>
+          ) : <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
         }
         return (
-          <div style={{ maxWidth: 270, fontSize: 11, lineHeight: 1.35 }}>
+          <div style={{ maxWidth: 280, fontSize: 11, lineHeight: 1.35 }}>
             <div style={{ color: '#fca5a5', fontWeight: 600 }}>{r.lossRootCause}</div>
             <div style={{ color: '#cbd5e1', marginTop: 3 }}>
-              {r.suggestedPrice != null && (
+              {r.suggestedSellingPrice != null && (
                 <span>
-                  Target Price: <strong style={{ color: r.priceExceedsMrp ? '#facc15' : '#4ade80' }}>₹{number(r.suggestedPrice)}/u</strong>
-                  {r.priceExceedsMrp && r.poMrp ? <span style={{ color: '#facc15' }}> (MRP ₹{number(r.poMrp)})</span> : null}
+                  Sell: <strong style={{ color: r.priceExceedsMrp ? '#facc15' : '#4ade80' }}>₹{number(r.suggestedSellingPrice)}/u</strong>
                 </span>
               )}
-              {r.suggestedPrice != null && r.targetInvoiceCost != null && ' · '}
+              {r.suggestedMrpFixation != null && (
+                <span> · Fix MRP: <strong style={{ color: '#facc15' }}>₹{number(r.suggestedMrpFixation)}</strong></span>
+              )}
               {r.targetInvoiceCost != null && (
-                <span>Max Cost: <strong style={{ color: '#38bdf8' }}>₹{number(r.targetInvoiceCost, 1)}/u</strong></span>
+                <span> · Max Inv: <strong style={{ color: '#38bdf8' }}>₹{number(r.targetInvoiceCost, 1)}/u</strong></span>
               )}
             </div>
           </div>
@@ -614,7 +720,9 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
 
   const { kpis } = dashboard
   const stockoutColor = kpis.stockoutRate == null ? '#94a3b8' : kpis.stockoutRate >= 25 ? '#ef4444' : kpis.stockoutRate >= 12 ? '#eab308' : '#22c55e'
-  const netPnlColor = kpis.netVsInvoice == null ? '#94a3b8' : kpis.netVsInvoice >= 0 ? '#22c55e' : '#ef4444'
+  const netAfterAds = kpis.netVsInvoiceAfterAds ?? kpis.netVsInvoice
+  const netAfterAdsPct = kpis.netVsInvoiceAfterAdsPct ?? kpis.netVsInvoicePct
+  const netPnlColor = netAfterAds == null ? '#94a3b8' : netAfterAds >= 0 ? '#22c55e' : '#ef4444'
 
   return (
     <div>
@@ -773,30 +881,54 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
         />
       </div>
 
-      {/* Sheet Invoice Cost, GEM/Purchase Cost, Derived Tonnage/Boxes & Loss Summary Strip */}
+      {/* Sheet Invoice Cost, Ads Spend, Net P&L After Ads, Tonnage & Loss Summary Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
         <StatCard
-          label="Net vs Sheet Invoice Cost"
+          label="Net P&L (After Inv & Ads)"
           icon="🧾"
           color={netPnlColor}
-          value={kpis.netVsInvoice != null ? `${kpis.netVsInvoice >= 0 ? '+' : ''}${currency(kpis.netVsInvoice)}` : '—'}
+          value={netAfterAds != null ? `${netAfterAds >= 0 ? '+' : ''}${currency(netAfterAds)}` : '—'}
           valueColor={netPnlColor}
           change={kpis.invoiceCostTotal != null
-            ? `Invoice Cost: ${currency(kpis.invoiceCostTotal)} (${kpis.netVsInvoicePct >= 0 ? '+' : ''}${kpis.netVsInvoicePct?.toFixed(1)}%)`
+            ? `Inv: ${currency(kpis.invoiceCostTotal)} · Ads: ${currency(kpis.adsSpendTotal)} (${netAfterAdsPct >= 0 ? '+' : ''}${netAfterAdsPct?.toFixed(1)}%)`
             : 'Loading sheet invoice cost…'}
           changeColor="#94a3b8"
           tooltip={kpis.invoiceCostTotal != null ? (
-            <div style={{ minWidth: 240 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Sales Sheet Cost Breakdown</div>
+            <div style={{ minWidth: 250 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Net Profit &amp; Loss Breakdown</div>
               <TooltipRow label="GMV" value={currency(kpis.grossSales)} />
               <TooltipRow label="Net Revenue" value={currency(kpis.netRevenue)} valueColor="#38bdf8" />
               <TooltipRow label="Sheet Invoice Cost" value={currency(kpis.invoiceCostTotal)} />
               {kpis.purchaseCostTotal != null && <TooltipRow label="GEM / Purchase Cost" value={currency(kpis.purchaseCostTotal)} />}
-              {kpis.netVsPurchase != null && <TooltipRow label="Net vs Purchase Cost" value={currency(kpis.netVsPurchase)} valueColor={kpis.netVsPurchase >= 0 ? '#4ade80' : '#f87171'} />}
-              <TooltipRow label="GMV vs Invoice" value={currency(kpis.gmvVsInvoice)} valueColor={kpis.gmvVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
-              <TooltipRow label="Net vs Invoice" value={currency(kpis.netVsInvoice)} valueColor={netPnlColor} />
+              <TooltipRow label="Pre-Ads P&L vs Inv" value={currency(kpis.netVsInvoice)} valueColor={kpis.netVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
+              <TooltipRow label="Total Ads Cost" value={`-${currency(kpis.adsSpendTotal)}`} valueColor="#f59e0b" />
+              <TooltipRow label="Net P&L After Ads" value={currency(netAfterAds)} valueColor={netPnlColor} />
             </div>
           ) : undefined}
+        />
+        <StatCard
+          label="Total Ads Spend & ROAS"
+          icon="📣"
+          color="#f59e0b"
+          value={currency(kpis.adsSpendTotal)}
+          valueColor="#f59e0b"
+          change={kpis.adsRoas != null
+            ? `${kpis.adsPctOfNet != null ? `${kpis.adsPctOfNet.toFixed(1)}% of Net` : ''} · ROAS ${kpis.adsRoas.toFixed(2)}x`
+            : `Blinkit Seller: ${currency(kpis.blinkitSellerAds)} · Vendor: ${currency(kpis.blinkitVendorAds)}`}
+          changeColor="#94a3b8"
+          tooltip={(
+            <div style={{ minWidth: 240 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Channel Ads Spend Split</div>
+              {dashboard.channelEconomics.map(ch => (
+                <TooltipRow
+                  key={ch.channel}
+                  label={ch.channel}
+                  value={`${currency(ch.adsSpend)}${ch.adsPctOfNet != null ? ` (${ch.adsPctOfNet.toFixed(1)}% net)` : ''}`}
+                  valueColor="#f59e0b"
+                />
+              ))}
+            </div>
+          )}
         />
         <StatCard
           label="Derived Sales Tonnage & Boxes"
@@ -812,7 +944,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           value={kpis.lossSkuCount > 0 ? `${kpis.lossSkuCount} Loss SKUs` : '0 Loss SKUs'}
           valueColor={kpis.lossSkuCount > 0 ? '#f87171' : '#4ade80'}
           change={kpis.lossSkuCount > 0
-            ? `-${currency(kpis.totalLossAmount)} loss vs Invoice Cost · ${dashboard.alerts.length} alerts`
+            ? `-${currency(kpis.totalLossAmount)} loss incl. Ads · ${dashboard.alerts.length} alerts`
             : `${dashboard.alerts.length} active operational alerts`}
         />
       </div>
@@ -1036,23 +1168,40 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
         </section>
       </div>
 
-      {/* Platform-Wise Comparison vs Sheet Invoice & GEM Cost */}
+      {/* Platform & Channel-Wise Sales, Ads P&L, Suggested Invoice Cost & MRP Fixation */}
       <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
           <div>
-            <div className="orders-title">Platform-Wise Sales &amp; Margin Comparison</div>
+            <div className="orders-title">Platform-Wise Sales, Ads P&amp;L, Suggested Invoice Cost &amp; MRP Fixation</div>
             <div className="chart-period">
-              GMV, Net Revenue, Sheet Invoice &amp; GEM/Purchase Cost, derived Tonnage &amp; Boxes, and {dashboard.momentumLabel} momentum
+              Splits Blinkit into Blinkit Seller (N.t.h) vs Blinkit Vendor (Gem &amp; Other), deducts Ads spend from P&amp;L, and computes Max Invoice Cost &amp; MRP for +5% post-Ads margin
             </div>
           </div>
         </div>
         <DataTable
-          columns={platformComparisonColumns}
-          rows={dashboard.platformComparison}
+          columns={channelEconomicsColumns}
+          rows={dashboard.channelEconomics}
           pageSize={10}
-          filename="qcommerce_platform_comparison.csv"
-          emptyMessage={loading ? 'Comparing platforms…' : 'No platform metrics for the selected filters.'}
+          filename="qcommerce_platform_ads_pnl_mrp_fixation.csv"
+          emptyMessage={loading ? 'Computing platform Ads P&L & MRP fixation…' : 'No platform metrics for the selected filters.'}
         />
+
+        {dashboard.adsBreakdown?.length > 0 && (
+          <details style={{ marginTop: 14, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#f59e0b' }}>
+              📣 View Ads Spend Breakdown by Campaign Format ({dashboard.adsBreakdown.length} formats · {currency(kpis.adsSpendTotal)} total)
+            </summary>
+            <div style={{ marginTop: 12 }}>
+              <DataTable
+                columns={adsBreakdownColumns}
+                rows={dashboard.adsBreakdown}
+                pageSize={10}
+                filename="qcommerce_ads_format_breakdown.csv"
+                emptyMessage="No Ads records in this date window."
+              />
+            </div>
+          </details>
+        )}
       </section>
 
       {/* City-Wise Sales Trend, Loss-Making Cities, Offer/Discount Burn & Competitor Cost Planner */}

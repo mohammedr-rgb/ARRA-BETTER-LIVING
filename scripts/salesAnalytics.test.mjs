@@ -4,6 +4,8 @@ import {
   autoDetectMapping,
   calculateQCommerceDashboard,
   calculateSalesAnalytics,
+  classifySalesChannel,
+  normalizeAdsSource,
   normalizeAlias,
   normalizeCityName,
   normalizeCompetitorSource,
@@ -212,4 +214,71 @@ test('analyzes loss-making cities with sheet invoice costs, offers, competitor p
   assert.match(chennai.cityRootCause, /VVD undercuts/i)
   assert.match(chennai.citySuggestion, /Invoice Cost/i)
   assert.ok(dashboard.alerts.some(a => a.type === 'Loss-Making Cities'))
+})
+
+test('normalizes monthly & daily Ads sheets, splits Blinkit Seller (N.t.h) vs Vendor, deducts Ads in P&L, and suggests Invoice Cost & MRP fixation', () => {
+  assert.equal(classifySalesChannel('Blinkit', 'N.t.h Extra Virgin Olive Oil 1 ltr'), 'Blinkit Seller')
+  assert.equal(classifySalesChannel('Blinkit', "Gem's Gold Cold Pressed Groundnut Oil 1 ltr"), 'Blinkit Vendor')
+  assert.equal(classifySalesChannel('Swiggy Instamart', "GEM'S GOLD Pouch 1 ltr"), 'Swiggy Instamart')
+
+  const instamartAds = normalizeAdsSource(
+    { id: 'ads-instamart', platform: 'Swiggy Instamart', subChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', granularity: 'month' },
+    [{ Month: 'January-2026', CAMPAIGN_NAME: 'Brand Oil', TOTAL_BUDGET_BURNT: '6200', TOTAL_GMV: '18600', TOTAL_IMPRESSIONS: '10000', TOTAL_CLICKS: '200', TOTAL_CONVERSIONS: '40' }],
+    { month: 'Month', campaignName: 'CAMPAIGN_NAME', spend: 'TOTAL_BUDGET_BURNT', attributedGmv: 'TOTAL_GMV', impressions: 'TOTAL_IMPRESSIONS', clicks: 'TOTAL_CLICKS', conversions: 'TOTAL_CONVERSIONS' },
+  )
+  assert.equal(instamartAds.rows.length, 1)
+  assert.equal(instamartAds.rows[0].month, '2026-01')
+  assert.equal(instamartAds.totalSpend, 6200)
+
+  const sellerListingAds = normalizeAdsSource(
+    { id: 'ads-blinkit-seller-listing', platform: 'Blinkit', subChannel: 'Blinkit Seller', adType: 'PRODUCT_LISTING', granularity: 'day', dateFormat: 'day-first' },
+    [{ Date: '10-01-2026', 'Campaign Name': 'NTH Olive Oil', Impressions: '500', 'Estimated Budget Consumed': '1200', 'Direct Sales': '2000', 'Indirect Sales': '500' }],
+    { date: 'Date', campaignName: 'Campaign Name', impressions: 'Impressions', spend: 'Estimated Budget Consumed', directSales: 'Direct Sales', indirectSales: 'Indirect Sales' },
+  )
+  const vendorListingAds = normalizeAdsSource(
+    { id: 'ads-blinkit-vendor-listing', platform: 'Blinkit', subChannel: 'Blinkit Vendor', adType: 'PRODUCT_LISTING', granularity: 'day', dateFormat: 'day-first' },
+    [{ Date: '10-01-2026', 'Campaign Name': "GEM'S GOLD", Impressions: '800', 'Estimated Budget Consumed': '800', 'Direct Sales': '3000', 'Indirect Sales': '1000' }],
+    { date: 'Date', campaignName: 'Campaign Name', impressions: 'Impressions', spend: 'Estimated Budget Consumed', directSales: 'Direct Sales', indirectSales: 'Indirect Sales' },
+  )
+
+  const dashboard = calculateQCommerceDashboard({
+    from: '2026-01-01',
+    to: '2026-01-31',
+    ads: [...instamartAds.rows, ...sellerListingAds.rows, ...vendorListingAds.rows],
+    parity: [
+      { date: '2026-01-10', city: 'Chennai', productName: "GEM'S GOLD Groundnut Pouch 1 ltr", availability: 'Available', mrp: 290, sellingPrice: 240 },
+    ],
+    sales: [
+      // Blinkit Seller (N.t.h): Net 3000, Inv 2500 -> Pre-Ads +500, minus Seller Ads 1200 -> Post-Ads -700 LOSS!
+      { platform: 'Blinkit', sku: 'Blinkit:NTH1', itemCode: 'NTH1', productName: 'N.t.h Extra Virgin Olive Oil 1 ltr', city: 'Chennai', date: '2026-01-10', units: 10, grossValue: 4000, netSales: 3000, invoiceCost: 2500, offerValue: 200 },
+      // Blinkit Vendor (Gem's): Net 4200, Inv 2800 -> Pre-Ads +1400, minus Vendor Ads 800 -> Post-Ads +600 Profitable
+      { platform: 'Blinkit', sku: 'Blinkit:GEM1', itemCode: 'GEM1', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Chennai', date: '2026-01-10', units: 15, grossValue: 4500, netSales: 4200, invoiceCost: 2800, offerValue: 0 },
+      // Swiggy Instamart: full Jan 2026 overlaps -> 6200 Ads spend
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:101', itemCode: '101', productName: "GEM'S GOLD Groundnut Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-01-10', units: 40, grossValue: 11000, netSales: 9600, invoiceCost: 7000, offerValue: 0 },
+    ],
+  })
+
+  assert.equal(dashboard.kpis.adsSpendTotal, 8200)
+  assert.equal(dashboard.kpis.blinkitSellerAds, 1200)
+  assert.equal(dashboard.kpis.blinkitVendorAds, 800)
+
+  const sellerChan = dashboard.channelEconomics.find(c => c.channel === 'Blinkit Seller')
+  assert.ok(sellerChan)
+  assert.equal(sellerChan.netVsInvoice, 500)
+  assert.equal(sellerChan.netProfitAfterAds, -700)
+  assert.equal(sellerChan.isLossAfterAds, true)
+  // Max Inv Cost / u at +5% post-ads margin: (300 - 120) / 1.05 = 171.42
+  assert.ok(sellerChan.suggestedMaxInvoiceCost < 175)
+  assert.ok(sellerChan.suggestedMrpFixation > 400)
+
+  const vendorChan = dashboard.channelEconomics.find(c => c.channel === 'Blinkit Vendor')
+  assert.ok(vendorChan)
+  assert.equal(vendorChan.netProfitAfterAds, 600)
+  assert.equal(vendorChan.isLossAfterAds, false)
+
+  const nthSku = dashboard.skuActionGrid.find(s => s.sku === 'Blinkit:NTH1')
+  assert.equal(nthSku.salesChannel, 'Blinkit Seller')
+  assert.equal(nthSku.adsSpend, 1200)
+  assert.equal(nthSku.isLoss, true)
+  assert.match(nthSku.lossRootCause, /Ads burn/i)
 })

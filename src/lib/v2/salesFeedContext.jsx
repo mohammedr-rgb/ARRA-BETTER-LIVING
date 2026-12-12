@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  normalizeAdsSource,
   normalizeCompetitorSource,
   normalizeInventorySource,
   normalizeParitySource,
@@ -48,7 +49,7 @@ export function SalesFeedProvider({ children }) {
   }, [])
 
   const sourceData = useMemo(() => {
-    const data = { sales: [], inventory: [], competitors: [], parity: [], consultantRows: [], health: [] }
+    const data = { sales: [], inventory: [], competitors: [], parity: [], ads: [], consultantRows: [], health: [] }
     const options = { aliases: config.platformAliases, skuMaster: config.skuMaster }
 
     for (const source of allSources) {
@@ -58,6 +59,10 @@ export function SalesFeedProvider({ children }) {
       if (source.kind === 'po_working') {
         data.consultantRows = result.rows || []
         data.health.push({ source, ...result, rawCount: data.consultantRows.length, accepted: data.consultantRows.length, latestDate: null })
+      } else if (source.kind === 'ads') {
+        const normalized = normalizeAdsSource(source, result.rows, mapping)
+        data.ads.push(...normalized.rows)
+        data.health.push({ source, ...result, rawCount: result.rows.length, accepted: normalized.rows.length, latestDate: normalized.latestPeriod })
       } else if (source.kind === 'competitor') {
         const normalized = normalizeCompetitorSource(source, result.rows, mapping)
         data.competitors.push(...normalized.rows)

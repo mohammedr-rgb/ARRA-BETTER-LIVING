@@ -241,6 +241,105 @@ export function normalizeParitySource(source, rows, mapping = source?.mapping ||
   return { rows: accepted, latestDate }
 }
 
+const MONTH_NAME_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+}
+
+export function classifySalesChannel(platform, productName = '', brand = '') {
+  if (platform === 'Blinkit') {
+    return /\bn\.?\s*t\.?\s*h\b/i.test(`${productName || ''} ${brand || ''}`)
+      ? 'Blinkit Seller'
+      : 'Blinkit Vendor'
+  }
+  return platform || 'Other'
+}
+
+export function parseAdsMonth(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  const ym = text.match(/^(\d{4})[-/](\d{1,2})/)
+  if (ym) {
+    const m = Number(ym[2])
+    return m >= 1 && m <= 12 ? `${ym[1]}-${String(m).padStart(2, '0')}` : null
+  }
+  const named = text.match(/^([a-z]{3,9})[-\s,/]+(\d{2,4})$/i)
+  if (!named) return null
+  const m = MONTH_NAME_MAP[named[1].toLowerCase()]
+  if (!m) return null
+  const y = Number(named[2]) < 100 ? 2000 + Number(named[2]) : Number(named[2])
+  return `${y}-${String(m).padStart(2, '0')}`
+}
+
+export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}) {
+  const accepted = []
+  let totalSpend = 0
+  let latestPeriod = ''
+  for (const raw of rows || []) {
+    if (!rowHasContent(raw) || isTotalRow(raw, mapping)) continue
+    let date = null
+    let month = null
+    if (source?.granularity === 'day' || (mapping.date && !mapping.month)) {
+      date = salesDate(raw[mapping.date || 'Date'], source?.dateFormat || 'day-first')
+      if (!date) continue
+      month = date.slice(0, 7)
+    } else {
+      month = parseAdsMonth(raw[mapping.month || 'Month'])
+      if (!month) continue
+    }
+    const spend = salesNumber(raw[mapping.spend])
+      ?? (mapping.spendFallback ? salesNumber(raw[mapping.spendFallback]) : null)
+      ?? 0
+    const directSales = mapping.directSales ? (salesNumber(raw[mapping.directSales]) ?? 0) : 0
+    const indirectSales = mapping.indirectSales ? (salesNumber(raw[mapping.indirectSales]) ?? 0) : 0
+    const attributedGmv = mapping.attributedGmv ? (salesNumber(raw[mapping.attributedGmv]) ?? 0) : 0
+    const attributedSales = attributedGmv > 0 ? attributedGmv : (directSales + indirectSales)
+    const impressions = mapping.impressions ? (salesNumber(raw[mapping.impressions]) ?? 0) : 0
+    const clicks = mapping.clicks ? (salesNumber(raw[mapping.clicks]) ?? 0) : 0
+    const directUnits = mapping.directUnits ? (salesNumber(raw[mapping.directUnits]) ?? 0) : 0
+    const indirectUnits = mapping.indirectUnits ? (salesNumber(raw[mapping.indirectUnits]) ?? 0) : 0
+    const convField = mapping.conversions ? (salesNumber(raw[mapping.conversions]) ?? 0) : 0
+    const conversions = convField || (directUnits + indirectUnits)
+
+    if (spend === 0 && attributedSales === 0 && clicks === 0 && impressions === 0) continue
+
+    const platform = source?.platform || 'Unknown'
+    const salesChannel = source?.subChannel || platform
+    const adType = source?.adType || 'ALL'
+    const period = date || month
+    if (period > latestPeriod) latestPeriod = period
+    totalSpend += spend
+
+    accepted.push({
+      platform,
+      salesChannel,
+      adType,
+      campaignId: String(raw[mapping.campaignId] ?? '').trim(),
+      campaignName: String(raw[mapping.campaignName] ?? '').trim(),
+      brand: String(raw[mapping.brand] ?? '').trim(),
+      granularity: date ? 'day' : 'month',
+      date,
+      month,
+      spend,
+      attributedSales,
+      impressions,
+      clicks,
+      conversions,
+    })
+  }
+  return { rows: accepted, latestPeriod: latestPeriod || null, totalSpend }
+}
+
 export function autoDetectMapping(headers) {
   const candidates = {
     productCode: ['asin', 'item code', 'sku', 'item id', 'skucode'],
@@ -392,11 +491,26 @@ function summarizeSalesSlice(rows) {
   }
 }
 
+function monthOverlapWeight(month, effectiveFrom, effectiveTo) {
+  if (!month) return 0
+  if (!effectiveFrom && !effectiveTo) return 1
+  const [y, m] = month.split('-').map(Number)
+  if (!y || !m) return 0
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const mStart = `${month}-01`
+  const mEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`
+  const start = effectiveFrom && effectiveFrom > mStart ? effectiveFrom : mStart
+  const end = effectiveTo && effectiveTo < mEnd ? effectiveTo : mEnd
+  if (start > end) return 0
+  return daysBetweenInclusive(start, end) / daysInMonth
+}
+
 export function calculateQCommerceDashboard({
   sales = [],
   inventory = [],
   competitors = [],
   parity = [],
+  ads = [],
   masterPoRows = [],
   aliases = {},
   from = '',
@@ -544,6 +658,7 @@ export function calculateQCommerceDashboard({
   // Zone 2, 3, 4 & Sheet Economics aggregation
   const dailyMap = new Map()
   const platformMap = new Map()
+  const channelMap = new Map()
   const cityMap = new Map()
   const clusterMap = new Map()
   const skuMap = new Map()
@@ -565,6 +680,7 @@ export function calculateQCommerceDashboard({
     const offer = row.offerValue != null ? row.offerValue : (row.invoiceValue != null ? Math.max(0, gross - row.invoiceValue) : 0)
 
     const econ = resolveSaleSheetEconomics(row)
+    const salesChannel = classifySalesChannel(row.platform, row.productName)
     const rowInvCost = econ.invoiceCostTotal ?? 0
     const rowPurchCost = econ.purchaseCostTotal ?? 0
     const rowGemCost = econ.gemCostTotal ?? 0
@@ -659,6 +775,39 @@ export function calculateQCommerceDashboard({
     pAgg.boxes += econ.derivedBoxes
     if (row.city) pAgg.cities.add(row.city)
 
+    // Channel bucket (splits Blinkit into Blinkit Seller [N.t.h] vs Blinkit Vendor [Other])
+    let chAgg = channelMap.get(salesChannel)
+    if (!chAgg) {
+      chAgg = {
+        channel: salesChannel,
+        platform: row.platform,
+        productScope: salesChannel === 'Blinkit Seller' ? 'N.t.h Products' : salesChannel === 'Blinkit Vendor' ? 'Gem & Other Products' : 'All Products',
+        grossSales: 0,
+        netRevenue: 0,
+        offerTotal: 0,
+        invoiceCostTotal: 0,
+        hasInvoiceCost: false,
+        purchaseCostTotal: 0,
+        unitsSold: 0,
+        orders: 0,
+        tonnageKg: 0,
+        boxes: 0,
+      }
+      channelMap.set(salesChannel, chAgg)
+    }
+    chAgg.grossSales += gross
+    chAgg.netRevenue += net
+    chAgg.offerTotal += offer
+    if (econ.invoiceCostTotal != null) {
+      chAgg.invoiceCostTotal += rowInvCost
+      chAgg.hasInvoiceCost = true
+    }
+    if (econ.purchaseCostTotal != null) chAgg.purchaseCostTotal += rowPurchCost
+    chAgg.unitsSold += units
+    chAgg.orders += orders
+    chAgg.tonnageKg += econ.derivedTonnageKg
+    chAgg.boxes += econ.derivedBoxes
+
     // City bucket
     const cityKey = row.city || 'Unspecified'
     let cAgg = cityMap.get(cityKey)
@@ -735,6 +884,7 @@ export function calculateQCommerceDashboard({
         productName: row.productName,
         canonicalName: econ.canonicalName,
         signature: econ.signature,
+        salesChannel,
         category: row.category,
         unitsSold: 0,
         grossSales: 0,
@@ -791,6 +941,7 @@ export function calculateQCommerceDashboard({
         productName: inv.productName,
         canonicalName: inv.productName,
         signature: '',
+        salesChannel: classifySalesChannel(inv.platform, inv.productName),
         category: '',
         unitsSold: 0,
         grossSales: 0,
@@ -819,9 +970,180 @@ export function calculateQCommerceDashboard({
     ? ((weekendAvgNet - weekdayAvgNet) / weekdayAvgNet) * 100
     : null
 
+  // Aggregate Ads spend across active window, platforms & Blinkit Seller (N.t.h) vs Blinkit Vendor (Other)
+  const adsByPlatform = new Map()
+  const adsByChannel = new Map()
+  const adsTypeMap = new Map()
+  let adsSpendTotal = 0
+  let adsAttributedSales = 0
+
+  for (const ad of ads || []) {
+    if (platform !== 'All' && ad.platform !== platform) continue
+    const weight = ad.granularity === 'day'
+      ? ((!effectiveFrom || ad.date >= effectiveFrom) && (!effectiveTo || ad.date <= effectiveTo) ? 1 : 0)
+      : monthOverlapWeight(ad.month, effectiveFrom, effectiveTo)
+    if (weight <= 0) continue
+
+    const spend = ad.spend * weight
+    const attrSales = (ad.attributedSales || 0) * weight
+    const imps = (ad.impressions || 0) * weight
+    const clicks = (ad.clicks || 0) * weight
+    const convs = (ad.conversions || 0) * weight
+    adsSpendTotal += spend
+    adsAttributedSales += attrSales
+
+    const pAd = adsByPlatform.get(ad.platform) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0 }
+    pAd.spend += spend
+    pAd.attributedSales += attrSales
+    pAd.impressions += imps
+    pAd.clicks += clicks
+    adsByPlatform.set(ad.platform, pAd)
+
+    const chAd = adsByChannel.get(ad.salesChannel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0 }
+    chAd.spend += spend
+    chAd.attributedSales += attrSales
+    chAd.impressions += imps
+    chAd.clicks += clicks
+    adsByChannel.set(ad.salesChannel, chAd)
+
+    const tKey = `${ad.salesChannel}|${ad.adType}`
+    const tAgg = adsTypeMap.get(tKey) || {
+      channel: ad.salesChannel,
+      platform: ad.platform,
+      adType: ad.adType,
+      spend: 0,
+      attributedSales: 0,
+      impressions: 0,
+      clicks: 0,
+      conversions: 0,
+      campaignCount: 0,
+    }
+    tAgg.spend += spend
+    tAgg.attributedSales += attrSales
+    tAgg.impressions += imps
+    tAgg.clicks += clicks
+    tAgg.conversions += convs
+    tAgg.campaignCount++
+    adsTypeMap.set(tKey, tAgg)
+  }
+
+  // Ensure ads-only channels still appear in channel economics if sales rows are missing for that window
+  for (const [channel, chAd] of adsByChannel.entries()) {
+    if (!channelMap.has(channel) && chAd.spend > 0) {
+      channelMap.set(channel, {
+        channel,
+        platform: channel.startsWith('Blinkit') ? 'Blinkit' : channel,
+        productScope: channel === 'Blinkit Seller' ? 'N.t.h Products' : channel === 'Blinkit Vendor' ? 'Gem & Other Products' : 'All Products',
+        grossSales: 0,
+        netRevenue: 0,
+        offerTotal: 0,
+        invoiceCostTotal: 0,
+        hasInvoiceCost: false,
+        purchaseCostTotal: 0,
+        unitsSold: 0,
+        orders: 0,
+        tonnageKg: 0,
+        boxes: 0,
+      })
+    }
+  }
+
+  // Average MRP per platform/channel from skuMap + parity/PO specs for MRP Fixation
+  const channelMrpTotals = new Map()
+  const platformMrpTotals = new Map()
+  for (const row of skuMap.values()) {
+    const sig = row.signature || buildCanonicalProductSignature(row.productName).signature
+    const spec = poLookup.specsBySig.get(sig)
+    const mrp = row.poMrp || mrpBySig.get(sig) || spec?.mrp || null
+    if (!(mrp > 0) || !(row.unitsSold > 0)) continue
+    const chKey = row.salesChannel || classifySalesChannel(row.platform, row.productName)
+    const chM = channelMrpTotals.get(chKey) || { mrpVal: 0, units: 0 }
+    chM.mrpVal += mrp * row.unitsSold
+    chM.units += row.unitsSold
+    channelMrpTotals.set(chKey, chM)
+
+    const pM = platformMrpTotals.get(row.platform) || { mrpVal: 0, units: 0 }
+    pM.mrpVal += mrp * row.unitsSold
+    pM.units += row.unitsSold
+    platformMrpTotals.set(row.platform, pM)
+  }
+
+  const channelEconomics = [...channelMap.values()].map(ch => {
+    const ad = adsByChannel.get(ch.channel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0 }
+    const adsSpend = ad.spend
+    const netVsInvoice = ch.hasInvoiceCost ? ch.netRevenue - ch.invoiceCostTotal : null
+    const netVsInvoicePct = ch.hasInvoiceCost && ch.invoiceCostTotal > 0 ? (netVsInvoice / ch.invoiceCostTotal) * 100 : null
+    const netProfitAfterAds = ch.hasInvoiceCost ? (ch.netRevenue - ch.invoiceCostTotal - adsSpend) : (adsSpend > 0 ? ch.netRevenue - adsSpend : null)
+    const totalOutflow = (ch.hasInvoiceCost ? ch.invoiceCostTotal : 0) + adsSpend
+    const netProfitAfterAdsPct = netProfitAfterAds != null && totalOutflow > 0 ? (netProfitAfterAds / totalOutflow) * 100 : null
+    const mrpStat = channelMrpTotals.get(ch.channel)
+    const avgMrp = mrpStat?.units > 0 ? mrpStat.mrpVal / mrpStat.units : null
+    const diag = diagnoseLossAndFix({
+      unitsSold: ch.unitsSold,
+      grossSales: ch.grossSales,
+      netRevenue: ch.netRevenue,
+      invoiceCostTotal: ch.hasInvoiceCost ? ch.invoiceCostTotal : null,
+      adsCostTotal: adsSpend,
+      offerTotal: ch.offerTotal,
+      poMrp: avgMrp,
+    })
+    return {
+      ...ch,
+      adsSpend,
+      attributedSales: ad.attributedSales,
+      adsRoas: adsSpend > 0 ? (ad.attributedSales > 0 ? ad.attributedSales / adsSpend : ch.netRevenue / adsSpend) : null,
+      adsPctOfNet: ch.netRevenue > 0 ? (adsSpend / ch.netRevenue) * 100 : null,
+      adsPerUnit: ch.unitsSold > 0 ? adsSpend / ch.unitsSold : null,
+      currentInvCostPerUnit: ch.hasInvoiceCost && ch.unitsSold > 0 ? ch.invoiceCostTotal / ch.unitsSold : null,
+      avgGmvPerUnit: ch.unitsSold > 0 ? ch.grossSales / ch.unitsSold : null,
+      avgNetPerUnit: ch.unitsSold > 0 ? ch.netRevenue / ch.unitsSold : null,
+      avgMrp,
+      netVsInvoice,
+      netVsInvoicePct,
+      netProfitAfterAds,
+      netProfitAfterAdsPct,
+      suggestedMaxInvoiceCost: diag.suggestedMaxInvoiceCost,
+      costReductionNeeded: diag.costReductionNeeded,
+      suggestedSellingPrice: diag.suggestedSellingPrice,
+      suggestedMrpFixation: diag.suggestedMrpFixation,
+      mrpIncreaseNeeded: diag.mrpIncreaseNeeded,
+      isLossAfterAds: diag.isLossAfterAds,
+    }
+  }).sort((a, b) => b.netRevenue - a.netRevenue || b.adsSpend - a.adsSpend)
+
+  const adsBreakdown = [...adsTypeMap.values()].map(row => ({
+    ...row,
+    roas: row.spend > 0 ? row.attributedSales / row.spend : null,
+    ctr: row.impressions > 0 ? (row.clicks / row.impressions) * 100 : null,
+  })).sort((a, b) => b.spend - a.spend)
+
+  // Allocate each channel's ads spend proportionally to its SKUs so SKU-level P&L and fixes account for Ads
+  const channelRevenueWeights = new Map()
+  for (const row of skuMap.values()) {
+    const chKey = row.salesChannel || classifySalesChannel(row.platform, row.productName)
+    const w = row.netRevenue > 0 ? row.netRevenue : (row.grossSales > 0 ? row.grossSales : row.unitsSold)
+    channelRevenueWeights.set(chKey, (channelRevenueWeights.get(chKey) || 0) + w)
+  }
+
   const platformComparison = [...platformMap.values()].map(p => {
+    const ad = adsByPlatform.get(p.platform) || { spend: 0, attributedSales: 0 }
+    const adsSpend = ad.spend
     const netVsInvoice = p.hasInvoiceCost ? p.netRevenue - p.invoiceCostTotal : null
     const netVsInvoicePct = p.hasInvoiceCost && p.invoiceCostTotal > 0 ? (netVsInvoice / p.invoiceCostTotal) * 100 : null
+    const netProfitAfterAds = p.hasInvoiceCost ? (p.netRevenue - p.invoiceCostTotal - adsSpend) : null
+    const netProfitAfterAdsPct = p.hasInvoiceCost && (p.invoiceCostTotal + adsSpend) > 0
+      ? (netProfitAfterAds / (p.invoiceCostTotal + adsSpend)) * 100
+      : null
+    const pMrpStat = platformMrpTotals.get(p.platform)
+    const avgMrp = pMrpStat?.units > 0 ? pMrpStat.mrpVal / pMrpStat.units : null
+    const diag = diagnoseLossAndFix({
+      unitsSold: p.unitsSold,
+      grossSales: p.grossSales,
+      netRevenue: p.netRevenue,
+      invoiceCostTotal: p.hasInvoiceCost ? p.invoiceCostTotal : null,
+      adsCostTotal: adsSpend,
+      poMrp: avgMrp,
+    })
     const curM = momentumCurByPlat.get(p.platform) ?? 0
     const prevM = momentumPrevByPlat.get(p.platform) ?? 0
     const growthPct = momentumPrevRows.length > 0 && prevM > 0 ? pctDelta(curM, prevM) : null
@@ -829,8 +1151,17 @@ export function calculateQCommerceDashboard({
       ...p,
       cityCount: p.cities.size,
       aov: p.orders > 0 ? p.grossSales / p.orders : null,
+      adsSpend,
+      adsRoas: adsSpend > 0 ? (ad.attributedSales > 0 ? ad.attributedSales / adsSpend : p.netRevenue / adsSpend) : null,
       netVsInvoice,
       netVsInvoicePct,
+      netProfitAfterAds,
+      netProfitAfterAdsPct,
+      currentInvCostPerUnit: p.hasInvoiceCost && p.unitsSold > 0 ? p.invoiceCostTotal / p.unitsSold : null,
+      suggestedMaxInvoiceCost: diag.suggestedMaxInvoiceCost,
+      avgMrp,
+      suggestedSellingPrice: diag.suggestedSellingPrice,
+      suggestedMrpFixation: diag.suggestedMrpFixation,
       growthPct,
     }
   }).sort((a, b) => b.netRevenue - a.netRevenue)
@@ -901,12 +1232,19 @@ export function calculateQCommerceDashboard({
     else if (effectiveDoi != null && effectiveDoi > 45) stockStatus = 'Overstock (>45d)'
     else if (currentStock != null) stockStatus = 'Healthy'
 
+    const chKey = row.salesChannel || classifySalesChannel(row.platform, row.productName)
+    const chAd = adsByChannel.get(chKey)
+    const chWeightTotal = channelRevenueWeights.get(chKey) || 0
+    const skuWeight = row.netRevenue > 0 ? row.netRevenue : (row.grossSales > 0 ? row.grossSales : row.unitsSold)
+    const skuAdsSpend = chAd?.spend > 0 && chWeightTotal > 0 ? (chAd.spend * (skuWeight / chWeightTotal)) : 0
+
     const hasInvoiceCost = row.invoiceCostUnits > 0
     const diagnosis = diagnoseLossAndFix({
       unitsSold: row.unitsSold,
       grossSales: row.grossSales,
       netRevenue: row.netRevenue,
       invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
+      adsCostTotal: skuAdsSpend,
       offerTotal: row.offerTotal,
       poMrp: effectivePoMrp,
     })
@@ -917,6 +1255,7 @@ export function calculateQCommerceDashboard({
 
     return {
       ...row,
+      salesChannel: chKey,
       poMrp: effectivePoMrp,
       asp: row.unitsSold > 0 ? row.netRevenue / row.unitsSold : null,
       gmvPerUnit: row.unitsSold > 0 ? row.grossSales / row.unitsSold : null,
@@ -927,6 +1266,8 @@ export function calculateQCommerceDashboard({
       invoiceCostTotal: hasInvoiceCost ? row.invoiceCostTotal : null,
       purchaseCostTotal: row.purchaseCostUnits > 0 ? row.purchaseCostTotal : null,
       gemCostTotal: row.gemCostUnits > 0 ? row.gemCostTotal : null,
+      adsSpend: skuAdsSpend,
+      adsPerUnit: row.unitsSold > 0 ? skuAdsSpend / row.unitsSold : null,
       netVsPurchase: row.purchaseCostUnits > 0 ? row.netRevenue - row.purchaseCostTotal : null,
       ...diagnosis,
       dailyRunRate,
@@ -943,10 +1284,14 @@ export function calculateQCommerceDashboard({
     }
   }).sort((a, b) => b.unitsSold - a.unitsSold || b.netRevenue - a.netRevenue)
 
-  const lossSkus = skuActionGrid.filter(s => s.isLoss).sort((a, b) => a.netVsInvoice - b.netVsInvoice)
-  const totalLossAmount = lossSkus.reduce((s, r) => s + Math.abs(r.netVsInvoice), 0)
+  const lossSkus = skuActionGrid.filter(s => s.isLoss).sort((a, b) => (a.netVsInvoiceAfterAds ?? a.netVsInvoice) - (b.netVsInvoiceAfterAds ?? b.netVsInvoice))
+  const totalLossAmount = lossSkus.reduce((s, r) => s + Math.abs(r.netVsInvoiceAfterAds ?? r.netVsInvoice), 0)
   const netVsInvoice = invoiceCostUnits > 0 ? currentSummary.netRevenue - totalInvoiceCost : null
   const netVsInvoicePct = totalInvoiceCost > 0 ? (netVsInvoice / totalInvoiceCost) * 100 : null
+  const netVsInvoiceAfterAds = invoiceCostUnits > 0 ? currentSummary.netRevenue - totalInvoiceCost - adsSpendTotal : null
+  const netVsInvoiceAfterAdsPct = invoiceCostUnits > 0 && (totalInvoiceCost + adsSpendTotal) > 0
+    ? (netVsInvoiceAfterAds / (totalInvoiceCost + adsSpendTotal)) * 100
+    : null
 
   const alerts = []
   for (const p of platformComparison) {
@@ -1012,8 +1357,16 @@ export function calculateQCommerceDashboard({
     invoiceCostTotal: invoiceCostUnits > 0 ? totalInvoiceCost : null,
     purchaseCostTotal: purchaseCostUnits > 0 ? totalPurchaseCost : null,
     gemCostTotal: gemCostUnits > 0 ? totalGemCost : null,
+    adsSpendTotal,
+    adsAttributedSales,
+    adsRoas: adsSpendTotal > 0 ? (adsAttributedSales > 0 ? adsAttributedSales / adsSpendTotal : currentSummary.netRevenue / adsSpendTotal) : null,
+    adsPctOfNet: currentSummary.netRevenue > 0 ? (adsSpendTotal / currentSummary.netRevenue) * 100 : null,
+    blinkitSellerAds: adsByChannel.get('Blinkit Seller')?.spend || 0,
+    blinkitVendorAds: adsByChannel.get('Blinkit Vendor')?.spend || 0,
     netVsInvoice,
     netVsInvoicePct,
+    netVsInvoiceAfterAds,
+    netVsInvoiceAfterAdsPct,
     netVsPurchase: purchaseCostUnits > 0 ? currentSummary.netRevenue - totalPurchaseCost : null,
     gmvVsInvoice: invoiceCostUnits > 0 ? currentSummary.grossSales - totalInvoiceCost : null,
     totalTonnageKg,
@@ -1066,6 +1419,8 @@ export function calculateQCommerceDashboard({
     kpis,
     alerts,
     platformComparison,
+    channelEconomics,
+    adsBreakdown,
     dailyTrend,
     weekendAvgNet,
     weekdayAvgNet,
