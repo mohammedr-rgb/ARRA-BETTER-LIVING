@@ -543,6 +543,34 @@ export function recommendTransporter({
   }
 }
 
+export function classifyDispatchBucket(status = '') {
+  const s = String(status ?? '').trim().toLowerCase()
+  if (/pending/.test(s)) return 'pending_dispatch'
+  if (/in[-\s]*transit/.test(s)) return 'in_transit'
+  if (/delivered/.test(s)) return 'delivered'
+  if (/rto|cancel|no\s*dispatch|no\s*stock|skipped|short/.test(s)) return 'exception'
+  return 'unmatched'
+}
+
+function classifyRcaCategory(s) {
+  if (s.operatingZone === 'Coimbatore (Own Fleet)' && !s.isOptimalCarrier) {
+    return 'Coimbatore External Freight (Use Own Vehicle)'
+  }
+  if (!s.isOptimalCarrier && /not eligible/i.test(s.recommendationReason || '')) {
+    return 'Zone Eligibility Mismatch'
+  }
+  if (classifyDispatchBucket(s.poStatus) === 'exception') {
+    return 'Delivery Exception (RTO / Cancelled / No Stock)'
+  }
+  if (s.slaMet === false) {
+    return 'Appointment SLA Breach'
+  }
+  if (!s.isOptimalCarrier && (s.potentialSavingsRs || 0) > 25) {
+    return 'Excess Freight Rate / Slower Carrier'
+  }
+  return 'Optimal Execution'
+}
+
 export function buildLogisticsAnalytics({
   logisticsLines = [],
   masterPoRows = [],
@@ -641,6 +669,7 @@ export function buildLogisticsAnalytics({
       rejectedQty: poMaster?.rejectedQty || 0,
       deliveredQty: poMaster?.deliveredQty || 0,
       poMatched: Boolean(poMaster),
+      dispatchBucket: classifyDispatchBucket(poMaster?.status || 'Unmatched PO'),
     })
   }
 
@@ -661,7 +690,7 @@ export function buildLogisticsAnalytics({
       remarks: s.poRemarks,
       benchmarks,
     })
-    return {
+    const enriched = {
       ...s,
       operatingZone: rec?.operatingZone || 'Pan-India',
       recommendedCarrier: rec?.recommendedCarrier || s.courier,
@@ -674,9 +703,11 @@ export function buildLogisticsAnalytics({
       recommendationReason: rec?.reason || '—',
       isOptimalCarrier: rec ? rec.sameAsCurrent : true,
     }
+    enriched.rcaCategory = classifyRcaCategory(enriched)
+    return enriched
   }).sort((a, b) => (b.invoiceDateIso || '').localeCompare(a.invoiceDateIso || '') || b.logisticsAmount - a.logisticsAmount)
 
-  // Open / Active PO Transporter Advisor for Master POs not yet in Logistics Cost
+  // Open / Pending & In-Transit PO Transporter Advisor for Master POs not yet in Logistics Cost
   const shippedPoSet = new Set(shipments.map(s => s.poNumber?.toUpperCase()).filter(Boolean))
   const openPoRecommendations = []
   for (const po of poMap.values()) {
@@ -693,12 +724,16 @@ export function buildLogisticsAnalytics({
       remarks: po.remarks,
       benchmarks,
     })
+    const poMonth = (po.invoiceIso || po.appointmentIso || po.releasedIso || '').slice(0, 7) || ''
     openPoRecommendations.push({
       poNumber: po.poNumber,
       platform: po.platform,
       city: po.city,
       hubName: po.hubName,
       status: po.status,
+      dispatchBucket: classifyDispatchBucket(po.status),
+      poMonth,
+      releasedIso: po.releasedIso,
       appointmentIso: po.appointmentIso,
       expiryIso: po.expiryIso,
       poQty: po.poQty,
@@ -715,35 +750,81 @@ export function buildLogisticsAnalytics({
       recommendationReason: rec?.reason || 'Insufficient lane history',
     })
   }
-  openPoRecommendations.sort((a, b) => (a.appointmentIso || '9999').localeCompare(b.appointmentIso || '9999'))
+  openPoRecommendations.sort((a, b) => (a.appointmentIso || a.releasedIso || '9999').localeCompare(b.appointmentIso || b.releasedIso || '9999'))
 
-  // Integrate Sales & Ads by platform
+  const pendingDispatchPos = openPoRecommendations.filter(p => p.dispatchBucket === 'pending_dispatch')
+  const inTransitUnbilledPos = openPoRecommendations.filter(p => p.dispatchBucket !== 'pending_dispatch')
+
+  // Integrate Sales & Ads by platform AND by month|platform so full-tab month filtering works end-to-end
   const salesByPlat = new Map()
+  const salesByMonthPlat = new Map()
   for (const row of salesRows || []) {
     const plat = row.platform || 'Unknown'
-    const s = salesByPlat.get(plat) || { grossSales: 0, netRevenue: 0, sheetInvoiceCost: 0 }
-    s.grossSales += row.grossValue ?? row.netSales ?? 0
-    s.netRevenue += row.netSales ?? 0
+    const month = row.month || (row.date ? String(row.date).slice(0, 7) : '')
     const econ = resolveSaleSheetEconomics(row)
-    if (econ.invoiceCostTotal != null) s.sheetInvoiceCost += econ.invoiceCostTotal
+    const gross = row.grossValue ?? row.netSales ?? 0
+    const net = row.netSales ?? 0
+    const invCost = econ.invoiceCostTotal ?? 0
+
+    const s = salesByPlat.get(plat) || { grossSales: 0, netRevenue: 0, sheetInvoiceCost: 0 }
+    s.grossSales += gross
+    s.netRevenue += net
+    s.sheetInvoiceCost += invCost
     salesByPlat.set(plat, s)
+
+    if (month) {
+      const mKey = `${month}|${plat}`
+      const ms = salesByMonthPlat.get(mKey) || { grossSales: 0, netRevenue: 0, sheetInvoiceCost: 0 }
+      ms.grossSales += gross
+      ms.netRevenue += net
+      ms.sheetInvoiceCost += invCost
+      salesByMonthPlat.set(mKey, ms)
+    }
   }
+
   const adsByPlat = new Map()
+  const adsByMonthPlat = new Map()
   for (const ad of adsRows || []) {
     const plat = ad.platform || 'Unknown'
-    adsByPlat.set(plat, (adsByPlat.get(plat) || 0) + (ad.spend || 0))
+    const month = ad.month || (ad.date ? String(ad.date).slice(0, 7) : '')
+    const spend = ad.spend || 0
+    adsByPlat.set(plat, (adsByPlat.get(plat) || 0) + spend)
+    if (month) {
+      const mKey = `${month}|${plat}`
+      adsByMonthPlat.set(mKey, (adsByMonthPlat.get(mKey) || 0) + spend)
+    }
   }
+
+  const trendsAndForecast = computeMonthlyTrendsAndForecast({
+    shipments,
+    pendingPos: pendingDispatchPos,
+    salesByMonthPlat,
+    adsByMonthPlat,
+  })
 
   return {
     shipments,
     openPoRecommendations,
+    pendingDispatchPos,
+    inTransitUnbilledPos,
     benchmarks,
     salesByPlat,
+    salesByMonthPlat,
     adsByPlat,
+    adsByMonthPlat,
+    trendsAndForecast,
   }
 }
 
-export function summarizeLogisticsSlice({ shipments = [], salesByPlat = new Map(), adsByPlat = new Map(), benchmarks }) {
+export function summarizeLogisticsSlice({
+  shipments = [],
+  salesByPlat = new Map(),
+  adsByPlat = new Map(),
+  salesByMonthPlat,
+  adsByMonthPlat,
+  selectedMonth = 'All',
+  benchmarks,
+}) {
   let totalShipments = 0
   let totalTonnage = 0
   let totalCost = 0
@@ -830,10 +911,15 @@ export function summarizeLogisticsSlice({ shipments = [], salesByPlat = new Map(
 
   const carriers = [...carrierMap.values()].map(finalizeBucket).sort((a, b) => b.cost - a.cost)
   const destinations = [...destMap.values()].map(finalizeBucket).sort((a, b) => b.cost - a.cost)
+  const useMonthSlice = Boolean(selectedMonth && selectedMonth !== 'All' && salesByMonthPlat && adsByMonthPlat)
   const platforms = [...platformMap.values()].map(p => {
     const base = finalizeBucket(p)
-    const sale = salesByPlat.get(p.platform) || { grossSales: 0, netRevenue: 0, sheetInvoiceCost: 0 }
-    const adsSpend = adsByPlat.get(p.platform) || 0
+    const sale = (useMonthSlice
+      ? salesByMonthPlat.get(`${selectedMonth}|${p.platform}`)
+      : salesByPlat.get(p.platform)) || { grossSales: 0, netRevenue: 0, sheetInvoiceCost: 0 }
+    const adsSpend = (useMonthSlice
+      ? adsByMonthPlat.get(`${selectedMonth}|${p.platform}`)
+      : adsByPlat.get(p.platform)) || 0
     const netAfterAll = sale.sheetInvoiceCost > 0
       ? sale.netRevenue - sale.sheetInvoiceCost - adsSpend - base.cost
       : null
@@ -881,5 +967,363 @@ export function summarizeLogisticsSlice({ shipments = [], salesByPlat = new Map(
     carriers,
     destinations,
     platforms,
+  }
+}
+
+function nextMonthIso(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ''
+  const [y, m] = ym.split('-').map(Number)
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v))
+}
+
+function buildDimensionMomForecast({
+  shipments = [],
+  pendingPos = [],
+  months = [],
+  completedMonths = [],
+  latestMonth = null,
+  isPartialMtd = false,
+  getShipKey,
+  getPendingKey,
+  labelKey = 'name',
+}) {
+  const bucketMap = new Map()
+  const touch = (key) => {
+    if (!bucketMap.has(key)) {
+      bucketMap.set(key, {
+        [labelKey]: key,
+        byMonth: new Map(),
+        pendingPos: 0,
+        pendingWeightKg: 0,
+        pendingEstCost: 0,
+      })
+    }
+    return bucketMap.get(key)
+  }
+
+  for (const s of shipments) {
+    if (!s.month) continue
+    const key = getShipKey(s) || 'Unknown'
+    const entry = touch(key)
+    const m = entry.byMonth.get(s.month) || {
+      month: s.month,
+      cost: 0,
+      weightKg: 0,
+      boxes: 0,
+      shipments: 0,
+      transitSum: 0,
+      transitCount: 0,
+      potentialSavings: 0,
+    }
+    m.cost += s.logisticsAmount || 0
+    m.weightKg += s.weightKg || 0
+    m.boxes += s.boxes || 0
+    m.shipments++
+    m.potentialSavings += s.potentialSavingsRs || 0
+    if (s.transitDays != null) {
+      m.transitSum += s.transitDays
+      m.transitCount++
+    }
+    entry.byMonth.set(s.month, m)
+  }
+
+  for (const po of pendingPos) {
+    const key = getPendingKey(po) || 'Unknown'
+    const entry = touch(key)
+    entry.pendingPos++
+    entry.pendingWeightKg += po.tonnageKg || 0
+    entry.pendingEstCost += po.estFreightCost ?? 0
+  }
+
+  const lastFullMonth = completedMonths[completedMonths.length - 1] || null
+  const prevFullMonth = completedMonths[completedMonths.length - 2] || null
+
+  return [...bucketMap.values()].map(entry => {
+    let totalCost = 0
+    let totalWeight = 0
+    let totalShipments = 0
+    let totalSavings = 0
+    let transitSum = 0
+    let transitCount = 0
+    const monthly = {}
+
+    for (const ym of months) {
+      const m = entry.byMonth.get(ym)
+      if (!m) {
+        monthly[ym] = { month: ym, cost: 0, weightKg: 0, shipments: 0, avgRate: null, avgTransitDays: null }
+        continue
+      }
+      totalCost += m.cost
+      totalWeight += m.weightKg
+      totalShipments += m.shipments
+      totalSavings += m.potentialSavings
+      transitSum += m.transitSum
+      transitCount += m.transitCount
+      monthly[ym] = {
+        month: ym,
+        cost: m.cost,
+        weightKg: m.weightKg,
+        shipments: m.shipments,
+        avgRate: m.weightKg > 0 ? m.cost / m.weightKg : null,
+        avgTransitDays: m.transitCount > 0 ? m.transitSum / m.transitCount : null,
+      }
+    }
+
+    const lastFull = lastFullMonth ? (monthly[lastFullMonth]?.cost || 0) : 0
+    const prevFull = prevFullMonth ? (monthly[prevFullMonth]?.cost || 0) : 0
+    const mtdCost = isPartialMtd && latestMonth ? (monthly[latestMonth]?.cost || 0) : 0
+    const momCostPct = prevFull > 0 ? ((lastFull - prevFull) / prevFull) * 100 : null
+
+    const recentCosts = completedMonths.slice(-3).map(ym => monthly[ym]?.cost || 0)
+    const weights = [0.15, 0.30, 0.55].slice(-recentCosts.length)
+    const wSum = weights.reduce((a, b) => a + b, 0) || 1
+    const weightedAvgCost = recentCosts.reduce((sum, c, idx) => sum + c * weights[idx], 0) / wSum
+
+    // Damped MoM momentum anchored to last completed month (clamped [-25%, +25%] so single peaks stay realistic)
+    const dampedGrowth = prevFull > 0 ? clamp(((lastFull - prevFull) / prevFull) * 0.5, -0.25, 0.25) : 0
+    const predictedUpcomingCost = lastFull > 0
+      ? Math.round(lastFull * (1 + dampedGrowth))
+      : Math.round(entry.pendingEstCost)
+
+    const savingsRatio = totalCost > 0 ? clamp(totalSavings / totalCost, 0, 0.35) : 0
+    const optimizedPredictedCost = Math.round(predictedUpcomingCost * (1 - savingsRatio))
+
+    return {
+      [labelKey]: entry[labelKey],
+      monthly,
+      totalCost,
+      totalWeight,
+      totalShipments,
+      avgRate: totalWeight > 0 ? totalCost / totalWeight : null,
+      avgTransitDays: transitCount > 0 ? transitSum / transitCount : null,
+      lastFullCost: lastFull,
+      prevFullCost: prevFull,
+      mtdCost,
+      weightedAvgCost,
+      momCostPct,
+      dampedGrowthPct: dampedGrowth * 100,
+      predictedUpcomingCost,
+      optimizedPredictedCost,
+      pendingPos: entry.pendingPos,
+      pendingWeightKg: entry.pendingWeightKg,
+      pendingEstCost: entry.pendingEstCost,
+    }
+  }).sort((a, b) => (b.predictedUpcomingCost - a.predictedUpcomingCost) || (b.totalCost - a.totalCost))
+}
+
+/**
+ * Computes chronological Month-on-Month (MoM) freight metrics by platform and transporter,
+ * detects partial MTD months so incomplete months do not skew historical growth,
+ * and predicts upcoming month logistics spend anchored on previous completed month costs.
+ */
+export function computeMonthlyTrendsAndForecast({
+  shipments = [],
+  pendingPos = [],
+  salesByMonthPlat = new Map(),
+  adsByMonthPlat = new Map(),
+} = {}) {
+  const monthBuckets = new Map()
+  const platformKeys = new Set()
+  const carrierKeys = new Set()
+
+  for (const s of shipments) {
+    if (!s.month || !/^\d{4}-\d{2}$/.test(s.month)) continue
+    if (!monthBuckets.has(s.month)) {
+      monthBuckets.set(s.month, {
+        month: s.month,
+        shipments: 0,
+        weightKg: 0,
+        boxes: 0,
+        cost: 0,
+        potentialSavings: 0,
+        transitSum: 0,
+        transitCount: 0,
+        byPlatform: new Map(),
+        byCarrier: new Map(),
+      })
+    }
+    const mb = monthBuckets.get(s.month)
+    const plat = s.platform || 'Unknown'
+    const carrier = s.courier || 'Unknown'
+    platformKeys.add(plat)
+    carrierKeys.add(carrier)
+
+    mb.shipments++
+    mb.weightKg += s.weightKg || 0
+    mb.boxes += s.boxes || 0
+    mb.cost += s.logisticsAmount || 0
+    mb.potentialSavings += s.potentialSavingsRs || 0
+    if (s.transitDays != null) {
+      mb.transitSum += s.transitDays
+      mb.transitCount++
+    }
+    mb.byPlatform.set(plat, (mb.byPlatform.get(plat) || 0) + (s.logisticsAmount || 0))
+    mb.byCarrier.set(carrier, (mb.byCarrier.get(carrier) || 0) + (s.logisticsAmount || 0))
+  }
+
+  for (const po of pendingPos) {
+    if (po.platform) platformKeys.add(po.platform)
+    if (po.recommendedCarrier && po.recommendedCarrier !== '—') carrierKeys.add(po.recommendedCarrier)
+  }
+
+  const months = [...monthBuckets.keys()].sort()
+  if (!months.length) {
+    return {
+      months: [],
+      completedMonths: [],
+      monthlySummary: [],
+      platformTrends: [],
+      carrierTrends: [],
+      platformKeys: [],
+      carrierKeys: [],
+      forecast: {
+        baselineMonth: null,
+        priorMonth: null,
+        targetMonth: null,
+        isCurrentMonthPartialMtd: false,
+        lastFullMonthCost: 0,
+        priorFullMonthCost: 0,
+        momChangePct: null,
+        weightedTrendGrowthPct: 0,
+        mtdActualCost: 0,
+        mtdShipments: 0,
+        pendingPipelineCost: pendingPos.reduce((a, p) => a + (p.estFreightCost ?? 0), 0),
+        pendingPoCount: pendingPos.length,
+        pendingPoWeightKg: pendingPos.reduce((a, p) => a + (p.tonnageKg || 0), 0),
+        predictedUpcomingCost: 0,
+        optimizedPredictedCost: 0,
+        rateModelCost: 0,
+      },
+    }
+  }
+
+  // Detect whether the latest month is a partial MTD month (under 25% of prior month volume when prior month has >= 10 POs)
+  const latestMonth = months[months.length - 1]
+  const prevToLatestMonth = months.length >= 2 ? months[months.length - 2] : null
+  const latestCount = monthBuckets.get(latestMonth)?.shipments || 0
+  const prevToLatestCount = prevToLatestMonth ? (monthBuckets.get(prevToLatestMonth)?.shipments || 0) : 0
+  const isPartialMtd = Boolean(prevToLatestMonth && prevToLatestCount >= 10 && latestCount < prevToLatestCount * 0.25)
+  const completedMonths = isPartialMtd ? months.slice(0, -1) : months
+
+  const salesByMonthTotal = new Map()
+  for (const [mKey, val] of salesByMonthPlat.entries()) {
+    const [m] = mKey.split('|')
+    salesByMonthTotal.set(m, (salesByMonthTotal.get(m) || 0) + (val.netRevenue || 0))
+  }
+  const adsByMonthTotal = new Map()
+  for (const [mKey, val] of adsByMonthPlat.entries()) {
+    const [m] = mKey.split('|')
+    adsByMonthTotal.set(m, (adsByMonthTotal.get(m) || 0) + (val || 0))
+  }
+
+  const monthlySummary = months.map((ym, idx) => {
+    const mb = monthBuckets.get(ym)
+    const prevMb = idx > 0 ? monthBuckets.get(months[idx - 1]) : null
+    const avgRate = mb.weightKg > 0 ? mb.cost / mb.weightKg : 0
+    const prevAvgRate = prevMb && prevMb.weightKg > 0 ? prevMb.cost / prevMb.weightKg : null
+    const netSales = salesByMonthTotal.get(ym) || 0
+    const adsSpend = adsByMonthTotal.get(ym) || 0
+    const partialFlag = isPartialMtd && ym === latestMonth
+    const prevValid = prevMb && !partialFlag
+    return {
+      month: ym,
+      shipments: mb.shipments,
+      weightKg: mb.weightKg,
+      boxes: mb.boxes,
+      cost: mb.cost,
+      potentialSavings: mb.potentialSavings,
+      avgRate,
+      avgTransitDays: mb.transitCount > 0 ? mb.transitSum / mb.transitCount : null,
+      momCostPct: (prevValid && prevMb.cost > 0) ? ((mb.cost - prevMb.cost) / prevMb.cost) * 100 : null,
+      momRatePct: (prevValid && prevAvgRate > 0) ? ((avgRate - prevAvgRate) / prevAvgRate) * 100 : null,
+      netSales,
+      adsSpend,
+      freightPctOfNet: netSales > 0 ? (mb.cost / netSales) * 100 : null,
+      isPartialMtd: partialFlag,
+      platformBreakdown: Object.fromEntries(mb.byPlatform.entries()),
+      carrierBreakdown: Object.fromEntries(mb.byCarrier.entries()),
+    }
+  })
+
+  const platformTrends = buildDimensionMomForecast({
+    shipments,
+    pendingPos,
+    months,
+    completedMonths,
+    latestMonth,
+    isPartialMtd,
+    getShipKey: s => s.platform,
+    getPendingKey: p => p.platform,
+    labelKey: 'platform',
+  })
+
+  const carrierTrends = buildDimensionMomForecast({
+    shipments,
+    pendingPos,
+    months,
+    completedMonths,
+    latestMonth,
+    isPartialMtd,
+    getShipKey: s => s.courier,
+    getPendingKey: p => (p.recommendedCarrier && p.recommendedCarrier !== '—') ? p.recommendedCarrier : 'Rivigo Courier',
+    labelKey: 'carrier',
+  })
+
+  const baselineMonth = completedMonths[completedMonths.length - 1] || latestMonth
+  const priorMonth = completedMonths.length >= 2 ? completedMonths[completedMonths.length - 2] : null
+  const baselineRow = monthlySummary.find(m => m.month === baselineMonth)
+  const priorRow = priorMonth ? monthlySummary.find(m => m.month === priorMonth) : null
+  const mtdRow = isPartialMtd ? monthlySummary.find(m => m.month === latestMonth) : null
+
+  const lastFullMonthCost = baselineRow?.cost || 0
+  const priorFullMonthCost = priorRow?.cost || 0
+  const momChangePct = priorFullMonthCost > 0 ? ((lastFullMonthCost - priorFullMonthCost) / priorFullMonthCost) * 100 : null
+
+  // Reconcile headline forecast directly to sum of platform forecasts so tables and KPI cards match to the rupee
+  const predictedUpcomingCost = platformTrends.reduce((sum, p) => sum + p.predictedUpcomingCost, 0)
+  const optimizedPredictedCost = platformTrends.reduce((sum, p) => sum + p.optimizedPredictedCost, 0)
+  const weightedTrendGrowthPct = lastFullMonthCost > 0
+    ? ((predictedUpcomingCost - lastFullMonthCost) / lastFullMonthCost) * 100
+    : 0
+
+  const pendingPipelineCost = pendingPos.reduce((a, p) => a + (p.estFreightCost ?? 0), 0)
+  const pendingPoWeightKg = pendingPos.reduce((a, p) => a + (p.tonnageKg || 0), 0)
+
+  // Volume × Rate cross-check estimate using prior completed months' weighted weight growth × last completed ₹/KG
+  const prevWeight = priorRow?.weightKg || 0
+  const lastWeight = baselineRow?.weightKg || 0
+  const dampedWeightGrowth = prevWeight > 0 ? clamp(((lastWeight - prevWeight) / prevWeight) * 0.5, -0.25, 0.25) : 0
+  const rateModelCost = Math.round((lastWeight * (1 + dampedWeightGrowth)) * (baselineRow?.avgRate || 0))
+
+  return {
+    months,
+    completedMonths,
+    monthlySummary,
+    platformTrends,
+    carrierTrends,
+    platformKeys: [...platformKeys].sort(),
+    carrierKeys: [...carrierKeys].sort(),
+    forecast: {
+      baselineMonth,
+      priorMonth,
+      targetMonth: isPartialMtd ? latestMonth : nextMonthIso(baselineMonth),
+      isCurrentMonthPartialMtd: isPartialMtd,
+      lastFullMonthCost,
+      priorFullMonthCost,
+      momChangePct,
+      weightedTrendGrowthPct,
+      mtdActualCost: mtdRow?.cost || 0,
+      mtdShipments: mtdRow?.shipments || 0,
+      pendingPipelineCost,
+      pendingPoCount: pendingPos.length,
+      pendingPoWeightKg,
+      predictedUpcomingCost,
+      optimizedPredictedCost,
+      rateModelCost,
+    },
   }
 }

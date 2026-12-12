@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildLogisticsAnalytics,
+  classifyDispatchBucket,
   classifyOperatingZone,
+  computeMonthlyTrendsAndForecast,
   parseLogisticsCostRows,
   parseLogisticsDate,
   summarizeLogisticsSlice,
@@ -94,8 +96,12 @@ test('deduplicates repeated PO/Invoice freight across SKU lines, integrates Mast
   assert.equal(po5.isOptimalCarrier, true)
 
   assert.equal(analytics.openPoRecommendations.length, 1)
+  assert.equal(analytics.pendingDispatchPos.length, 1)
   assert.equal(analytics.openPoRecommendations[0].poNumber, 'PO-OPEN-1')
   assert.equal(analytics.openPoRecommendations[0].recommendedCarrier, 'Rivigo Courier')
+  assert.equal(classifyDispatchBucket('Pending for Dispatch'), 'pending_dispatch')
+  assert.equal(classifyDispatchBucket('Delivered'), 'delivered')
+  assert.equal(po4.rcaCategory, 'Coimbatore External Freight (Use Own Vehicle)')
 
   const kpis = summarizeLogisticsSlice({
     shipments: analytics.shipments.filter(s => s.platform === 'Swiggy Instamart'),
@@ -106,4 +112,74 @@ test('deduplicates repeated PO/Invoice freight across SKU lines, integrates Mast
   assert.equal(kpis.totalCost, 14000)
   assert.equal(kpis.platforms[0].netAfterAllCosts, 50000 - 30000 - 3000 - 14000)
   assert.equal(kpis.platforms[0].recommendedCarrier, 'LCC')
+})
+
+test('computes full-tab month slicing, MoM trends by platform & carrier, and upcoming cost prediction', () => {
+  const lines = []
+  // 10 POs in 2026-10 totaling ₹20,000 (Swiggy 12k via LCC, Blinkit 8k via Rivigo)
+  for (let i = 1; i <= 6; i++) {
+    lines.push({ Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'H', PO: `OCT-S-${i}`, 'Product name': 'GEM', QTY: '100', Weight: '100', BOX: '10', INVOICE: `IO-S-${i}`, 'INVOICE VALUE': '10000', 'INVOICE DATE': '10-10-2026', COURIER: 'LCC', 'logistics amount': '2000' })
+  }
+  for (let i = 1; i <= 4; i++) {
+    lines.push({ Location: 'MUMBAI', marketplace: 'Blinkit', 'HUB NAME': 'M', PO: `OCT-B-${i}`, 'Product name': 'GEM', QTY: '100', Weight: '100', BOX: '10', INVOICE: `IO-B-${i}`, 'INVOICE VALUE': '10000', 'INVOICE DATE': '10-12-2026', COURIER: 'Rivigo Courier', 'logistics amount': '2000' })
+  }
+  // 12 POs in 2026-11 totaling ₹28,000 (+40% total: Swiggy 16k +33.3%, Blinkit 12k +50%)
+  for (let i = 1; i <= 8; i++) {
+    lines.push({ Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'H', PO: `NOV-S-${i}`, 'Product name': 'GEM', QTY: '100', Weight: '100', BOX: '10', INVOICE: `IN-S-${i}`, 'INVOICE VALUE': '10000', 'INVOICE DATE': '11-10-2026', COURIER: 'LCC', 'logistics amount': '2000' })
+  }
+  for (let i = 1; i <= 4; i++) {
+    lines.push({ Location: 'MUMBAI', marketplace: 'Blinkit', 'HUB NAME': 'M', PO: `NOV-B-${i}`, 'Product name': 'GEM', QTY: '150', Weight: '150', BOX: '15', INVOICE: `IN-B-${i}`, 'INVOICE VALUE': '15000', 'INVOICE DATE': '11-14-2026', COURIER: 'Rivigo Courier', 'logistics amount': '3000' })
+  }
+  // 1 partial MTD PO in 2026-12 (< 25% of Nov 12 POs -> detected as MTD partial so Nov remains baseline)
+  lines.push({ Location: 'CHENNAI', marketplace: 'Swiggy', 'HUB NAME': 'H', PO: 'DEC-S-1', 'Product name': 'GEM', QTY: '50', Weight: '50', BOX: '5', INVOICE: 'ID-S-1', 'INVOICE VALUE': '5000', 'INVOICE DATE': '12-03-2026', COURIER: 'LCC', 'logistics amount': '1000' })
+
+  const parsedLines = parseLogisticsCostRows(lines, { Swiggy: 'Swiggy Instamart', Blinkit: 'Blinkit' })
+  const salesRows = [
+    { platform: 'Swiggy Instamart', month: '2026-10', netSales: 100000, invoiceCost: 60000 },
+    { platform: 'Swiggy Instamart', month: '2026-11', netSales: 140000, invoiceCost: 84000 },
+    { platform: 'Blinkit', month: '2026-10', netSales: 80000, invoiceCost: 50000 },
+  ]
+  const adsRows = [
+    { platform: 'Swiggy Instamart', month: '2026-10', spend: 5000 },
+    { platform: 'Swiggy Instamart', month: '2026-11', spend: 7000 },
+  ]
+
+  const analytics = buildLogisticsAnalytics({
+    logisticsLines: parsedLines,
+    masterPoRows: [],
+    salesRows,
+    adsRows,
+    aliases: { Swiggy: 'Swiggy Instamart', Blinkit: 'Blinkit' },
+  })
+
+  // Month-sliced summary only pulls Nov sales (140k) & ads (7k), not Oct (100k + 5k)
+  const novSummary = summarizeLogisticsSlice({
+    shipments: analytics.shipments.filter(s => s.month === '2026-11'),
+    salesByPlat: analytics.salesByPlat,
+    adsByPlat: analytics.adsByPlat,
+    salesByMonthPlat: analytics.salesByMonthPlat,
+    adsByMonthPlat: analytics.adsByMonthPlat,
+    selectedMonth: '2026-11',
+    benchmarks: analytics.benchmarks,
+  })
+  const novSwiggy = novSummary.platforms.find(p => p.platform === 'Swiggy Instamart')
+  assert.equal(novSwiggy.netRevenue, 140000)
+  assert.equal(novSwiggy.adsSpend, 7000)
+  assert.equal(novSwiggy.cost, 16000)
+
+  const { forecast, platformTrends, carrierTrends } = analytics.trendsAndForecast
+  assert.equal(forecast.isCurrentMonthPartialMtd, true)
+  assert.equal(forecast.baselineMonth, '2026-11')
+  assert.equal(forecast.priorMonth, '2026-10')
+  assert.equal(forecast.lastFullMonthCost, 28000)
+  assert.equal(forecast.priorFullMonthCost, 20000)
+  assert.equal(forecast.mtdActualCost, 1000)
+  // Swiggy: 12k -> 16k (+33.3% -> damped +16.67% = 18,667); Blinkit: 8k -> 12k (+50% -> clamped +25% = 15,000)
+  const swiggyTrend = platformTrends.find(p => p.platform === 'Swiggy Instamart')
+  const blinkitTrend = platformTrends.find(p => p.platform === 'Blinkit')
+  assert.equal(swiggyTrend.predictedUpcomingCost, 18667)
+  assert.equal(blinkitTrend.predictedUpcomingCost, 15000)
+  assert.equal(forecast.predictedUpcomingCost, 18667 + 15000)
+  assert.ok(carrierTrends.some(c => c.carrier === 'LCC' && c.predictedUpcomingCost === 18667))
+  assert.equal(typeof computeMonthlyTrendsAndForecast, 'function')
 })
