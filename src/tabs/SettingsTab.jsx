@@ -48,7 +48,7 @@ export default function SettingsTab() {
   const detectQcMapping = () => {
     if (!activeQcSource) return
     const headers = Object.keys(activeQcRaw?.rows?.[0] || {})
-    const detected = { ...(activeQcSource.mapping || {}), ...autoDetectMapping(headers, activeQcSource.kind) }
+    const detected = { ...activeQcSource.mapping, ...autoDetectMapping(headers, activeQcSource.kind) }
     setQcMappingDrafts(curr => ({ ...curr, [activeQcSource.id]: JSON.stringify(detected, null, 2) }))
   }
 

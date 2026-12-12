@@ -11,21 +11,21 @@ export function readSalesFeedConfig() {
     if (!saved) {
       return {
         ...structuredClone(defaultConfig),
-        platformAliases: { ...defaultConfig.platformAliases, ...(legacy?.platformAliases || {}) },
+        platformAliases: { ...defaultConfig.platformAliases, ...legacy?.platformAliases },
         skuMaster: legacy?.skuMaster || {},
       }
     }
     return {
       ...structuredClone(defaultConfig),
       ...saved,
-      platformAliases: { ...defaultConfig.platformAliases, ...(saved.platformAliases || {}) },
+      platformAliases: { ...defaultConfig.platformAliases, ...saved.platformAliases },
       skuMaster: saved.skuMaster || {},
       sources: defaultConfig.sources.map(source => {
         const override = saved.sources?.find(row => row.id === source.id) || {}
         return {
           ...source,
           ...override,
-          mapping: { ...source.mapping, ...(override.mapping || {}) },
+          mapping: { ...source.mapping, ...override.mapping },
         }
       }),
     }

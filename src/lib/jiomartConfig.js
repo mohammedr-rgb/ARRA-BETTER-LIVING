@@ -21,8 +21,8 @@ export function loadJioMartConfig() {
       ...structuredClone(EMPTY_JIOMART_CONFIG),
       ...saved,
       datasets: Object.fromEntries(JIOMART_DATASETS.map(({ id }) => [id, {
-        ...EMPTY_JIOMART_CONFIG.datasets[id], ...(saved.datasets?.[id] || {}),
-        mapping: { ...EMPTY_JIOMART_CONFIG.datasets[id].mapping, ...(saved.datasets?.[id]?.mapping || {}) },
+        ...EMPTY_JIOMART_CONFIG.datasets[id], ...saved.datasets?.[id],
+        mapping: { ...EMPTY_JIOMART_CONFIG.datasets[id].mapping, ...saved.datasets?.[id]?.mapping },
       }])),
     }
   } catch {

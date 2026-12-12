@@ -354,7 +354,7 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
       value: delta(curr.value, prev.value),
       tonnage: delta(curr.tonnage, prev.tonnage),
       boxes: delta(curr.boxes, prev.boxes),
-      fillRate: curr.fillRate !== null && prev.fillRate !== null ? delta(curr.fillRate, pre.fillRate) : null,
+      fillRate: curr.fillRate !== null && prev.fillRate !== null ? delta(curr.fillRate, prev.fillRate) : null,
     }
   }, [data])
 

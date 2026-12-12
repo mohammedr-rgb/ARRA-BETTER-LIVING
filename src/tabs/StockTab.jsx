@@ -308,7 +308,6 @@ export default function StockTab() {
   // Fetch all required data sheets, live agent snapshot, and GEM'S GOLD 25-city feeds
   const loadData = useCallback(async () => {
     setIsRefreshing(true)
-    setError(null)
     try {
       const baseUrl = import.meta.env.BASE_URL || ''
       const ts = Date.now()
