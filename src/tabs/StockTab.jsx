@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { parseCSV, csvEscape } from '../lib/utils'
+import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { ProfileSection, CSVButton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import {
@@ -238,7 +239,12 @@ function AvailabilityPill({ status }) {
 }
 
 export default function StockTab() {
-  const [activeSubTab, setActiveSubTab] = useState('gems_gold_25') // 'gems_gold_25' | 'live_agent' | 'competitors' | 'insta_avail' | 'alerts' | 'trends'
+  const feed = useSalesFeed()
+  const channelInventory = useMemo(() => feed?.sourceData?.inventory || [], [feed?.sourceData?.inventory])
+  const [activeSubTab, setActiveSubTab] = useState('channel_inv') // 'channel_inv' | 'gems_gold_25' | 'live_agent' | 'competitors' | 'insta_avail' | 'alerts' | 'trends'
+  const [channelInvPlatform, setChannelInvPlatform] = useState('All')
+  const [channelInvCity, setChannelInvCity] = useState('All')
+  const [channelInvStock, setChannelInvStock] = useState('All')
   const [selectedCity, setSelectedCity] = useState('All')
   const [selectedProduct, setSelectedProduct] = useState('All')
   const [searchQuery, setSearchQuery] = useState('')
@@ -1446,6 +1452,108 @@ export default function StockTab() {
     })
   }, [gemsTargetCities, gemsTargetSkus, activeGemsMatrix])
 
+  const channelInvCities = useMemo(
+    () => ['All', ...[...new Set(channelInventory.map(r => r.city).filter(Boolean))].sort()],
+    [channelInventory],
+  )
+
+  const filteredChannelInventory = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return channelInventory.filter(row => {
+      if (channelInvPlatform !== 'All' && row.platform !== channelInvPlatform) return false
+      if (channelInvCity !== 'All' && row.city !== channelInvCity) return false
+      const qty = row.stockQty ?? 0
+      if (channelInvStock === 'oos' && !(row.stockQty != null && qty <= 0)) return false
+      if (channelInvStock === 'instock' && !(qty > 0)) return false
+      if (channelInvStock === 'low_doh' && !(row.daysOnHand != null && row.daysOnHand > 0 && row.daysOnHand < 7)) return false
+      if (q && !`${row.productName} ${row.itemCode} ${row.sku} ${row.city} ${row.cluster} ${row.platform}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [channelInventory, channelInvPlatform, channelInvCity, channelInvStock, searchQuery])
+
+  const channelInvPlatformStats = useMemo(() => {
+    const byPlat = new Map()
+    for (const row of channelInventory) {
+      const plat = row.platform || 'Other'
+      const cur = byPlat.get(plat) || { platform: plat, nodes: 0, oos: 0, units: 0, openPoQty: 0, latestDate: '' }
+      cur.nodes++
+      if (row.stockQty != null && row.stockQty <= 0) cur.oos++
+      cur.units += row.stockQty || 0
+      cur.openPoQty += row.openPoQty || 0
+      if (!cur.latestDate || row.date > cur.latestDate) cur.latestDate = row.date
+      byPlat.set(plat, cur)
+    }
+    return [...byPlat.values()].sort((a, b) => b.units - a.units)
+  }, [channelInventory])
+
+  const channelInvColumns = [
+    {
+      key: 'platform',
+      label: 'Platform',
+      accessor: r => r.platform,
+      render: r => {
+        const c = r.platform === 'Blinkit' ? '#eab308' : r.platform === 'Amazon Vendor' ? '#38bdf8' : '#f97316'
+        return <span style={{ color: c, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.platform}</span>
+      },
+    },
+    { key: 'date', label: 'Snapshot', accessor: r => r.date },
+    { key: 'city', label: 'City', accessor: r => r.city || '—' },
+    { key: 'cluster', label: 'Dark Store / Warehouse', accessor: r => r.cluster || '—' },
+    {
+      key: 'productName',
+      label: 'Product / SKU',
+      accessor: r => r.productName,
+      render: r => (
+        <div style={{ maxWidth: 260 }}>
+          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.productName}>{r.productName}</div>
+          <div style={{ fontSize: 10, color: '#64748b' }}>{r.itemCode || r.sku}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'stockQty',
+      label: 'Stock Qty',
+      align: 'right',
+      accessor: r => r.stockQty ?? -1,
+      render: r => r.stockQty == null
+        ? <span style={{ color: '#64748b' }}>—</span>
+        : <span style={{ fontWeight: 700, color: r.stockQty <= 0 ? '#f87171' : '#4ade80' }}>{Math.round(r.stockQty).toLocaleString()}</span>,
+    },
+    {
+      key: 'daysOnHand',
+      label: 'DOH',
+      align: 'right',
+      accessor: r => r.daysOnHand ?? -1,
+      render: r => r.daysOnHand == null
+        ? <span style={{ color: '#64748b' }}>—</span>
+        : <span style={{ fontWeight: 600, color: r.daysOnHand < 7 ? '#fb923c' : '#cbd5e1' }}>{r.daysOnHand.toFixed(1)}d</span>,
+    },
+    {
+      key: 'openPoQty',
+      label: 'Open PO Qty',
+      align: 'right',
+      accessor: r => r.openPoQty ?? 0,
+      render: r => r.openPoQty ? Math.round(r.openPoQty).toLocaleString() : '—',
+    },
+    {
+      key: 'oosPct',
+      label: 'OOS %',
+      align: 'right',
+      accessor: r => r.oosPct ?? -1,
+      render: r => r.oosPct != null ? `${r.oosPct.toFixed(1)}%` : '—',
+    },
+    {
+      key: 'status',
+      label: 'Stock Health',
+      accessor: r => (r.stockQty != null && r.stockQty <= 0) ? 'Out of Stock' : (r.daysOnHand != null && r.daysOnHand < 7) ? 'Low DOI' : 'In Stock',
+      render: r => {
+        if (r.stockQty != null && r.stockQty <= 0) return <AvailabilityPill status="Out of Stock" />
+        if (r.daysOnHand != null && r.daysOnHand < 7) return <span style={{ padding: '3px 8px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'rgba(249,115,22,0.16)', color: '#fb923c' }}>Critical (&lt;7d)</span>
+        return <AvailabilityPill status="Available" />
+      },
+    },
+  ]
+
   // GEM'S GOLD KPIs
   const gemsKPIs = useMemo(() => {
     const total = gemsAllRecords.length
@@ -1686,8 +1794,8 @@ export default function StockTab() {
           </div>
 
           <button
-            onClick={loadData}
-            disabled={isRefreshing}
+            onClick={() => { loadData(); feed?.refresh?.() }}
+            disabled={isRefreshing || feed?.loading}
             style={{
               padding: '6px 14px',
               borderRadius: 8,
@@ -1696,13 +1804,13 @@ export default function StockTab() {
               color: '#38bdf8',
               fontSize: 12,
               fontWeight: 600,
-              cursor: isRefreshing ? 'wait' : 'pointer',
+              cursor: (isRefreshing || feed?.loading) ? 'wait' : 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6
             }}
           >
-            {isRefreshing ? '🔄 Refreshing...' : '🔄 Refresh Data'}
+            {(isRefreshing || feed?.loading) ? '🔄 Refreshing...' : '🔄 Refresh Data'}
           </button>
 
           <a
@@ -1825,12 +1933,13 @@ export default function StockTab() {
         {/* Navigation Tabs */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {[
-            { id: 'gems_gold_25', label: `💎 GEM'S GOLD 25-City Matrix (${gemsAllRecords.length})` },
-            { id: 'live_agent', label: `🤖 Instamart Market Feed (${liveAgentAllRecords.length})` },
-            { id: 'competitors', label: `📊 Competitor Price Tracking (${filteredCompetitorRows.length})` },
+            { id: 'channel_inv', label: `🏬 Live Channel Stock (${channelInventory.length})` },
             { id: 'insta_avail', label: `📦 Instamart 3-Day Availability (${filteredInstaRows.length})` },
+            { id: 'competitors', label: `📊 Competitor Price Tracking (${filteredCompetitorRows.length})` },
             { id: 'alerts', label: `⚡ Price & Stock Alerts (${alertsList.length + gemsAlerts.length})` },
-            { id: 'trends', label: '📈 Visual Trends & Charts' }
+            { id: 'trends', label: '📈 Visual Trends & Charts' },
+            { id: 'gems_gold_25', label: `💎 GEM'S GOLD 25-City Matrix (${gemsGoldLive?.dataStatus === 'VERIFIED' ? gemsAllRecords.length : 'Unverified'})` },
+            { id: 'live_agent', label: `🤖 Instamart Monitor Feed (${liveAgentAllRecords.length})` },
           ].map(t => (
             <button
               key={t.id}
@@ -1854,7 +1963,34 @@ export default function StockTab() {
 
         {/* Global / Sub-tab Contextual Filters */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {activeSubTab === 'gems_gold_25' ? (
+          {activeSubTab === 'channel_inv' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>PLATFORM:</span>
+                <select value={channelInvPlatform} onChange={e => setChannelInvPlatform(e.target.value)} style={{ background: '#0f172a', color: '#f1f5f9', border: '1px solid #334155', borderRadius: 6, padding: '4px 8px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
+                  <option value="All">All Channels</option>
+                  <option value="Swiggy Instamart">Swiggy Instamart</option>
+                  <option value="Blinkit">Blinkit</option>
+                  <option value="Amazon Vendor">Amazon Vendor</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>CITY:</span>
+                <select value={channelInvCity} onChange={e => setChannelInvCity(e.target.value)} style={{ background: '#0f172a', color: '#f1f5f9', border: '1px solid #334155', borderRadius: 6, padding: '4px 8px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
+                  {channelInvCities.map(c => <option key={c} value={c}>{c === 'All' ? 'All Cities' : c}</option>)}
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>STOCK:</span>
+                <select value={channelInvStock} onChange={e => setChannelInvStock(e.target.value)} style={{ background: '#0f172a', color: '#f1f5f9', border: '1px solid #334155', borderRadius: 6, padding: '4px 8px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
+                  <option value="All">All Status</option>
+                  <option value="instock">✓ In Stock Only</option>
+                  <option value="oos">⛔ Out of Stock</option>
+                  <option value="low_doh">⚠️ Critical (&lt;7d DOH)</option>
+                </select>
+              </div>
+            </>
+          ) : activeSubTab === 'gems_gold_25' ? (
             <>
               {/* Day Selector */}
               {gemsAvailableDates.length > 0 && (
@@ -2140,7 +2276,59 @@ export default function StockTab() {
         marginBottom: 24,
         padding: activeSubTab === 'trends' ? 20 : 0
       }}>
-        {/* SUB-TAB 0: GEM'S GOLD 25-CITY LIVE MATRIX & CHANGE ALERTS */}
+        {/* SUB-TAB 0: LIVE CHANNEL INVENTORY FROM GOOGLE SHEETS (INSTA-INV / BLINKIT-INV / AMAZON VENDOR-INV) */}
+        {activeSubTab === 'channel_inv' && (
+          <div style={{ padding: 18 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 16, color: '#f8fafc', fontWeight: 800 }}>
+                  Live Q-Commerce &amp; E-Commerce Stock Snapshot
+                </h2>
+                <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+                  Powered by live <strong>Insta-Inv</strong>, <strong>Blinkit-Inv</strong>, and <strong>Amazon Vendor-Inv</strong> sheets ({feed?.lastSynced ? `synced ${new Date(feed.lastSynced).toLocaleTimeString()}` : feed?.loading ? 'syncing live feeds…' : 'ready'})
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+              {channelInvPlatformStats.map(p => (
+                <div
+                  key={p.platform}
+                  onClick={() => setChannelInvPlatform(curr => curr === p.platform ? 'All' : p.platform)}
+                  style={{
+                    background: channelInvPlatform === p.platform ? 'rgba(59,130,246,0.14)' : '#0f172a',
+                    border: `1px solid ${channelInvPlatform === p.platform ? '#3b82f6' : '#334155'}`,
+                    borderRadius: 10,
+                    padding: '12px 14px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ color: '#f8fafc', fontSize: 13 }}>{p.platform}</strong>
+                    <span style={{ fontSize: 11, color: '#64748b' }}>{p.latestDate}</span>
+                  </div>
+                  <div style={{ fontSize: 20, fontWeight: 800, color: '#38bdf8', marginTop: 6 }}>
+                    {Math.round(p.units).toLocaleString()} units
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                    {p.nodes.toLocaleString()} SKU/store nodes · <span style={{ color: p.oos > 0 ? '#f87171' : '#4ade80', fontWeight: 700 }}>{p.oos} OOS</span>
+                    {p.openPoQty > 0 ? ` · ${Math.round(p.openPoQty).toLocaleString()} open PO` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <DataTable
+              columns={channelInvColumns}
+              rows={filteredChannelInventory}
+              pageSize={15}
+              filename="channel_live_stock_snapshot.csv"
+              emptyMessage={feed?.loading ? 'Loading live channel inventory snapshots…' : 'No channel stock records match the selected filters.'}
+            />
+          </div>
+        )}
+
+        {/* SUB-TAB 1: GEM'S GOLD 25-CITY LIVE MATRIX & CHANGE ALERTS */}
         {activeSubTab === 'gems_gold_25' && (
           <div>
             {/* Top Banner with Alert Notification Feed */}
@@ -2417,13 +2605,14 @@ export default function StockTab() {
                   })
                   .map(c => {
                     const allInStock = c.inStockCount === c.totalSkus
+                    const allUnknown = c.skus.every(s => s.inStock == null)
                     const isSelected = gemsCityFilter === c.cityId
                     return (
                       <div
                         key={c.cityId}
                         style={{
                           background: isSelected ? 'rgba(59, 130, 246, 0.18)' : '#0f172a',
-                          border: '1px solid ' + (isSelected ? '#3b82f6' : allInStock ? '#334155' : 'rgba(234, 179, 8, 0.4)'),
+                          border: '1px solid ' + (isSelected ? '#3b82f6' : allUnknown || allInStock ? '#334155' : 'rgba(234, 179, 8, 0.4)'),
                           borderRadius: 8,
                           padding: '12px 14px',
                           display: 'flex',
@@ -2438,9 +2627,11 @@ export default function StockTab() {
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span style={{ fontWeight: 800, fontSize: 14, color: '#f8fafc' }}>{c.cityName}</span>
-                              <span style={{ fontSize: 10, background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
-                                ⚡ {c.deliveryMin}
-                              </span>
+                              {c.deliveryMin && (
+                                <span style={{ fontSize: 10, background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                                  ⚡ {c.deliveryMin}
+                                </span>
+                              )}
                             </div>
                             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
                               <span>📍</span> {c.area} • <span style={{ color: '#64748b' }}>{c.state}</span>
@@ -2453,12 +2644,12 @@ export default function StockTab() {
                             fontWeight: 700,
                             padding: '2px 8px',
                             borderRadius: 6,
-                            background: allInStock ? 'rgba(34, 197, 94, 0.15)' : 'rgba(234, 179, 8, 0.15)',
-                            color: allInStock ? '#4ade80' : '#facc15',
-                            border: '1px solid ' + (allInStock ? 'rgba(34, 197, 94, 0.3)' : 'rgba(234, 179, 8, 0.3)'),
+                            background: allUnknown ? 'rgba(100, 116, 139, 0.2)' : allInStock ? 'rgba(34, 197, 94, 0.15)' : 'rgba(234, 179, 8, 0.15)',
+                            color: allUnknown ? '#94a3b8' : allInStock ? '#4ade80' : '#facc15',
+                            border: '1px solid ' + (allUnknown ? 'rgba(100, 116, 139, 0.3)' : allInStock ? 'rgba(34, 197, 94, 0.3)' : 'rgba(234, 179, 8, 0.3)'),
                             whiteSpace: 'nowrap'
                           }}>
-                            {c.inStockCount}/{c.totalSkus} In Stock
+                            {allUnknown ? 'Awaiting Feed' : `${c.inStockCount}/${c.totalSkus} In Stock`}
                           </span>
                         </div>
 
@@ -2477,7 +2668,7 @@ export default function StockTab() {
                             🛰️ {c.lat?.toFixed(4)}, {c.lng?.toFixed(4)}
                           </span>
                           <span style={{ color: '#94a3b8' }}>
-                            ⭕ {c.radiusKm || 30}km radius • <span style={{ color: '#c084fc' }}>{c.premium || 1.0}x</span>
+                            ⭕ {c.radiusKm || '—'}km radius • <span style={{ color: '#c084fc' }}>{c.premium || 1.0}x</span>
                           </span>
                         </div>
 
@@ -2485,6 +2676,7 @@ export default function StockTab() {
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4, marginTop: 2 }}>
                           {c.skus.map(s => {
                             const label = s.shortName.replace('Bottle ', 'B-').replace('Pouch ', 'P-').replace('Spray ', 'S-')
+                            const isUnknown = s.inStock == null
                             return (
                               <div
                                 key={s.skuId}
@@ -2493,9 +2685,9 @@ export default function StockTab() {
                                   fontSize: 10,
                                   padding: '3px 4px',
                                   borderRadius: 4,
-                                  background: s.inStock ? 'rgba(34, 197, 94, 0.08)' : 'rgba(239, 68, 68, 0.12)',
-                                  color: s.inStock ? '#4ade80' : '#f87171',
-                                  border: '1px solid ' + (s.inStock ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.3)'),
+                                  background: isUnknown ? 'rgba(100, 116, 139, 0.14)' : s.inStock ? 'rgba(34, 197, 94, 0.08)' : 'rgba(239, 68, 68, 0.12)',
+                                  color: isUnknown ? '#94a3b8' : s.inStock ? '#4ade80' : '#f87171',
+                                  border: '1px solid ' + (isUnknown ? 'rgba(100, 116, 139, 0.25)' : s.inStock ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.3)'),
                                   display: 'flex',
                                   flexDirection: 'column',
                                   alignItems: 'center',
@@ -2504,7 +2696,7 @@ export default function StockTab() {
                                 }}
                               >
                                 <span style={{ fontSize: 9, color: '#94a3b8', fontWeight: 600 }}>{label}</span>
-                                <span style={{ fontWeight: 700 }}>{s.inStock ? `₹${s.sellingPrice || '—'}` : 'OOS'}</span>
+                                <span style={{ fontWeight: 700 }}>{isUnknown ? 'Pending' : s.inStock ? `₹${s.sellingPrice || '—'}` : 'OOS'}</span>
                               </div>
                             )
                           })}
@@ -2687,8 +2879,8 @@ export default function StockTab() {
                                 fontWeight: 700,
                                 padding: '2px 6px',
                                 borderRadius: 4,
-                                background: s.inStock ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                color: s.inStock ? '#4ade80' : '#f87171'
+                                background: s.inStock == null ? 'rgba(100, 116, 139, 0.2)' : s.inStock ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                                color: s.inStock == null ? '#94a3b8' : s.inStock ? '#4ade80' : '#f87171'
                               }}>
                                 {s.stockStatus}
                               </span>
