@@ -701,7 +701,8 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* HEADER + GLOBAL TAB-WIDE MONTH & DIMENSION FILTER BAR */}
-      <ProfileSection>
+      <ProfileSection />
+      <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -797,7 +798,7 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
             </select>
           </div>
         </div>
-      </ProfileSection>
+      </div>
 
       {/* SECTION 2: KRA SUMMARY CARDS (RESPECTING TAB-WIDE MONTH + FILTERS) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
