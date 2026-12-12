@@ -615,7 +615,7 @@ function DashboardInner({ authUser, onLogout }) {
                   {tab === 'stock' && <StockTab data={filteredData} onOpenPO={openPO} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="logistics">
-                  {tab === 'logistics' && <LogisticsTab data={filteredData} onOpenPO={openPO} />}
+                  {tab === 'logistics' && <LogisticsTab data={filteredData} allData={data} globalPlatform={globalPlatform} onOpenPO={openPO} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="dispatch">
                   {tab === 'dispatch' && <DispatchTab data={filteredData} allData={data} onOpenPO={openPO} />}
