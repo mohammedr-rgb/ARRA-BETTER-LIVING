@@ -5,9 +5,8 @@ import {
 } from 'recharts'
 import {
   LOGISTICS_SPREADSHEET_ID,
-  LOGISTICS_COST_GID,
-  LOGISTICS_COST_TAB,
-  fetchLogisticsCostSheetData,
+  MASTER_PO_GID,
+  MASTER_PO_TAB,
   buildLogisticsAnalytics,
   summarizeLogisticsSlice,
 } from '../lib/logisticsService'
@@ -22,6 +21,7 @@ const CARRIER_COLORS = {
   LCC: '#a855f7',
   'Pon Pure Logistics': '#22c55e',
   'Own Vehicle': '#14b8a6',
+  'Shiprocket Courier': '#ec4899',
   Unknown: '#64748b',
 }
 
@@ -71,18 +71,14 @@ const controlStyle = {
   fontSize: 13,
 }
 
-export default function LogisticsTab({ data = [], allData = [], globalPlatform = 'All', onOpenPO }) {
+export default function LogisticsTab({ data = [], allData = [], globalPlatform = 'All', onOpenPO, onRefresh, isRefreshing = false }) {
   const feed = useSalesFeed()
   const salesRows = feed?.sourceData?.sales || []
   const adsRows = feed?.sourceData?.ads || []
   const aliases = feed?.config?.platformAliases || {}
   const masterPoRows = allData?.length ? allData : data
-
-  const [logisticsLines, setLogisticsLines] = useState([])
-  const [isLoading, setIsLoading] = useState(false)
-  const [isLiveSync, setIsLiveSync] = useState(false)
-  const [syncError, setSyncError] = useState('')
-  const [lastSynced, setLastSynced] = useState('')
+  const isLoading = Boolean(isRefreshing || feed?.loading)
+  const isLiveSync = masterPoRows.length > 0
 
   // Tab-wide Filters (Month applies to the entire Logistics tab: KPIs, Platform P&L, Scorecard, Pending POs, RCA POs)
   const [selectedMonth, setSelectedMonth] = useState('All')
@@ -98,32 +94,12 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
     setSelectedPlatform(globalPlatform || 'All')
   }, [globalPlatform])
 
-  const loadLiveData = useCallback(async () => {
-    setIsLoading(true)
-    setSyncError('')
-    const result = await fetchLogisticsCostSheetData(aliases)
-    if (result.success) {
-      setLogisticsLines(result.lines)
-      setIsLiveSync(true)
-      setLastSynced(result.timestamp)
-    } else {
-      setIsLiveSync(false)
-      setSyncError(result.error || 'Could not load Logistics Cost sheet')
-    }
-    setIsLoading(false)
-  }, [aliases])
-
-  useEffect(() => {
-    loadLiveData()
-  }, [loadLiveData])
-
   const analytics = useMemo(() => buildLogisticsAnalytics({
-    logisticsLines,
     masterPoRows,
     salesRows,
     adsRows,
     aliases,
-  }), [logisticsLines, masterPoRows, salesRows, adsRows, aliases])
+  }), [masterPoRows, salesRows, adsRows, aliases])
 
   const trends = analytics.trendsAndForecast
   const forecast = trends.forecast
@@ -660,18 +636,26 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
     },
     {
       key: 'logisticsAmount',
-      label: 'Actual Cost',
+      label: 'Transport Charge',
       align: 'right',
       accessor: r => r.logisticsAmount,
-      render: r => (
-        <div style={{ whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#22c55e' }}>{currency(r.logisticsAmount)}</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>
-            {r.ratePerKg != null ? `₹${r.ratePerKg.toFixed(1)}/KG` : '—'}
-            {r.freightPctOfInv != null ? ` · ${r.freightPctOfInv.toFixed(1)}% Inv` : ''}
+      render: r => {
+        if (r.logisticsAmount <= 0 && r.courier === 'Own Vehicle') {
+          return <span style={{ fontSize: 11, fontWeight: 700, color: '#14b8a6', whiteSpace: 'nowrap' }}>Own Fleet (₹0)</span>
+        }
+        if (r.logisticsAmount <= 0) {
+          return <span style={{ fontSize: 11, fontWeight: 600, color: '#fbbf24', whiteSpace: 'nowrap' }}>Charge Pending</span>
+        }
+        return (
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: '#22c55e' }}>{currency(r.logisticsAmount)}</div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              {r.ratePerKg != null ? `₹${r.ratePerKg.toFixed(1)}/KG` : '—'}
+              {r.freightPctOfInv != null ? ` · ${r.freightPctOfInv.toFixed(1)}% Inv` : ''}
+            </div>
           </div>
-        </div>
-      ),
+        )
+      },
     },
     {
       key: 'rcaCategory',
@@ -716,41 +700,34 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
                 border: `1px solid ${isLiveSync ? '#10b98150' : '#f59e0b50'}`,
               }}>
                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: isLiveSync ? '#10b981' : '#fbbf24' }} />
-                {isLiveSync ? `Live Synced (${LOGISTICS_COST_TAB})` : (isLoading ? 'Syncing Sheet…' : 'Sync Issue')}
+                {isLiveSync ? `Source: ${MASTER_PO_TAB} (gid=${MASTER_PO_GID})` : (isLoading ? 'Syncing Sheet…' : 'Awaiting Master PO Data')}
               </span>
             </div>
             <p style={{ margin: '6px 0 0', fontSize: 13, color: '#94a3b8' }}>
               Active Scope: <strong style={{ color: '#38bdf8' }}>{activeScopeLabel}</strong> · Master PO AL <code>Status</code> split into{' '}
               <strong style={{ color: '#4ade80' }}>{analytics.pendingDispatchPos?.length || 0} Pending for Dispatch</strong> (Priority Queue) vs{' '}
-              <strong style={{ color: '#cbd5e1' }}>{analytics.shipments.length} Dispatched POs</strong> (RCA)
-              {lastSynced ? ` · Synced ${new Date(lastSynced).toLocaleTimeString()}` : ''}
+              <strong style={{ color: '#cbd5e1' }}>{analytics.shipments.length} Dispatched POs</strong> (RCA) · Unique <code>Transport Charge</code> per PO
             </p>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button
-              onClick={() => { loadLiveData(); feed?.refresh?.() }}
-              disabled={isLoading || feed?.loading}
+              onClick={() => { onRefresh?.(); if (!onRefresh) feed?.refresh?.() }}
+              disabled={isLoading}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#1e293b', border: '1px solid #334155', color: '#f1f5f9', padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: isLoading ? 'wait' : 'pointer' }}
             >
-              ↻ {isLoading || feed?.loading ? 'Syncing…' : 'Refresh Live Sheets'}
+              ↻ {isLoading ? 'Syncing…' : 'Refresh Live Sheets'}
             </button>
             <a
-              href={`https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/edit#gid=${LOGISTICS_COST_GID}`}
+              href={`https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/edit#gid=${MASTER_PO_GID}`}
               target="_blank"
               rel="noopener noreferrer"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#0ea5e9', color: '#fff', padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none' }}
             >
-              📊 Open Logistics Cost Sheet
+              📊 Open {MASTER_PO_TAB} Sheet
             </a>
           </div>
         </div>
-
-        {syncError && (
-          <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: 12 }}>
-            {syncError}
-          </div>
-        )}
 
         {/* TAB-WIDE MONTH FILTER + CROSS-FILTER CONTROLS */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16, paddingTop: 14, borderTop: '1px solid #334155' }}>

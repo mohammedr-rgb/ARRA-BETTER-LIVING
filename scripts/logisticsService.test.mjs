@@ -183,3 +183,48 @@ test('computes full-tab month slicing, MoM trends by platform & carrier, and upc
   assert.ok(carrierTrends.some(c => c.carrier === 'LCC' && c.predictedUpcomingCost === 18667))
   assert.equal(typeof computeMonthlyTrendsAndForecast, 'function')
 })
+
+test('derives logistics analytics directly from Master PO_Data using unique Transport Charge and Own Vehicle / Pending split', () => {
+  const masterPoRows = [
+    // Multi-SKU PO where Transport Charge 2,319.98 is repeated across lines & missing Invoice No on one line
+    { 'PO Number': '584P1K7L', Platform: 'Amazon Vendor', City: 'BANGALORE', State: 'Karnataka', Status: 'Delivered', Transporter: 'CXL Logistics', 'Transport Charge': '2,319.98', 'Invoice No': 'INV-144', 'Invoice Value': '30,000', 'Invoice Date (MM-DD-YYYY)': '11-10-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-12-2026', 'PO Qty': '50', 'Dispatched QTY': '50', Tonnage: "100 KG'S", 'Box Count': '5' },
+    { 'PO Number': '584P1K7L', Platform: 'Amazon Vendor', City: 'BANGALORE', State: 'Karnataka', Status: 'Delivered', Transporter: 'CXL Logistics', 'Transport Charge': '2,319.98', 'Invoice No': '', 'Invoice Value': '30,000', 'Invoice Date (MM-DD-YYYY)': '11-10-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-12-2026', 'PO Qty': '50', 'Dispatched QTY': '50', Tonnage: "100 KG'S", 'Box Count': '5' },
+    // Own Vehicle Coimbatore dispatch at ₹0 external charge -> must appear in shipments at ₹0 and NOT dilute billed ₹/KG rate
+    { 'PO Number': 'JCE-OWN-1', Platform: 'Swiggy', City: 'COIMBATORE', State: 'Tamil Nadu', Status: 'Delivered', Transporter: 'Own Vehicle', 'Transport Charge': '0.00', 'Invoice No': 'INV-170', 'Invoice Date (MM-DD-YYYY)': '11-11-2026', 'Actual Delivery Date(MM-DD-YYYY)': '11-12-2026', 'PO Qty': '200', 'Dispatched QTY': '200', Tonnage: "200 KG'S", 'Box Count': '20' },
+    // Pending for Dispatch PO -> goes strictly to pendingDispatchPos
+    { 'PO Number': 'PEND-1', Platform: 'Blinkit', City: 'COIMBATORE', State: 'Tamil Nadu', Status: 'Pending for Dispatch', 'PO Released Date(MM-DD-YYYY)': '12-10-2026', 'Expiry Date(MM-DD-YYYY)': '12-25-2026', 'PO Qty': '100', Tonnage: "100 KG'S", 'Box Count': '10' },
+    // Un-dispatched Cancelled PO (no transporter, no charge) -> excluded from dispatched RCA
+    { 'PO Number': 'CANC-0', Platform: 'Swiggy', City: 'MUMBAI', State: 'Maharashtra', Status: 'Cancelled', 'PO Released Date(MM-DD-YYYY)': '11-05-2026', 'PO Qty': '40', Tonnage: "40 KG'S", 'Box Count': '4' },
+  ]
+
+  const analytics = buildLogisticsAnalytics({
+    masterPoRows,
+    aliases: { Swiggy: 'Swiggy Instamart' },
+    todayIso: '2026-12-12',
+  })
+
+  assert.equal(analytics.shipments.length, 2)
+  const cxlPo = analytics.shipments.find(s => s.poNumber === '584P1K7L')
+  assert.equal(Math.round(cxlPo.logisticsAmount * 100) / 100, 2319.98)
+  assert.equal(cxlPo.weightKg, 200)
+  assert.equal(cxlPo.invoiceValue, 30000)
+
+  const ownPo = analytics.shipments.find(s => s.poNumber === 'JCE-OWN-1')
+  assert.equal(ownPo.courier, 'Own Vehicle')
+  assert.equal(ownPo.logisticsAmount, 0)
+  assert.equal(ownPo.isOptimalCarrier, true)
+
+  assert.equal(analytics.pendingDispatchPos.length, 1)
+  assert.equal(analytics.pendingDispatchPos[0].poNumber, 'PEND-1')
+  assert.equal(analytics.pendingDispatchPos[0].recommendedCarrier, 'Own Vehicle')
+
+  const kpis = summarizeLogisticsSlice({
+    shipments: analytics.shipments,
+    salesByPlat: analytics.salesByPlat,
+    adsByPlat: analytics.adsByPlat,
+    benchmarks: analytics.benchmarks,
+  })
+  assert.equal(Math.round(kpis.totalCost * 100) / 100, 2319.98)
+  // Billed tonnage is only the 200 KG on 584P1K7L (not diluted by Own Vehicle's 200 KG at ₹0)
+  assert.equal(Math.round(kpis.avgRate * 100) / 100, 11.60)
+})

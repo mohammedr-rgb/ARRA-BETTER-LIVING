@@ -10,8 +10,10 @@ import { normalizeCityName } from './v2/salesAnalytics.js'
 import { normalizeAlias, salesDate } from './v2/salesPrimitives.js'
 
 export const LOGISTICS_SPREADSHEET_ID = '14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI'
-export const LOGISTICS_COST_GID = '2067374229'
-export const LOGISTICS_COST_TAB = 'Logistics Cost'
+export const MASTER_PO_GID = '1664329820'
+export const MASTER_PO_TAB = 'Master PO_Data'
+export const LOGISTICS_COST_GID = MASTER_PO_GID
+export const LOGISTICS_COST_TAB = MASTER_PO_TAB
 
 export function parseLogisticsDate(raw) {
   const text = String(raw ?? '').trim()
@@ -45,6 +47,8 @@ export function normalizeCarrierName(raw) {
   if (/cxl/i.test(text)) return 'CXL Logistics'
   if (/^lcc/i.test(text)) return 'LCC'
   if (/pon\s*pure/i.test(text)) return 'Pon Pure Logistics'
+  if (/own\s*vehicle/i.test(text)) return 'Own Vehicle'
+  if (/shiprocket/i.test(text)) return 'Shiprocket Courier'
   return text
 }
 
@@ -147,49 +151,99 @@ function buildMasterPoLookup(masterPoRows = [], aliases = {}) {
       byPo.set(key, {
         poNumber: po,
         platform: normalizeAlias(r['Platform'] || 'Unknown', aliases),
+        entity: String(r['Entity'] || '').trim(),
         city: normalizeCityName(r['City'] ?? r['City '] ?? '', r['FacilityName']) || 'Unspecified',
         state: String(r['State'] ?? '').trim(),
         hubName: String(r['FacilityName'] || '').trim(),
+        pincode: String(r['Pincode'] || '').trim(),
         status: String(r['Status'] || '').trim(),
         remarks: String(r['Remarks'] || '').trim(),
+        courier: normalizeCarrierName(r['Transporter'] ?? r['Courier']),
+        trackingNo: String(r['Tracking No'] || '').trim(),
+        appointmentId: String(r['Appointment ID'] || '').trim(),
+        grnDetails: String(r['GRN details'] || '').trim(),
+        rtoReason: String(r['RTO Reason'] || '').trim(),
+        rtoStatus: String(r['RTO Status'] || '').trim(),
+        returnTransporter: String(r['Return Transporter Details'] || '').trim(),
+        poDateIso: isoFromMMDD(r['DATE(MM-DD-YYYY)']),
         releasedIso: isoFromMMDD(r['PO Released Date(MM-DD-YYYY)']),
         invoiceIso: isoFromMMDD(r['Invoice Date (MM-DD-YYYY)']),
         appointmentIso: isoFromMMDD(r['Appointment Date(MM-DD-YYYY)']),
         expiryIso: isoFromMMDD(r['Expiry Date(MM-DD-YYYY)']),
         actualDeliveryIso: isoFromMMDD(r['Actual Delivery Date(MM-DD-YYYY)']),
         poQty: 0,
+        dispatchedQty: 0,
         deliveredQty: 0,
         rejectedQty: 0,
         tonnageKg: 0,
         boxes: 0,
         poValue: 0,
         invoiceValue: 0,
+        dnAmount: 0,
+        rtoValueAtRisk: 0,
+        uniqueCharges: new Set(),
+        uniqueInvoices: new Set(),
+        uniqueInvoiceValues: new Set(),
         lines: [],
       })
     }
     const agg = byPo.get(key)
     const qty = num(r['PO Qty'])
+    const disp = num(r['Dispatched QTY'] ?? r['Dispatched Qty'])
     const del = num(r['Delivered QTY'] ?? r['Delivered Qty'])
     const rej = num(r['Rejected Qty'])
     const prod = String(r['Product'] || '').trim()
-    const econ = resolveSaleSheetEconomics({ productName: prod, units: qty })
+    const econ = resolveSaleSheetEconomics({ productName: prod, units: disp > 0 ? disp : qty })
     const w = num(r['Tonnage']) > 0 ? num(r['Tonnage']) : econ.derivedTonnageKg
     const b = num(r['Box Count']) > 0 ? num(r['Box Count']) : econ.derivedBoxes
 
     agg.poQty += qty
+    agg.dispatchedQty += disp
     agg.deliveredQty += del
     agg.rejectedQty += rej
     agg.tonnageKg += w
     agg.boxes += b
+
+    const tc = Math.round(num(r['Transport Charge']) * 100) / 100
+    if (tc > 0) agg.uniqueCharges.add(tc)
+
+    const invNo = String(r['Invoice No'] || '').trim()
+    if (invNo) agg.uniqueInvoices.add(invNo)
+
     const pv = num(r['PO Value with Tax'])
-    const iv = num(r['Invoice Value'])
+    const iv = Math.round(num(r['Invoice Value']) * 100) / 100
     if (pv > agg.poValue) agg.poValue = pv
-    if (iv > agg.invoiceValue) agg.invoiceValue = iv
+    if (iv > 0) {
+      agg.uniqueInvoiceValues.add(iv)
+      if (iv > agg.invoiceValue) agg.invoiceValue = iv
+    }
+
+    const dn = num(r['DN amount'])
+    if (dn > agg.dnAmount) agg.dnAmount = dn
+    const rtoRisk = num(r['RTO Value at Risk'])
+    if (rtoRisk > agg.rtoValueAtRisk) agg.rtoValueAtRisk = rtoRisk
+
+    const rowCourier = normalizeCarrierName(r['Transporter'] ?? r['Courier'])
+    if (agg.courier === 'Unknown' && rowCourier !== 'Unknown') agg.courier = rowCourier
+    if (!agg.trackingNo && r['Tracking No']) agg.trackingNo = String(r['Tracking No']).trim()
+    if (!agg.appointmentId && r['Appointment ID']) agg.appointmentId = String(r['Appointment ID']).trim()
+    if (!agg.pincode && r['Pincode']) agg.pincode = String(r['Pincode']).trim()
+    if (!agg.grnDetails && r['GRN details']) agg.grnDetails = String(r['GRN details']).trim()
+    if (!agg.invoiceIso) agg.invoiceIso = isoFromMMDD(r['Invoice Date (MM-DD-YYYY)'])
+    if (!agg.releasedIso) agg.releasedIso = isoFromMMDD(r['PO Released Date(MM-DD-YYYY)'])
+    if (!agg.poDateIso) agg.poDateIso = isoFromMMDD(r['DATE(MM-DD-YYYY)'])
     if (!agg.actualDeliveryIso) agg.actualDeliveryIso = isoFromMMDD(r['Actual Delivery Date(MM-DD-YYYY)'])
     if (!agg.appointmentIso) agg.appointmentIso = isoFromMMDD(r['Appointment Date(MM-DD-YYYY)'])
     if (!agg.expiryIso) agg.expiryIso = isoFromMMDD(r['Expiry Date(MM-DD-YYYY)'])
     if (!agg.remarks && r['Remarks']) agg.remarks = String(r['Remarks']).trim()
-    agg.lines.push({ product: prod, qty, tonnageKg: w, boxes: b })
+    if (!agg.rtoReason && r['RTO Reason']) agg.rtoReason = String(r['RTO Reason']).trim()
+    if (!agg.rtoStatus && r['RTO Status']) agg.rtoStatus = String(r['RTO Status']).trim()
+    agg.lines.push({ product: prod, qty: disp > 0 ? disp : qty, tonnageKg: w, boxes: b })
+  }
+
+  for (const agg of byPo.values()) {
+    agg.uniqueTransportCharge = [...agg.uniqueCharges].reduce((sum, v) => sum + v, 0)
+    agg.invoicesJoined = [...agg.uniqueInvoices].join(', ')
   }
   return byPo
 }
@@ -562,6 +616,9 @@ function classifyRcaCategory(s) {
   if (classifyDispatchBucket(s.poStatus) === 'exception') {
     return 'Delivery Exception (RTO / Cancelled / No Stock)'
   }
+  if (s.logisticsAmount <= 0 && s.courier !== 'Own Vehicle' && s.courier !== 'Unknown') {
+    return 'Awaiting Transport Charge Entry'
+  }
   if (s.slaMet === false) {
     return 'Appointment SLA Breach'
   }
@@ -581,96 +638,168 @@ export function buildLogisticsAnalytics({
 } = {}) {
   const poMap = buildMasterPoLookup(masterPoRows, aliases)
 
-  // Group Logistics Cost rows into unique PO shipments, avoiding invoice freight duplication across SKUs
-  const poGroupMap = new Map()
-  for (let i = 0; i < logisticsLines.length; i++) {
-    const line = logisticsLines[i]
-    const key = line.poNumber ? line.poNumber.toUpperCase() : (line.invoiceNo ? `INV:${line.invoiceNo}` : `ROW:${i}`)
-    if (!poGroupMap.has(key)) {
-      poGroupMap.set(key, {
-        poNumber: line.poNumber,
-        location: line.location,
-        platform: line.platform,
-        hubName: line.hubName,
-        courier: line.courier,
-        invoiceDateIso: line.invoiceDateIso,
-        month: line.month,
-        qty: 0,
-        weightKg: 0,
-        boxes: 0,
-        invoiceBuckets: new Map(),
-        invoices: new Set(),
-        skuLines: [],
+  const rawShipments = []
+  if (logisticsLines && logisticsLines.length > 0) {
+    // Legacy / optional Logistics Cost line grouping (kept for unit tests or fallback)
+    const poGroupMap = new Map()
+    for (let i = 0; i < logisticsLines.length; i++) {
+      const line = logisticsLines[i]
+      const key = line.poNumber ? line.poNumber.toUpperCase() : (line.invoiceNo ? `INV:${line.invoiceNo}` : `ROW:${i}`)
+      if (!poGroupMap.has(key)) {
+        poGroupMap.set(key, {
+          poNumber: line.poNumber,
+          location: line.location,
+          platform: line.platform,
+          hubName: line.hubName,
+          courier: line.courier,
+          invoiceDateIso: line.invoiceDateIso,
+          month: line.month,
+          qty: 0,
+          weightKg: 0,
+          boxes: 0,
+          invoiceBuckets: new Map(),
+          invoices: new Set(),
+          skuLines: [],
+        })
+      }
+      const g = poGroupMap.get(key)
+      g.qty += line.qty
+      g.weightKg += line.weightKg
+      g.boxes += line.boxes
+      if (line.invoiceNo) g.invoices.add(line.invoiceNo)
+      const invKey = line.invoiceNo || '__default__'
+      const invAgg = g.invoiceBuckets.get(invKey) || { logisticsAmount: 0, invoiceValue: 0 }
+      if (line.logisticsAmount > invAgg.logisticsAmount) invAgg.logisticsAmount = line.logisticsAmount
+      if (line.invoiceValue > invAgg.invoiceValue) invAgg.invoiceValue = line.invoiceValue
+      g.invoiceBuckets.set(invKey, invAgg)
+      g.skuLines.push({ productName: line.productName, qty: line.qty, weightKg: line.weightKg, boxes: line.boxes })
+    }
+
+    for (const g of poGroupMap.values()) {
+      let logisticsAmount = 0
+      let invoiceValue = 0
+      for (const inv of g.invoiceBuckets.values()) {
+        logisticsAmount += inv.logisticsAmount
+        invoiceValue += inv.invoiceValue
+      }
+      const poMaster = g.poNumber ? poMap.get(g.poNumber.toUpperCase()) : null
+      if (!invoiceValue && poMaster) invoiceValue = poMaster.invoiceValue || poMaster.poValue || 0
+      const weightKg = g.weightKg > 0 ? g.weightKg : (poMaster?.tonnageKg || 0)
+      const startIso = g.invoiceDateIso || poMaster?.invoiceIso || poMaster?.releasedIso || null
+      const deliveryIso = poMaster?.actualDeliveryIso || null
+      const transitDays = (startIso && deliveryIso) ? Math.max(0, diffDaysIso(startIso, deliveryIso)) : null
+      const poLeadDays = (poMaster?.releasedIso && deliveryIso) ? Math.max(0, diffDaysIso(poMaster.releasedIso, deliveryIso)) : null
+      const delayDays = (poMaster?.appointmentIso && deliveryIso) ? diffDaysIso(poMaster.appointmentIso, deliveryIso) : null
+      const slaMet = delayDays != null ? delayDays <= 0 : null
+      const ratePerKg = (logisticsAmount > 0 && weightKg > 0) ? logisticsAmount / weightKg : null
+      const freightPctOfInv = invoiceValue > 0 ? (logisticsAmount / invoiceValue) * 100 : null
+
+      rawShipments.push({
+        poNumber: g.poNumber,
+        invoice: [...g.invoices].join(', '),
+        trackingNo: poMaster?.trackingNo || '',
+        pincode: poMaster?.pincode || '',
+        invoiceDateIso: g.invoiceDateIso,
+        month: g.month || (startIso ? startIso.slice(0, 7) : ''),
+        location: (g.location && g.location !== 'Unspecified') ? g.location : (poMaster?.city || 'Unspecified'),
+        platform: (g.platform && g.platform !== 'Unknown') ? g.platform : (poMaster?.platform || 'Unknown'),
+        hubName: g.hubName || poMaster?.hubName || '',
+        courier: g.courier,
+        qty: g.qty,
+        weightKg,
+        boxes: g.boxes,
+        invoiceValue,
+        logisticsAmount,
+        ratePerKg,
+        freightPctOfInv,
+        skuCount: g.skuLines.length,
+        skuSummary: g.skuLines.map(s => s.productName).filter(Boolean).join(', '),
+        poStatus: poMaster?.status || 'Unmatched PO',
+        poState: poMaster?.state || '',
+        poRemarks: poMaster?.remarks || '',
+        rtoReason: poMaster?.rtoReason || '',
+        rtoStatus: poMaster?.rtoStatus || '',
+        grnDetails: poMaster?.grnDetails || '',
+        dnAmount: poMaster?.dnAmount || 0,
+        poReleasedIso: poMaster?.releasedIso || null,
+        appointmentIso: poMaster?.appointmentIso || null,
+        expiryIso: poMaster?.expiryIso || null,
+        actualDeliveryIso: deliveryIso,
+        refDateIso: startIso,
+        transitDays,
+        poLeadDays,
+        delayDays,
+        slaMet,
+        rejectedQty: poMaster?.rejectedQty || 0,
+        deliveredQty: poMaster?.deliveredQty || 0,
+        poMatched: Boolean(poMaster),
+        dispatchBucket: classifyDispatchBucket(poMaster?.status || 'Unmatched PO'),
       })
     }
-    const g = poGroupMap.get(key)
-    g.qty += line.qty
-    g.weightKg += line.weightKg
-    g.boxes += line.boxes
-    if (line.invoiceNo) g.invoices.add(line.invoiceNo)
-    const invKey = line.invoiceNo || '__default__'
-    const invAgg = g.invoiceBuckets.get(invKey) || { logisticsAmount: 0, invoiceValue: 0 }
-    if (line.logisticsAmount > invAgg.logisticsAmount) invAgg.logisticsAmount = line.logisticsAmount
-    if (line.invoiceValue > invAgg.invoiceValue) invAgg.invoiceValue = line.invoiceValue
-    g.invoiceBuckets.set(invKey, invAgg)
-    g.skuLines.push({ productName: line.productName, qty: line.qty, weightKg: line.weightKg, boxes: line.boxes })
-  }
+  } else {
+    // Primary Master PO_Data mode: aggregate PO-level using unique Transport Charge and all Master PO columns
+    for (const po of poMap.values()) {
+      const bucket = classifyDispatchBucket(po.status)
+      if (bucket === 'pending_dispatch') continue
+      const hasCharge = po.uniqueTransportCharge > 0
+      const hasCarrier = Boolean(po.courier && po.courier !== 'Unknown')
+      // Only include POs that were actually dispatched, delivered, assigned a transporter, or billed
+      if (!hasCharge && !hasCarrier && bucket !== 'delivered') continue
 
-  const rawShipments = []
-  for (const g of poGroupMap.values()) {
-    let logisticsAmount = 0
-    let invoiceValue = 0
-    for (const inv of g.invoiceBuckets.values()) {
-      logisticsAmount += inv.logisticsAmount
-      invoiceValue += inv.invoiceValue
+      const startIso = po.invoiceIso || po.releasedIso || po.poDateIso || null
+      const deliveryIso = po.actualDeliveryIso || null
+      const transitDays = (startIso && deliveryIso) ? Math.max(0, diffDaysIso(startIso, deliveryIso)) : null
+      const poLeadDays = (po.releasedIso && deliveryIso) ? Math.max(0, diffDaysIso(po.releasedIso, deliveryIso)) : null
+      const delayDays = (po.appointmentIso && deliveryIso) ? diffDaysIso(po.appointmentIso, deliveryIso) : null
+      const slaMet = delayDays != null ? delayDays <= 0 : null
+      const invoiceValue = po.invoiceValue || po.poValue || 0
+      const logisticsAmount = po.uniqueTransportCharge
+      const weightKg = po.tonnageKg || 0
+      const ratePerKg = (logisticsAmount > 0 && weightKg > 0) ? logisticsAmount / weightKg : (po.courier === 'Own Vehicle' ? 0 : null)
+      const freightPctOfInv = invoiceValue > 0 ? (logisticsAmount / invoiceValue) * 100 : null
+
+      rawShipments.push({
+        poNumber: po.poNumber,
+        invoice: po.invoicesJoined || '',
+        trackingNo: po.trackingNo,
+        pincode: po.pincode,
+        invoiceDateIso: startIso,
+        month: startIso ? startIso.slice(0, 7) : '',
+        location: po.city,
+        platform: po.platform,
+        hubName: po.hubName,
+        courier: po.courier,
+        qty: po.dispatchedQty > 0 ? po.dispatchedQty : po.poQty,
+        weightKg,
+        boxes: po.boxes,
+        invoiceValue,
+        logisticsAmount,
+        ratePerKg,
+        freightPctOfInv,
+        skuCount: po.lines.length,
+        skuSummary: po.lines.map(l => l.product).filter(Boolean).join(', '),
+        poStatus: po.status || 'Unknown',
+        poState: po.state,
+        poRemarks: po.remarks,
+        rtoReason: po.rtoReason,
+        rtoStatus: po.rtoStatus,
+        grnDetails: po.grnDetails,
+        dnAmount: po.dnAmount,
+        poReleasedIso: po.releasedIso,
+        appointmentIso: po.appointmentIso,
+        expiryIso: po.expiryIso,
+        actualDeliveryIso: deliveryIso,
+        refDateIso: startIso,
+        transitDays,
+        poLeadDays,
+        delayDays,
+        slaMet,
+        rejectedQty: po.rejectedQty,
+        deliveredQty: po.deliveredQty,
+        poMatched: true,
+        dispatchBucket: bucket,
+      })
     }
-    const poMaster = g.poNumber ? poMap.get(g.poNumber.toUpperCase()) : null
-    if (!invoiceValue && poMaster) invoiceValue = poMaster.invoiceValue || poMaster.poValue || 0
-    const weightKg = g.weightKg > 0 ? g.weightKg : (poMaster?.tonnageKg || 0)
-    const startIso = g.invoiceDateIso || poMaster?.invoiceIso || poMaster?.releasedIso || null
-    const deliveryIso = poMaster?.actualDeliveryIso || null
-    const transitDays = (startIso && deliveryIso) ? Math.max(0, diffDaysIso(startIso, deliveryIso)) : null
-    const poLeadDays = (poMaster?.releasedIso && deliveryIso) ? Math.max(0, diffDaysIso(poMaster.releasedIso, deliveryIso)) : null
-    const delayDays = (poMaster?.appointmentIso && deliveryIso) ? diffDaysIso(poMaster.appointmentIso, deliveryIso) : null
-    const slaMet = delayDays != null ? delayDays <= 0 : null
-    const ratePerKg = weightKg > 0 ? logisticsAmount / weightKg : null
-    const freightPctOfInv = invoiceValue > 0 ? (logisticsAmount / invoiceValue) * 100 : null
-
-    rawShipments.push({
-      poNumber: g.poNumber,
-      invoice: [...g.invoices].join(', '),
-      invoiceDateIso: g.invoiceDateIso,
-      month: g.month || (startIso ? startIso.slice(0, 7) : ''),
-      location: (g.location && g.location !== 'Unspecified') ? g.location : (poMaster?.city || 'Unspecified'),
-      platform: (g.platform && g.platform !== 'Unknown') ? g.platform : (poMaster?.platform || 'Unknown'),
-      hubName: g.hubName || poMaster?.hubName || '',
-      courier: g.courier,
-      qty: g.qty,
-      weightKg,
-      boxes: g.boxes,
-      invoiceValue,
-      logisticsAmount,
-      ratePerKg,
-      freightPctOfInv,
-      skuCount: g.skuLines.length,
-      skuSummary: g.skuLines.map(s => s.productName).filter(Boolean).join(', '),
-      poStatus: poMaster?.status || 'Unmatched PO',
-      poState: poMaster?.state || '',
-      poRemarks: poMaster?.remarks || '',
-      poReleasedIso: poMaster?.releasedIso || null,
-      appointmentIso: poMaster?.appointmentIso || null,
-      expiryIso: poMaster?.expiryIso || null,
-      actualDeliveryIso: deliveryIso,
-      refDateIso: startIso,
-      transitDays,
-      poLeadDays,
-      delayDays,
-      slaMet,
-      rejectedQty: poMaster?.rejectedQty || 0,
-      deliveredQty: poMaster?.deliveredQty || 0,
-      poMatched: Boolean(poMaster),
-      dispatchBucket: classifyDispatchBucket(poMaster?.status || 'Unmatched PO'),
-    })
   }
 
   const benchmarks = summarizeCarrierBuckets(rawShipments)
@@ -827,6 +956,7 @@ export function summarizeLogisticsSlice({
 }) {
   let totalShipments = 0
   let totalTonnage = 0
+  let totalBilledTonnage = 0
   let totalCost = 0
   let totalInvoiceValue = 0
   let totalQty = 0
@@ -849,7 +979,9 @@ export function summarizeLogisticsSlice({
       agg = {
         ...extra,
         shipments: 0,
+        billedShipments: 0,
         tonnage: 0,
+        billedTonnage: 0,
         cost: 0,
         invoiceValue: 0,
         qty: 0,
@@ -866,6 +998,10 @@ export function summarizeLogisticsSlice({
     }
     agg.shipments++
     agg.tonnage += s.weightKg
+    if (s.logisticsAmount > 0) {
+      agg.billedShipments++
+      agg.billedTonnage += s.weightKg
+    }
     agg.cost += s.logisticsAmount
     agg.invoiceValue += s.invoiceValue
     agg.qty += s.qty
@@ -881,6 +1017,7 @@ export function summarizeLogisticsSlice({
   for (const s of shipments) {
     totalShipments++
     totalTonnage += s.weightKg
+    if (s.logisticsAmount > 0) totalBilledTonnage += s.weightKg
     totalCost += s.logisticsAmount
     totalInvoiceValue += s.invoiceValue
     totalQty += s.qty
@@ -899,7 +1036,7 @@ export function summarizeLogisticsSlice({
   const finalizeBucket = (agg) => ({
     ...agg,
     carrierList: [...agg.carriers].join(', '),
-    avgRate: agg.tonnage > 0 ? agg.cost / agg.tonnage : 0,
+    avgRate: agg.billedTonnage > 0 ? agg.cost / agg.billedTonnage : (agg.tonnage > 0 ? agg.cost / agg.tonnage : 0),
     costPerBox: agg.boxes > 0 ? agg.cost / agg.boxes : 0,
     freightPctOfInv: agg.invoiceValue > 0 ? (agg.cost / agg.invoiceValue) * 100 : null,
     avgTransitDays: agg.transitCount > 0 ? agg.transitSum / agg.transitCount : null,
@@ -952,12 +1089,13 @@ export function summarizeLogisticsSlice({
     totalShipments,
     poMatchedCount,
     totalTonnage,
+    totalBilledTonnage,
     totalCost,
     totalInvoiceValue,
     totalQty,
     totalBoxes,
     totalPotentialSavings,
-    avgRate: totalTonnage > 0 ? totalCost / totalTonnage : 0,
+    avgRate: totalBilledTonnage > 0 ? totalCost / totalBilledTonnage : (totalTonnage > 0 ? totalCost / totalTonnage : 0),
     costPerUnit: totalQty > 0 ? totalCost / totalQty : 0,
     costPerBox: totalBoxes > 0 ? totalCost / totalBoxes : 0,
     freightPctOfInv: totalInvoiceValue > 0 ? (totalCost / totalInvoiceValue) * 100 : null,
