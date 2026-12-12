@@ -6,9 +6,17 @@ import { PONumberLink } from '../components/PONumberLink'
 import { buildRTRiskContext, calculateRTRisk, getRiskLevel } from '../lib/rtrisk'
 import { boxTypeForLocation } from '../lib/v2/demandPlanning'
 import { buildOilDispatchSummary } from '../lib/oilSummary'
+import { buildLiveStockCoverLookup, getRowLiveStockCover, summarizePOStockCover } from '../lib/liveStockCover'
+import { buildLogisticsAnalytics } from '../lib/logisticsService'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
-import { buildCanonicalProductSignature } from '../lib/v2/masterPoAnalytics'
-import { normalizeAlias } from '../lib/v2/salesPrimitives'
+
+const TRANSPORTER_COLORS = {
+  'Rivigo Courier': '#f97316',
+  'CXL Logistics': '#3b82f6',
+  LCC: '#a855f7',
+  'Pon Pure Logistics': '#22c55e',
+  'Own Vehicle': '#14b8a6',
+}
 
 function getBoxType(row) {
   return boxTypeForLocation({
@@ -99,25 +107,13 @@ function PriorityPill({ rank }) {
   )
 }
 
-function summarizePOStockCover(lineItems, getLiveStockForRow) {
-  let checked = 0
-  let short = 0
-  for (const line of lineItems || []) {
-    const { stockQty } = getLiveStockForRow(line)
-    if (stockQty == null) continue
-    checked++
-    if (stockQty < num(line['PO Qty'])) short++
-  }
-  return { checked, short }
-}
-
 const DISPATCH_STATUSES = new Set(['Ready for Dispatch', 'Pending for Dispatch', 'Pending for Schedule'])
 const PRIORITY_STATUS_OPTIONS = ['All SLA', 'Pending for Dispatch', 'Pending for Schedule', 'Ready for Dispatch']
 
 export default function DispatchTab({ data, allData, onOpenPO }) {
   const feed = useSalesFeed()
   const config = feed?.config || { platformAliases: {} }
-  const sourceData = feed?.sourceData || { inventory: [], sales: [] }
+  const sourceData = feed?.sourceData || { inventory: [], sales: [], ads: [] }
   const [selectedMonths, setSelectedMonths] = useState(() => new Set())
   const [priorityPlatformFilter, setPriorityPlatformFilter] = useState('All')
   const [priorityStatusFilter, setPriorityStatusFilter] = useState('All SLA')
@@ -127,40 +123,47 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
 
   const rtContext = useMemo(() => buildRTRiskContext(allData || data), [allData, data])
 
-  const liveSkuLookup = useMemo(() => {
-    const invByKey = new Map()
-    for (const inv of sourceData.inventory) {
-      const key = `${inv.platform}|${inv.signature}`
-      invByKey.set(key, (invByKey.get(key) || 0) + (inv.stockQty || 0))
-    }
-    let maxDate = ''
-    for (const s of sourceData.sales) {
-      if (s.date && s.date > maxDate) maxDate = s.date
-    }
-    const cutoff = maxDate
-      ? new Date(Date.parse(`${maxDate}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10)
-      : ''
-    const sales30 = new Map()
-    const distinctDates = new Set()
-    for (const s of sourceData.sales) {
-      if (cutoff && s.date < cutoff) continue
-      distinctDates.add(s.date)
-      const key = `${s.platform}|${s.signature}`
-      sales30.set(key, (sales30.get(key) || 0) + (s.units || 0))
-    }
-    const spanDays = Math.max(1, Math.min(30, distinctDates.size || 30))
-    return { invByKey, sales30, spanDays }
-  }, [sourceData.inventory, sourceData.sales])
+  const liveSkuLookup = useMemo(() => buildLiveStockCoverLookup({
+    inventoryRows: sourceData.inventory,
+    salesRows: sourceData.sales,
+    aliases: config.platformAliases,
+  }), [sourceData.inventory, sourceData.sales, config.platformAliases])
 
-  const getLiveStockForRow = useCallback((row) => {
-    const plat = normalizeAlias(row['Platform'] || '', config.platformAliases)
-    const sig = buildCanonicalProductSignature(row['Product'] || '').signature
-    const key = `${plat}|${sig}`
-    if (!liveSkuLookup.invByKey.has(key)) return { stockQty: null, doi: null }
-    const stockQty = liveSkuLookup.invByKey.get(key)
-    const drr = (liveSkuLookup.sales30.get(key) || 0) / liveSkuLookup.spanDays
-    return { stockQty, doi: drr > 0 ? stockQty / drr : null }
-  }, [config.platformAliases, liveSkuLookup])
+  const getLiveStockForRow = useCallback(
+    (row) => getRowLiveStockCover(row, liveSkuLookup, config.platformAliases),
+    [liveSkuLookup, config.platformAliases],
+  )
+
+  const poTransporterLookup = useMemo(() => {
+    const logistics = buildLogisticsAnalytics({
+      masterPoRows: allData || data,
+      salesRows: sourceData.sales,
+      adsRows: sourceData.ads,
+      aliases: config.platformAliases,
+    })
+    const map = new Map()
+    for (const rec of logistics.openPoRecommendations || []) {
+      if (rec.poNumber) map.set(rec.poNumber.toUpperCase(), rec)
+    }
+    for (const s of logistics.shipments || []) {
+      const key = s.poNumber?.toUpperCase()
+      if (key && !map.has(key)) {
+        map.set(key, {
+          recommendedCarrier: s.recommendedCarrier,
+          operatingZone: s.operatingZone,
+          estFreightCost: s.estRecommendedCost,
+          recommendationReason: s.recommendationReason,
+          minFloorApplied: false,
+        })
+      }
+    }
+    return map
+  }, [allData, data, sourceData.sales, sourceData.ads, config.platformAliases])
+
+  const getTransporterForPO = useCallback((poNumber) => {
+    const key = String(poNumber ?? '').trim().toUpperCase()
+    return key ? poTransporterLookup.get(key) || null : null
+  }, [poTransporterLookup])
 
   const getRTRiskForRow = useCallback((row) => {
     const risk = calculateRTRisk(row, allData || data, rtContext)
@@ -436,6 +439,9 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
       ['Tonnage', 'Tonnage'],
       ['Box Count', 'Box Count'],
       ['__stock', 'Live Stock (Units)'],
+      ['__doi', 'Live DOI (Days)'],
+      ['__transporter', 'Suggested Transporter'],
+      ['__estFreight', 'Est. Freight (₹)'],
       ['MRP', 'MRP'],
       ['Expiry Date(MM-DD-YYYY)', 'PO Expiry Date'],
       ['Appointment Date(MM-DD-YYYY)', 'Appointment Date'],
@@ -454,6 +460,18 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
       if (k === '__stock') {
         const { stockQty } = getLiveStockForRow(r)
         return stockQty == null ? '' : stockQty
+      }
+      if (k === '__doi') {
+        const { doi } = getLiveStockForRow(r)
+        return doi == null ? '' : doi.toFixed(1)
+      }
+      if (k === '__transporter') {
+        const tr = getTransporterForPO(r['PO Number'])
+        return csvEscape(tr ? `${tr.recommendedCarrier} (${tr.operatingZone})` : '')
+      }
+      if (k === '__estFreight') {
+        const tr = getTransporterForPO(r['PO Number'])
+        return tr?.estFreightCost != null ? Math.round(tr.estFreightCost) : ''
       }
       if (k === 'Box Type') return csvEscape(getBoxType(r))
       if (k === 'Tonnage' || k === 'Box Count' || k === 'PO Qty' || k === 'MRP') return num(r[k])
@@ -689,20 +707,65 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
             { key: 'alert', label: 'Production Alert', accessor: r => r.rank, exportAccessor: r => r.alert, render: r => <ProductionAlertPill alert={r.alert} /> },
             {
               key: 'stockCover',
-              label: 'Live Stock Cover',
+              label: 'Live Stock Cover (Sales + Inv)',
               accessor: r => {
-                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
-                return checked ? (short > 0 ? 0 : 2) : 1
+                const { checked, short, minDoi } = summarizePOStockCover(r.lineItems, liveSkuLookup, config.platformAliases)
+                if (!checked) return 99999
+                if (short > 0) return -1000 + (minDoi ?? 0)
+                return minDoi ?? 9999
               },
               exportAccessor: r => {
-                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
-                return !checked ? 'No stock feed' : short > 0 ? `${short}/${checked} SKUs short` : 'Covered'
+                const { checked, short, minDoi, totalStockQty, totalDrr } = summarizePOStockCover(r.lineItems, liveSkuLookup, config.platformAliases)
+                if (!checked) return 'No stock feed'
+                const doiTxt = minDoi != null ? `${minDoi.toFixed(1)}d DOI` : 'No DRR'
+                return `${Math.round(totalStockQty)}u (${doiTxt} · ${totalDrr.toFixed(1)}/d)${short > 0 ? ` · ${short}/${checked} short` : ''}`
               },
               render: r => {
-                const { checked, short } = summarizePOStockCover(r.lineItems, getLiveStockForRow)
-                if (!checked) return <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
-                if (short > 0) return <span style={{ color: '#f87171', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>{short}/{checked} short</span>
-                return <span style={{ color: '#4ade80', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>Covered</span>
+                const { checked, short, minDoi, totalStockQty, totalDrr, scope } = summarizePOStockCover(r.lineItems, liveSkuLookup, config.platformAliases)
+                if (!checked) return <span style={{ color: '#64748b', fontSize: 11 }}>No live feed</span>
+                const isCritical = short > 0 || totalStockQty === 0 || (minDoi != null && minDoi < 7)
+                const isWarn = !isCritical && minDoi != null && minDoi < 15
+                const badgeColor = isCritical ? '#f87171' : isWarn ? '#fbbf24' : '#4ade80'
+                return (
+                  <div style={{ whiteSpace: 'nowrap', fontSize: 11, lineHeight: 1.35 }}>
+                    <div style={{ fontWeight: 700, color: badgeColor }}>
+                      {totalStockQty === 0 ? '0u OOS' : `${Math.round(totalStockQty).toLocaleString('en-IN')}u`}
+                      {minDoi != null ? ` · ${minDoi.toFixed(1)}d DOI` : ''}
+                      {short > 0 ? ` (${short} short)` : ''}
+                    </div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>
+                      DRR {totalDrr.toFixed(1)}/d · {scope === 'city' ? 'City Inv' : 'Plat Inv'}
+                    </div>
+                  </div>
+                )
+              },
+            },
+            {
+              key: 'transporter',
+              label: 'Transporter Suggestion',
+              accessor: r => getTransporterForPO(r['PO Number'])?.recommendedCarrier || 'zzz',
+              exportAccessor: r => {
+                const tr = getTransporterForPO(r['PO Number'])
+                return tr ? `${tr.recommendedCarrier} [${tr.operatingZone}] Est ₹${Math.round(tr.estFreightCost ?? 0)}` : '—'
+              },
+              render: r => {
+                const tr = getTransporterForPO(r['PO Number'])
+                if (!tr || !tr.recommendedCarrier || tr.recommendedCarrier === '—') {
+                  return <span style={{ color: '#64748b', fontSize: 11 }}>—</span>
+                }
+                const c = TRANSPORTER_COLORS[tr.recommendedCarrier] || '#38bdf8'
+                return (
+                  <div style={{ whiteSpace: 'nowrap', fontSize: 11, lineHeight: 1.35 }}>
+                    <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 10, fontWeight: 700, background: `${c}20`, color: c, border: `1px solid ${c}44` }}>
+                      ★ {tr.recommendedCarrier}
+                    </span>
+                    <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                      {tr.operatingZone}
+                      {tr.estFreightCost != null ? ` · ₹${Math.round(tr.estFreightCost).toLocaleString('en-IN')}` : ''}
+                      {tr.minFloorApplied ? ' (min)' : ''}
+                    </div>
+                  </div>
+                )
               },
             },
             {
