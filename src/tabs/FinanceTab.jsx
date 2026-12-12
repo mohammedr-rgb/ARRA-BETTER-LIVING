@@ -435,7 +435,7 @@ export default function FinanceTab({ onOpenPO }) {
       notDueCount: monthFilteredNotDue.length,
       grnPendingCount: enrichedRows.filter(r => !r.hasGrn).length
     }
-  }, [activeSubTab, cache.instamart, instaFilter, debouncedSearch, rowMatchesMonth])
+  }, [activeSubTab, cache.instamart, instaFilter, debouncedSearch, rowMatchesMonth, onOpenPO])
 
   // ==========================================
   // 3. BLINKIT TAB DATA & METRICS
@@ -537,7 +537,7 @@ export default function FinanceTab({ onOpenPO }) {
       sellerCount: monthFilteredSeller.length,
       grnPendingCount: enrichedRows.filter(r => !r.hasGrn).length
     }
-  }, [activeSubTab, cache.blinkit, blinkitFilter, debouncedSearch, rowMatchesMonth])
+  }, [activeSubTab, cache.blinkit, blinkitFilter, debouncedSearch, rowMatchesMonth, onOpenPO])
 
   // ==========================================
   // 4. AMAZON TAB DATA & METRICS
@@ -668,7 +668,7 @@ export default function FinanceTab({ onOpenPO }) {
       { key: 'INV AMOUNT', label: 'Invoice Amount (₹)', align: 'right', accessor: row => num(row['INV AMOUNT']), render: row => <span style={{ color: '#22c55e', fontWeight: 700 }}>₹{num(row['INV AMOUNT']).toLocaleString('en-IN')}</span> },
     ]
     return { stats, shopifyFiltered, rkFiltered, shopifyColumns, rkColumns }
-  }, [activeSubTab, cache.channels, debouncedSearch, rowMatchesMonth])
+  }, [activeSubTab, cache.channels, debouncedSearch, rowMatchesMonth, onOpenPO])
 
   return (
     <>

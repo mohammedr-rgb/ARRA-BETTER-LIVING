@@ -44,7 +44,6 @@ export function PODetailsPage({ po, data, onBack }) {
     )
   }
 
-  const base = lines[0] || {}
   const summary = {
     city: firstNonEmpty(lines, 'City') || '—',
     platform: firstNonEmpty(lines, 'Platform') || '—',

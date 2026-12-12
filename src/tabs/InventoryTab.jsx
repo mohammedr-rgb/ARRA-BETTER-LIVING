@@ -44,7 +44,7 @@ const matchOilLabel = (product) => {
   return null
 }
 
-export default function InventoryTab({ data }) {
+export default function InventoryTab({ data, allData, globalPlatform = 'All', onOpenPO }) {
   const [purchaseSubView, setPurchaseSubView] = useState('lines') // 'lines', 'entity', 'product'
   const [purchaseEntityFilter, setPurchaseEntityFilter] = useState('all') // 'all' = All Entities, 'gem' = Gem Edible Oils Only
   const [selectedMonths, setSelectedMonths] = useState(() => {
@@ -688,10 +688,23 @@ export default function InventoryTab({ data }) {
         ))}
       </div>
 
+      <DemandProductionPlanner
+        masterPoRows={allData?.length ? allData : data}
+        globalPlatform={globalPlatform}
+        onOpenPO={onOpenPO}
+      />
+
       {/* ======================================================== */}
       {/* PURCHASE OVERVIEW & TABLES (COLUMNS B TO J)              */}
       {/* ======================================================== */}
-      <div style={{ marginTop: 24, marginBottom: 24 }}>
+      <details style={{ marginTop: 24, marginBottom: 24, background: '#1e293b', border: '1px solid #334155', borderRadius: 14, padding: '14px 18px' }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 15, color: '#f1f5f9', listStyle: 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span>🛒 Legacy Purchase Overview &amp; Product Cost Breakdown (Columns B to J)</span>
+          <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 500 }}>
+            Click to expand · ₹{Math.round(purchaseMetrics.value).toLocaleString()} ({Math.round(purchaseMetrics.tonnage).toLocaleString()} KG)
+          </span>
+        </summary>
+        <div style={{ marginTop: 18 }}>
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -949,9 +962,8 @@ export default function InventoryTab({ data }) {
             </div>
           </div>
         </div>
-      </div>
 
-      <div className="recent-orders" style={{ marginTop: 20 }}>
+        <div className="recent-orders" style={{ marginTop: 20 }}>
         <div className="orders-header">
           <div className="orders-title">Overall Product wise summary</div>
           <div className="chart-period">Qty &amp; Tonnage (KG) • {scopeLabel}</div>
@@ -1095,8 +1107,8 @@ export default function InventoryTab({ data }) {
           </table>
         </div>
       )}
-
-      <DemandProductionPlanner masterPoRows={data} />
+        </div>
+      </details>
 
     </>
   )

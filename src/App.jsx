@@ -1,26 +1,29 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react'
 import { parseCSV, parseMMDDDate, uniqueByPO, sumPOField, sumField, calcFillRate, loadCSVFromFile } from './lib/utils'
 import { UserContext } from './lib/userContext'
+import { SalesFeedProvider } from './lib/v2/salesFeedContext'
+import { useSalesFeed } from './lib/v2/salesFeedState'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { DashboardSkeleton } from './components/ui'
 import { getAuthToken } from './lib/auth'
 import { toast } from './lib/toast'
-import DashboardTab from './tabs/DashboardTab'
-import OrdersTab from './tabs/OrdersTab'
-import InventoryTab from './tabs/InventoryTab'
-import StockTab from './tabs/StockTab'
-import LogisticsTab from './tabs/LogisticsTab'
-import DispatchTab from './tabs/DispatchTab'
-import ReportsTab from './tabs/ReportsTab'
-import FinanceTab from './tabs/FinanceTab'
-import JioMartTab from './tabs/JioMartTab'
-import PerformanceTab from './tabs/PerformanceTab'
-import SettingsTab from './tabs/SettingsTab'
-import SalesTab from './tabs/SalesTab'
 import { PODetailsPage } from './components/PODetailsPage'
 import { AuthGate, UserBadge } from './components/AuthGate'
 import { CommandPalette } from './components/CommandPalette'
 import aaraLogo from './assets/aara_logo_clean.png'
+
+const DashboardTab = lazy(() => import('./tabs/DashboardTab'))
+const OrdersTab = lazy(() => import('./tabs/OrdersTab'))
+const InventoryTab = lazy(() => import('./tabs/InventoryTab'))
+const StockTab = lazy(() => import('./tabs/StockTab'))
+const LogisticsTab = lazy(() => import('./tabs/LogisticsTab'))
+const DispatchTab = lazy(() => import('./tabs/DispatchTab'))
+const ReportsTab = lazy(() => import('./tabs/ReportsTab'))
+const FinanceTab = lazy(() => import('./tabs/FinanceTab'))
+const JioMartTab = lazy(() => import('./tabs/JioMartTab'))
+const PerformanceTab = lazy(() => import('./tabs/PerformanceTab'))
+const SettingsTab = lazy(() => import('./tabs/SettingsTab'))
+const SalesTab = lazy(() => import('./tabs/SalesTab'))
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyTPATdTTq6ZOUHDyG37foHyVZgTfIfCBxjTSxs3vbbECkeAHUTTUrrOttSpKKCOVqMjA/exec'
 const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/export?format=csv&gid=1664329820'
@@ -28,7 +31,8 @@ const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuom
 const STORAGE_KEY_CSV = 'arra_cached_raw_csv_v2'
 const STORAGE_KEY_TIME = 'arra_cached_time_v2'
 
-function Dashboard({ authUser, onLogout }) {
+function DashboardInner({ authUser, onLogout }) {
+  const salesFeed = useSalesFeed()
   const [data, setData] = useState(() => {
     try {
       const cached = localStorage.getItem(STORAGE_KEY_CSV)
@@ -466,24 +470,39 @@ function Dashboard({ authUser, onLogout }) {
             <UserBadge user={authUser} logout={onLogout} />
           </div>
         </div>
-        <div style={{ padding: '8px 16px 4px' }}>
-          <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
-          <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: '#1e293b', border: '1px solid #475569', borderRadius: 6, color: '#f1f5f9', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
-            {platforms.map(p => <option key={p} value={p}>{p}</option>)}
-          </select>
+        <div style={{ padding: '8px 16px 4px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => { setCmdOpen(true); closeNav() }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#94a3b8', padding: '7px 10px', fontSize: 12, cursor: 'pointer' }}
+          >
+            <span>🔍 Quick Search</span>
+            <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘K</kbd>
+          </button>
+          <div>
+            <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
+            <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: '#1e293b', border: '1px solid #475569', borderRadius: 6, color: '#f1f5f9', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
+              {platforms.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
         </div>
         <nav>
+          <div className="sidebar-nav-group-label">Operations &amp; Dispatch</div>
           {navItem('dashboard', '📈', 'Dashboard')}
           {navItem('orders', '📦', 'Orders')}
-          {navItem('sales', '📊', 'Sales')}
-          {navItem('jiomart', '📱', 'Jio Mart')}
-          {navItem('inventory', '🏭', 'Inventory')}
-          {navItem('stock', '🗃️', 'Stock')}
-          {navItem('logistics', '🚚', 'Logistics')}
           {navItem('dispatch', '📤', 'Dispatch')}
-          {navItem('reports', '📋', 'Reports')}
-          {navItem('finance', '💰', 'Finance')}
+          {navItem('inventory', '🏭', 'Inventory & Plan')}
+          {navItem('logistics', '🚚', 'Logistics')}
+
+          <div className="sidebar-nav-group-label">Online Sales Channels</div>
+          {navItem('sales', '📊', 'Q-Commerce Sales')}
+          {navItem('jiomart', '📱', 'Jio Mart')}
+          {navItem('stock', '🗃️', 'Channel Stock')}
           {navItem('performance', '🔬', 'Performance')}
+
+          <div className="sidebar-nav-group-label">Finance &amp; Admin</div>
+          {navItem('finance', '💰', 'Finance')}
+          {navItem('reports', '📋', 'Reports')}
           {navItem('settings', '⚙️', 'Settings')}
         </nav>
         <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid #334155' }}>
@@ -541,8 +560,8 @@ function Dashboard({ authUser, onLogout }) {
           }} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
             📂 Load CSV File
           </button>
-          <button onClick={() => loadData(true)} disabled={isRefreshing} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: isRefreshing ? 0.6 : 1 }}>
-            ↻ {isRefreshing ? 'Refreshing...' : 'Refresh Data'}
+          <button onClick={() => { loadData(true); salesFeed?.refresh?.() }} disabled={isRefreshing || salesFeed?.loading} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: (isRefreshing || salesFeed?.loading) ? 0.6 : 1 }}>
+            ↻ {isRefreshing || salesFeed?.loading ? 'Refreshing...' : 'Refresh Data'}
           </button>
           <div style={{ fontSize: 11, color: '#64748b', marginTop: 10, textAlign: 'center', lineHeight: 1.5 }}>
             {lastUpdated ? <>Last updated<br />{lastUpdated.toLocaleString()}</> : 'Last updated: —'}
@@ -559,7 +578,7 @@ function Dashboard({ authUser, onLogout }) {
             <div style={{ background: 'rgba(245, 158, 11, 0.12)', borderBottom: '1px solid rgba(245, 158, 11, 0.3)', color: '#fbbf24', padding: '8px 16px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div>⚡ <strong>Offline / Cached Mode:</strong> Showing local saved orders data from {lastUpdated ? lastUpdated.toLocaleString() : 'previous session'}.</div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button onClick={() => loadData(true)} style={{ background: '#d97706', border: 'none', borderRadius: 4, color: '#fff', padding: '3px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>↻ Live Refresh</button>
+                <button onClick={() => { loadData(true); salesFeed?.refresh?.() }} style={{ background: '#d97706', border: 'none', borderRadius: 4, color: '#fff', padding: '3px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>↻ Live Refresh</button>
                 <button onClick={onLogout} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 4, color: '#f1f5f9', padding: '3px 10px', fontSize: 11, cursor: 'pointer' }}>🔑 Re-Sign In</button>
               </div>
             </div>
@@ -570,50 +589,52 @@ function Dashboard({ authUser, onLogout }) {
             </ErrorBoundary>
           ) : (
             <div key={tab} className="tab-pane">
-              <ErrorBoundary key="dashboard">
-                {tab === 'dashboard' && renderOrderDataTab(() => (
-                  <DashboardTab data={filteredData} allData={data} metrics={metrics} recentOrders={recentOrders} platformFilter={globalPlatform} onOpenPO={openPO} onSearchPO={openPOByNumber} />
-                ))}
-              </ErrorBoundary>
-              <ErrorBoundary key="orders">
-                {tab === 'orders' && renderOrderDataTab(() => (
-                  <OrdersTab data={filteredData} platformFilter={globalPlatform} onOpenPO={openPO} />
-                ))}
-              </ErrorBoundary>
-              <ErrorBoundary key="sales">
-                {tab === 'sales' && <SalesTab />}
-              </ErrorBoundary>
-              <ErrorBoundary key="jiomart">
-                {tab === 'jiomart' && <JioMartTab />}
-              </ErrorBoundary>
-              <ErrorBoundary key="inventory">
-                {tab === 'inventory' && renderOrderDataTab(() => (
-                  <InventoryTab data={filteredData} />
-                ))}
-              </ErrorBoundary>
-              <ErrorBoundary key="stock">
-                {tab === 'stock' && <StockTab data={filteredData} onOpenPO={openPO} />}
-              </ErrorBoundary>
-              <ErrorBoundary key="logistics">
-                {tab === 'logistics' && <LogisticsTab data={filteredData} onOpenPO={openPO} />}
-              </ErrorBoundary>
-              <ErrorBoundary key="dispatch">
-                {tab === 'dispatch' && <DispatchTab data={filteredData} onOpenPO={openPO} />}
-              </ErrorBoundary>
-              <ErrorBoundary key="reports">
-                {tab === 'reports' && renderOrderDataTab(() => (
-                  <ReportsTab data={filteredData} platformFilter={globalPlatform} />
-                ))}
-              </ErrorBoundary>
-              <ErrorBoundary key="finance">
-                {tab === 'finance' && <FinanceTab data={filteredData} onOpenPO={openPO} />}
-              </ErrorBoundary>
-              <ErrorBoundary key="performance">
-                {tab === 'performance' && <PerformanceTab data={filteredData} platformFilter={globalPlatform} />}
-              </ErrorBoundary>
-              <ErrorBoundary key="settings">
-                {tab === 'settings' && <SettingsTab />}
-              </ErrorBoundary>
+              <Suspense fallback={<DashboardSkeleton />}>
+                <ErrorBoundary key="dashboard">
+                  {tab === 'dashboard' && renderOrderDataTab(() => (
+                    <DashboardTab data={filteredData} allData={data} metrics={metrics} recentOrders={recentOrders} platformFilter={globalPlatform} onOpenPO={openPO} onSearchPO={openPOByNumber} />
+                  ))}
+                </ErrorBoundary>
+                <ErrorBoundary key="orders">
+                  {tab === 'orders' && renderOrderDataTab(() => (
+                    <OrdersTab data={filteredData} platformFilter={globalPlatform} onOpenPO={openPO} />
+                  ))}
+                </ErrorBoundary>
+                <ErrorBoundary key="sales">
+                  {tab === 'sales' && <SalesTab globalPlatform={globalPlatform} masterPoRows={data} onOpenPO={openPO} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="jiomart">
+                  {tab === 'jiomart' && <JioMartTab />}
+                </ErrorBoundary>
+                <ErrorBoundary key="inventory">
+                  {tab === 'inventory' && renderOrderDataTab(() => (
+                    <InventoryTab data={filteredData} allData={data} globalPlatform={globalPlatform} onOpenPO={openPO} />
+                  ))}
+                </ErrorBoundary>
+                <ErrorBoundary key="stock">
+                  {tab === 'stock' && <StockTab data={filteredData} onOpenPO={openPO} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="logistics">
+                  {tab === 'logistics' && <LogisticsTab data={filteredData} onOpenPO={openPO} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="dispatch">
+                  {tab === 'dispatch' && <DispatchTab data={filteredData} allData={data} onOpenPO={openPO} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="reports">
+                  {tab === 'reports' && renderOrderDataTab(() => (
+                    <ReportsTab data={filteredData} platformFilter={globalPlatform} />
+                  ))}
+                </ErrorBoundary>
+                <ErrorBoundary key="finance">
+                  {tab === 'finance' && <FinanceTab data={filteredData} onOpenPO={openPO} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="performance">
+                  {tab === 'performance' && <PerformanceTab data={filteredData} platformFilter={globalPlatform} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="settings">
+                  {tab === 'settings' && <SettingsTab />}
+                </ErrorBoundary>
+              </Suspense>
             </div>
           )}
         </div>
@@ -627,6 +648,14 @@ function Dashboard({ authUser, onLogout }) {
         onOpenPO={openPOByNumber}
       />
     </>
+  )
+}
+
+function Dashboard(props) {
+  return (
+    <SalesFeedProvider>
+      <DashboardInner {...props} />
+    </SalesFeedProvider>
   )
 }
 
