@@ -270,7 +270,20 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
   }, [priorityDispatchRows])
 
   const oilScopedRows = useMemo(() => {
-    const base = oilStatusScope === 'dispatched' ? invoicePeriodData : periodData
+    let base
+    if (oilStatusScope === 'dispatched') {
+      base = invoicePeriodData
+    } else if (oilStatusScope === 'pending' || oilStatusScope === 'all') {
+      base = periodData
+    } else {
+      // Align with top KPI cards: Dispatched (Delivered/In-Transit) by Invoice Date + Pending/Ready by PO Released Date
+      const dispSet = new Set(['delivered', 'in-transit', 'in transit', 'dispatched'])
+      const pendSet = new Set(['pending for dispatch', 'pending for schedule', 'ready for dispatch'])
+      base = [
+        ...invoicePeriodData.filter(r => dispSet.has((r['Status'] || '').trim().toLowerCase())),
+        ...periodData.filter(r => pendSet.has((r['Status'] || '').trim().toLowerCase())),
+      ]
+    }
     if (oilPlatformFilter === 'All') return base
     return base.filter(r => (r['Platform'] || '').toLowerCase().includes(oilPlatformFilter.toLowerCase()))
   }, [periodData, invoicePeriodData, oilStatusScope, oilPlatformFilter])
@@ -780,6 +793,7 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
               { id: 'all_active', label: 'Dispatched + Pending' },
               { id: 'dispatched', label: 'Dispatched Only (Delivered + In-Transit)' },
               { id: 'pending', label: 'Pending / Ready Only' },
+              { id: 'all', label: 'All PO Statuses' },
             ].map(opt => {
               const active = oilStatusScope === opt.id
               return (

@@ -64,6 +64,7 @@ export function buildOilDispatchSummary(rows = [], { statusScope = 'all_active' 
     if (statusScope === 'dispatched' && !isDispatched) continue
     if (statusScope === 'pending' && !isPending) continue
     if (statusScope === 'all_active' && !isDispatched && !isPending) continue
+    // statusScope === 'all' includes every Master PO row regardless of status
 
     const cat = classifyOilCategory(product)
     const entry = buckets.get(cat)

@@ -48,4 +48,9 @@ test('buildOilDispatchSummary aggregates variants by oil family across Dispatche
 
   const pendingOnly = buildOilDispatchSummary(rows, { statusScope: 'pending' })
   assert.equal(pendingOnly.totals.tonnage, 54.6)
+
+  const allStatuses = buildOilDispatchSummary(rows, { statusScope: 'all' })
+  const cocAll = allStatuses.rows.find(r => r.oilCategory === 'Coconut Oil')
+  assert.equal(cocAll.qty, 50)
+  assert.equal(cocAll.tonnage, 19.1)
 })
