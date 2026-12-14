@@ -157,7 +157,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     return [...byPlat.values()].map(x => ({
       platform: x.platform.replace('OutSide TN', 'Outside TN'),
       'Prod Cost': Math.round(x.prod / x.count),
-      'Ads+Log+₹10 Fixed': Math.round(x.overheads / x.count),
+      'Log + ₹20 Fixed': Math.round(x.overheads / x.count),
       'Net Realization': Math.round(x.real / x.count),
       'Suggested Sell/ASP': Math.round(
         filteredRows.filter(r => r.displayPlatform === x.platform).reduce((a, r) => a + (r.suggestedSellingPrice ?? r.sellingPrice ?? 0), 0) / x.count,
@@ -270,9 +270,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       render: r => (
         <div>
           <div style={{ color: '#fbbf24', fontWeight: 600 }}>₹{r.adsCostPerUnit}</div>
-          <div style={{ fontSize: 9, color: '#64748b' }}>
-            {r.observedAdsPerUnit > 0 ? `Obs ₹${r.observedAdsPerUnit.toFixed(0)}/u` : 'Flat'}
-          </div>
+          <div style={{ fontSize: 9, color: '#64748b' }}>Flat</div>
         </div>
       ),
     },
@@ -683,7 +681,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 16 }}>
         <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
           <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 12px', color: '#f1f5f9' }}>
-            Avg Cost Stack (Prod + Ads + Log + ₹10) vs Realization &amp; Suggested Sell/ASP
+            Avg Cost Stack (Prod + Log + ₹20 Fixed) vs Realization &amp; Suggested Sell/ASP
           </h3>
           {platformEconomicsChart.length === 0 ? (
             <ChartEmpty icon="📊" message={isLoading ? 'Loading Pricing Details…' : 'No channel economics match filters'} />
@@ -697,7 +695,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
                   <ReTooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, fontSize: 12 }} formatter={v => currency(v)} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="Prod Cost" stackId="cost" fill="#64748b" />
-                  <Bar dataKey="Ads+Log+₹10 Fixed" stackId="cost" fill="#f97316" />
+                  <Bar dataKey="Log + ₹20 Fixed" stackId="cost" fill="#f97316" />
                   <Bar dataKey="Net Realization" fill="#38bdf8" />
                   <Bar dataKey="Suggested Sell/ASP" fill="#22c55e" />
                 </BarChart>
