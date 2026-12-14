@@ -71,7 +71,6 @@ export default function AdsTab({ globalPlatform = 'All' }) {
 
   // Sub-view + Global filters
   const [activeView, setActiveView] = useState('overview')
-  const [accountType, setAccountType] = useState(adsConfig.defaultAccountType || 'All')
   const [selectedPlatform, setSelectedPlatform] = useState('All')
   const [selectedAdType, setSelectedAdType] = useState('All')
   const [selectedCampaign, setSelectedCampaign] = useState('All')
@@ -83,11 +82,8 @@ export default function AdsTab({ globalPlatform = 'All' }) {
 
   const handleSelectPlatform = useCallback((p) => {
     setSelectedPlatform(p)
-    if (p === 'Blinkit Vendor' || p === 'Amazon Vendor') {
-      setAccountType(prev => (prev === 'Seller' ? 'All' : prev))
-    } else if (p === 'Blinkit Seller' || p === 'Swiggy Instamart') {
-      setAccountType(prev => (prev === 'Vendor' ? 'All' : prev))
-    }
+    setSelectedAdType('All')
+    setSelectedCampaign('All')
   }, [])
 
   useEffect(() => {
@@ -125,9 +121,13 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     syncSheets()
   }, [syncSheets])
 
-  const accountScopedRows = useMemo(
-    () => (accountType === 'All' ? rawRows : rawRows.filter(r => r.account_type === accountType)),
-    [rawRows, accountType],
+  const platformScopedRows = useMemo(
+    () => (
+      selectedPlatform === 'All'
+        ? rawRows
+        : rawRows.filter(r => r.platform === selectedPlatform || r.channel_label === selectedPlatform)
+    ),
+    [rawRows, selectedPlatform],
   )
 
   const allChannelOptions = useMemo(() => {
@@ -136,31 +136,25 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     return hasBothBlinkit ? ['All', 'Blinkit', ...channels] : ['All', ...channels]
   }, [rawRows])
 
-  const platformOptions = useMemo(() => {
-    const channels = [...new Set(accountScopedRows.map(r => r.channel_label || r.platform).filter(Boolean))].sort()
-    const hasBothBlinkit = channels.includes('Blinkit Seller') && channels.includes('Blinkit Vendor')
-    return hasBothBlinkit ? ['All', 'Blinkit', ...channels] : ['All', ...channels]
-  }, [accountScopedRows])
-
   const adTypeOptions = useMemo(
-    () => ['All', ...[...new Set(accountScopedRows.map(r => r.ad_type_detail))].sort()],
-    [accountScopedRows],
+    () => ['All', ...[...new Set(platformScopedRows.map(r => r.ad_type_detail))].sort()],
+    [platformScopedRows],
   )
 
   const campaignOptions = useMemo(
-    () => ['All', ...[...new Set(accountScopedRows.map(r => r.campaign_name).filter(Boolean))].sort()],
-    [accountScopedRows],
+    () => ['All', ...[...new Set(platformScopedRows.map(r => r.campaign_name).filter(Boolean))].sort()],
+    [platformScopedRows],
   )
 
   const filters = useMemo(() => ({
-    accountType,
+    accountType: 'All',
     platform: selectedPlatform,
     adType: selectedAdType,
     campaign: selectedCampaign,
     dateFrom,
     dateTo,
     search,
-  }), [accountType, selectedPlatform, selectedAdType, selectedCampaign, dateFrom, dateTo, search])
+  }), [selectedPlatform, selectedAdType, selectedCampaign, dateFrom, dateTo, search])
 
   const kpis = useMemo(() => computeComparisonKPIs(rawRows, filters), [rawRows, filters])
 
@@ -231,40 +225,6 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ display: 'inline-flex', background: '#0f172a', borderRadius: 8, border: '1px solid #334155', padding: 3 }}>
-              {[
-                { id: 'All', label: 'All Channels' },
-                { id: 'Seller', label: 'Seller (Instamart + Blinkit)' },
-                { id: 'Vendor', label: 'Vendor (Amazon + Blinkit)' },
-              ].map(opt => {
-                const active = accountType === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setAccountType(opt.id)
-                      setSelectedPlatform('All')
-                      setSelectedAdType('All')
-                      setSelectedCampaign('All')
-                    }}
-                    style={{
-                      padding: '5px 11px',
-                      borderRadius: 6,
-                      border: 'none',
-                      fontSize: 11,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      background: active ? '#3b82f6' : 'transparent',
-                      color: active ? '#fff' : '#94a3b8',
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
-
             <button
               type="button"
               onClick={syncSheets}
@@ -278,7 +238,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
 
         {/* ATTRIBUTION NOTICE */}
         <div style={{ marginTop: 10, padding: '7px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
-          <strong>Attribution Note ({accountType}):</strong>
+          <strong>Channel Attribution Note:</strong>
           {' '}<strong>Swiggy Instamart</strong> reports Monthly 7d/14d Orders &amp; GMV · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold (no Clicks/Orders) · <strong>Amazon Vendor</strong> maps <em>Campaign budget amount</em> → Total Spend &amp; <em>Total cost</em> → Ad Revenue (Monthly, no Impressions/Orders).
         </div>
 
@@ -298,7 +258,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             style={{ ...controlStyle, flex: 1, minWidth: 190 }}
           />
           <select aria-label="Ads platform filter" value={selectedPlatform} onChange={e => handleSelectPlatform(e.target.value)} style={controlStyle}>
-            {(allChannelOptions.length > 1 ? allChannelOptions : platformOptions).map(p => <option key={p} value={p}>{p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'All Blinkit (Seller + Vendor)' : p}</option>)}
+            {allChannelOptions.map(p => <option key={p} value={p}>{p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'All Blinkit (Seller + Vendor)' : p}</option>)}
           </select>
           <select aria-label="Ads type filter" value={selectedAdType} onChange={e => setSelectedAdType(e.target.value)} style={controlStyle}>
             {adTypeOptions.map(t => <option key={t} value={t}>{t === 'All' ? 'All Ad Types' : t}</option>)}
