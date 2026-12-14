@@ -144,59 +144,141 @@ export function deriveKeywordRecommendations(classifiedKeywords = [], config = {
     .filter(k => (k.roas ?? 0) >= cfg.targetRoas && ((k.units ?? 0) + (k.orders ?? 0)) > 0)
     .sort((a, b) => (b.adRevenue ?? 0) - (a.adRevenue ?? 0))
 
+  const nearWinners = classifiedKeywords
+    .filter(k => (k.roas ?? 0) >= cfg.breakEvenRoas && (k.roas ?? 0) < cfg.targetRoas && ((k.units ?? 0) + (k.orders ?? 0)) > 0)
+    .sort((a, b) => (b.adRevenue ?? 0) - (a.adRevenue ?? 0))
+
   const negatives = classifiedKeywords
     .filter(k => k.status === 'Negative / Pause' || ((k.units ?? 0) === 0 && (k.orders ?? 0) === 0 && k.spend >= cfg.zeroOrderSpendThreshold))
+    .sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0))
     .slice(0, 15)
 
   const dataBacked = []
   const ideasToTest = []
+  const seenIdeas = new Set()
+
+  const addIdea = (keyword, basis, action) => {
+    const norm = keyword.toLowerCase().trim()
+    if (!norm || existingSet.has(norm) || seenIdeas.has(norm)) return
+    seenIdeas.add(norm)
+    ideasToTest.push({
+      keyword: keyword.trim(),
+      source: 'Idea to test (not validated by data)',
+      basis,
+      action,
+    })
+  }
 
   // Derive Data-backed variations strictly from observed top converters
-  for (const w of winners.slice(0, 6)) {
+  for (const w of winners.slice(0, 8)) {
     const base = w.keyword.trim()
+    const channel = w.channelLabel || `${w.platform} ${w.accountType}`.trim()
     dataBacked.push({
       keyword: base,
+      channel,
+      roas: w.roas,
+      spend: w.spend,
+      adRevenue: w.adRevenue,
+      units: w.units ?? 0,
       source: 'Data-backed',
-      basis: `${w.roas.toFixed(2)}x ROAS · ₹${Math.round(w.adRevenue)} rev · ${w.platform} ${w.accountType}`,
-      action: `Scale bid & isolate in exact-match ad group`,
+      basis: `${w.roas.toFixed(2)}x ROAS · ₹${Math.round(w.adRevenue)} rev on ₹${Math.round(w.spend)} spend (${channel})`,
+      action: `Scale daily budget & lock exact-match bid`,
     })
-    if (!/cold pressed/i.test(base) && /groundnut|sesame|mustard|coconut|oil/i.test(base)) {
-      const exactLongTail = `cold pressed ${base}`
-      if (!existingSet.has(exactLongTail.toLowerCase())) {
-        ideasToTest.push({
-          keyword: exactLongTail,
-          source: 'Idea to test (not validated by data)',
-          basis: `Long-tail modifier of winning term "${base}" (${w.roas.toFixed(2)}x ROAS)`,
-          action: 'Test exact match with starter CPM cap',
-        })
-      }
+    if (!/cold pressed|wood pressed|chekku/i.test(base) && /groundnut|sesame|gingelly|mustard|coconut|sunflower|oil/i.test(base)) {
+      addIdea(
+        `cold pressed ${base}`,
+        `High-intent purity modifier off winning "${base}" (${w.roas.toFixed(2)}x ROAS)`,
+        'Test exact match with starter CPM cap',
+      )
     }
     if (!/\b1\s*l|\b500\s*ml|\b2\s*l|\b5\s*l/i.test(base) && /oil/i.test(base)) {
-      const packVariant = `${base} 1 ltr`
-      if (!existingSet.has(packVariant.toLowerCase())) {
-        ideasToTest.push({
-          keyword: packVariant,
-          source: 'Idea to test (not validated by data)',
-          basis: `High-intent pack-size qualifier off "${base}"`,
-          action: 'Test on high-AOV 1L pouch/bottle SKUs',
-        })
-      }
+      addIdea(
+        `${base} 1 ltr`,
+        `Pack-size qualifier off winning "${base}" (${w.roas.toFixed(2)}x ROAS)`,
+        'Test on high-AOV 1L pouch/bottle SKUs',
+      )
     }
   }
 
-  // Generic category discovery tests if not already active
-  for (const seed of ['wood pressed groundnut oil', 'chekku groundnut oil', 'pure gingelly oil', 'extra virgin olive oil spray']) {
-    if (!existingSet.has(seed) && ideasToTest.length < 10) {
-      ideasToTest.push({
-        keyword: seed,
-        source: 'Idea to test (not validated by data)',
-        basis: 'Regional cold-pressed / brand category term',
-        action: 'Low-budget exact test (pause if 0 units after ₹500)',
-      })
+  // Build ROAS Improvement Playbook from high-spend terms currently below Target ROAS
+  const underperformers = classifiedKeywords
+    .filter(k => (k.spend ?? 0) >= cfg.zeroOrderSpendThreshold && (k.roas ?? 0) < cfg.targetRoas)
+    .map(k => {
+      const spendExcess = Math.max(0, (k.spend ?? 0) - ((k.adRevenue ?? 0) / cfg.targetRoas))
+      const targetCpm = k.cpm && k.cpm > 0 ? Math.max(10, Math.round(k.cpm * ((k.roas ?? 0) / cfg.targetRoas))) : null
+      return { ...k, spendExcess, targetCpm }
+    })
+    .sort((a, b) => b.spendExcess - a.spendExcess)
+
+  const roasImprovement = underperformers.slice(0, 12).map(k => {
+    const base = k.keyword.trim()
+    const channel = k.channelLabel || `${k.platform} ${k.accountType}`.trim()
+    const words = base.toLowerCase().split(/\s+/).filter(w => w.length > 2 && w !== 'oil')
+    const matchedWinner = [...winners, ...nearWinners].find(w =>
+      w.keyword.toLowerCase() !== base.toLowerCase() &&
+      (!w.channelLabel || !channel || w.channelLabel === channel) &&
+      (words.length > 0 ? words.some(tok => w.keyword.toLowerCase().includes(tok)) : w.keyword.toLowerCase().includes('oil'))
+    )
+
+    let suggestedKeyword = null
+    let suggestionSource = 'Idea to test (not validated by data)'
+    if (matchedWinner) {
+      suggestedKeyword = matchedWinner.keyword
+      suggestionSource = `Data-backed (${matchedWinner.roas.toFixed(2)}x ROAS)`
+    } else if (/^oil$|^cooking oil$/i.test(base)) {
+      suggestedKeyword = 'cold pressed groundnut oil 1l'
+      addIdea(suggestedKeyword, `High-intent replacement for broad leaky "${base}" (${k.roas.toFixed(2)}x ROAS)`, 'Run exact match instead of generic head term')
+    } else if (!/cold pressed|wood pressed|chekku/i.test(base) && /oil/i.test(base)) {
+      suggestedKeyword = `cold pressed ${base}`
+      addIdea(suggestedKeyword, `Intent-narrowing replacement for "${base}" (${k.roas.toFixed(2)}x ROAS on ₹${Math.round(k.spend)})`, 'Shift 30–50% budget from broad term to long-tail exact')
+    } else {
+      suggestedKeyword = `${base} bottle`
+      addIdea(suggestedKeyword, `SKU-format refinement for "${base}" (${k.roas.toFixed(2)}x ROAS)`, 'Test exact match on primary SKU format')
     }
+
+    const cpmNote = k.targetCpm && k.cpm
+      ? `Cap CPM to ₹${k.targetCpm} (now ₹${Math.round(k.cpm)})`
+      : 'Reduce bid -20% to -30%'
+    const action = (k.units ?? 0) === 0 && (k.orders ?? 0) === 0
+      ? `Pause/Negative on ${channel} (₹${Math.round(k.spend)}, 0 units); test "${suggestedKeyword}"`
+      : `${cpmNote}; reallocate ₹${Math.round(k.spendExcess)} excess into "${suggestedKeyword}"`
+
+    return {
+      keyword: base,
+      channel,
+      platform: k.platform,
+      accountType: k.accountType,
+      spend: k.spend,
+      adRevenue: k.adRevenue,
+      roas: k.roas,
+      cpm: k.cpm,
+      targetCpm: k.targetCpm,
+      spendExcess: Math.round(k.spendExcess),
+      suggestedKeyword,
+      suggestionSource,
+      source: 'Data-backed',
+      basis: `${k.roas.toFixed(2)}x ROAS · ₹${Math.round(k.spend)} spend → ₹${Math.round(k.adRevenue)} rev (${k.units ?? 0}u, ${k.impressions ? `${k.impressions} impr` : '0 impr'})`,
+      action,
+    }
+  })
+
+  // Category & brand discovery tests (strictly labelled non-validated ideas to test)
+  const domainSeeds = [
+    { kw: 'wood pressed groundnut oil', basis: 'High-intent cold/wood-pressed modifier for top edible-oil category' },
+    { kw: 'chekku groundnut oil', basis: 'Regional South-India high-intent query (high conversion potential)' },
+    { kw: 'cold pressed sesame oil 1 ltr', basis: 'High-AOV 1L variant for gingelly/sesame segment' },
+    { kw: 'kachi ghani mustard oil 1l', basis: 'High-intent mustard oil pack-size variant' },
+    { kw: 'virgin coconut oil cold pressed', basis: 'Specific quality modifier vs broad coconut oil terms' },
+    { kw: 'groundnut oil cooking spray', basis: 'Niche format term matching Aara spray SKU (low competition)' },
+    { kw: 'gems gold groundnut oil', basis: 'Brand-defense exact term to capture branded search' },
+    { kw: 'aara cold pressed oil', basis: 'Parent brand search capture (exact match)' },
+  ]
+  for (const s of domainSeeds) {
+    if (ideasToTest.length >= 12) break
+    addIdea(s.kw, s.basis, 'Low-budget exact test (pause if 0 units after ₹500)')
   }
 
-  return { dataBacked, ideasToTest, negatives }
+  return { dataBacked, roasImprovement, ideasToTest, negatives }
 }
 
 export function computeWastedSpendAndOpportunities(campaigns = [], keywords = [], platformRows = [], config = {}) {

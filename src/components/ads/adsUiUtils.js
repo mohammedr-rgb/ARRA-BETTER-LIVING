@@ -44,3 +44,20 @@ export function roasTone(roas, cfg) {
   if (roas >= cfg.breakEvenRoas) return { color: '#facc15', bg: 'rgba(250,204,21,0.12)' }
   return { color: '#f87171', bg: 'rgba(248,113,113,0.14)' }
 }
+
+export function downloadAdsCsv(filename, columns, rows) {
+  const esc = (v) => {
+    const s = String(v ?? '')
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const headerLine = columns.map(c => esc(c.label)).join(',')
+  const bodyLines = (rows || []).map(r => columns.map(c => esc(typeof c.get === 'function' ? c.get(r) : r[c.key])).join(','))
+  const csv = '\uFEFF' + [headerLine, ...bodyLines].join('\n')
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}

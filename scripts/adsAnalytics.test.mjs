@@ -159,3 +159,80 @@ test('adsInsights classifies campaigns, keywords, wasted spend projections, and 
   assert.ok(alerts.some(a => a.id === 'cpc-rise' && a.severity === 'warning'))
   assert.ok(alerts.some(a => a.id === 'zero-orders' && a.severity === 'critical'))
 })
+
+test('deriveKeywordRecommendations builds ROAS improvement actions and filterAdsRows isolates Blinkit channels', () => {
+  const cfg = resolveAdsConfig({ targetRoas: 5, grossMarginPct: 25, zeroOrderSpendThreshold: 500, minImpressionsThreshold: 500 })
+  const classified = [
+    {
+      keyword: 'cold pressed groundnut oil',
+      channelLabel: 'Blinkit Vendor',
+      platform: 'Blinkit',
+      accountType: 'Vendor',
+      impressions: 2000,
+      cpm: 250,
+      addToCarts: 50,
+      atcRate: 2.5,
+      units: 12,
+      orders: 0,
+      spend: 500,
+      adRevenue: 3000,
+      roas: 6.0,
+      status: 'Scale',
+    },
+    {
+      keyword: 'oil',
+      channelLabel: 'Blinkit Vendor',
+      platform: 'Blinkit',
+      accountType: 'Vendor',
+      impressions: 50000,
+      cpm: 200,
+      addToCarts: 140,
+      atcRate: 0.28,
+      units: 90,
+      orders: 0,
+      spend: 10000,
+      adRevenue: 25000,
+      roas: 2.5,
+      status: 'Optimise',
+    },
+    {
+      keyword: 'groundnut oil',
+      channelLabel: 'Blinkit Seller',
+      platform: 'Blinkit',
+      accountType: 'Seller',
+      impressions: 4000,
+      cpm: 750,
+      addToCarts: 8,
+      atcRate: 0.2,
+      units: 4,
+      orders: 0,
+      spend: 3000,
+      adRevenue: 1200,
+      roas: 0.4,
+      status: 'Optimise',
+    },
+  ]
+
+  const recs = deriveKeywordRecommendations(classified, cfg)
+  assert.ok(recs.roasImprovement.length >= 2)
+  const oilFix = recs.roasImprovement.find(r => r.keyword === 'oil' && r.channel === 'Blinkit Vendor')
+  assert.ok(oilFix)
+  assert.equal(oilFix.targetCpm, 100) // 200 * (2.5 / 5)
+  assert.equal(oilFix.spendExcess, 5000) // 10000 - (25000 / 5)
+  assert.equal(oilFix.suggestedKeyword, 'cold pressed groundnut oil')
+  assert.ok(oilFix.suggestionSource.startsWith('Data-backed'))
+
+  const sellerFix = recs.roasImprovement.find(r => r.channel === 'Blinkit Seller')
+  assert.ok(sellerFix)
+  assert.equal(sellerFix.suggestedKeyword, 'cold pressed groundnut oil')
+  assert.equal(sellerFix.suggestionSource, 'Idea to test (not validated by data)')
+
+  const channelRows = [
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', campaign_name: 'V1', ad_type_detail: 'PRODUCT_LISTING', date: '2026-12-10' },
+    { platform: 'Blinkit', account_type: 'Seller', channel_label: 'Blinkit Seller', campaign_name: 'S1', ad_type_detail: 'PRODUCT_LISTING', date: '2026-12-10' },
+    { platform: 'Swiggy Instamart', account_type: 'Seller', channel_label: 'Swiggy Instamart', campaign_name: 'I1', ad_type_detail: 'Display', month: '2026-12' },
+  ]
+  assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit Vendor' }).length, 1)
+  assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit Seller' }).length, 1)
+  assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit' }).length, 2)
+})

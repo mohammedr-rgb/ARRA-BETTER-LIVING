@@ -79,18 +79,26 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const [search, setSearch] = useState('')
   const [trendGranularity, setTrendGranularity] = useState('auto')
 
+  const handleSelectPlatform = useCallback((p) => {
+    setSelectedPlatform(p)
+    if (p === 'Blinkit Vendor' || p === 'Amazon Vendor') {
+      setAccountType(prev => (prev === 'Seller' ? 'All' : prev))
+    } else if (p === 'Blinkit Seller' || p === 'Swiggy Instamart') {
+      setAccountType(prev => (prev === 'Vendor' ? 'All' : prev))
+    }
+  }, [])
+
   useEffect(() => {
     if (!globalPlatform || globalPlatform === 'All') {
       setSelectedPlatform('All')
     } else if (globalPlatform.toLowerCase().includes('swiggy')) {
-      setSelectedPlatform('Swiggy Instamart')
+      handleSelectPlatform('Swiggy Instamart')
     } else if (globalPlatform.toLowerCase().includes('amazon')) {
-      setSelectedPlatform('Amazon Vendor')
-      setAccountType('All')
+      handleSelectPlatform('Amazon Vendor')
     } else if (globalPlatform.toLowerCase().includes('blinkit')) {
       setSelectedPlatform('Blinkit')
     }
-  }, [globalPlatform])
+  }, [globalPlatform, handleSelectPlatform])
 
   const syncSheets = useCallback(async () => {
     setIsLoading(true)
@@ -119,6 +127,12 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     () => (accountType === 'All' ? rawRows : rawRows.filter(r => r.account_type === accountType)),
     [rawRows, accountType],
   )
+
+  const allChannelOptions = useMemo(() => {
+    const channels = [...new Set(rawRows.map(r => r.channel_label || r.platform).filter(Boolean))].sort()
+    const hasBothBlinkit = channels.includes('Blinkit Seller') && channels.includes('Blinkit Vendor')
+    return hasBothBlinkit ? ['All', 'Blinkit', ...channels] : ['All', ...channels]
+  }, [rawRows])
 
   const platformOptions = useMemo(() => {
     const channels = [...new Set(accountScopedRows.map(r => r.channel_label || r.platform).filter(Boolean))].sort()
@@ -288,8 +302,8 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             onChange={e => setSearch(e.target.value)}
             style={{ ...controlStyle, flex: 1, minWidth: 190 }}
           />
-          <select aria-label="Ads platform filter" value={selectedPlatform} onChange={e => setSelectedPlatform(e.target.value)} style={controlStyle}>
-            {platformOptions.map(p => <option key={p} value={p}>{p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'All Blinkit (Seller + Vendor)' : p}</option>)}
+          <select aria-label="Ads platform filter" value={selectedPlatform} onChange={e => handleSelectPlatform(e.target.value)} style={controlStyle}>
+            {(allChannelOptions.length > 1 ? allChannelOptions : platformOptions).map(p => <option key={p} value={p}>{p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'All Blinkit (Seller + Vendor)' : p}</option>)}
           </select>
           <select aria-label="Ads type filter" value={selectedAdType} onChange={e => setSelectedAdType(e.target.value)} style={controlStyle}>
             {adTypeOptions.map(t => <option key={t} value={t}>{t === 'All' ? 'All Ad Types' : t}</option>)}
@@ -312,6 +326,36 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             ))}
           </div>
         </div>
+
+        {/* PLATFORM QUICK FILTER PILLS */}
+        {allChannelOptions.length > 1 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginRight: 2 }}>Platform Filter:</span>
+            {allChannelOptions.map(p => {
+              const active = selectedPlatform === p
+              const label = p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'Blinkit (All)' : p
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => handleSelectPlatform(p)}
+                  style={{
+                    padding: '4px 11px',
+                    borderRadius: 14,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? '#60a5fa' : '#334155'}`,
+                    background: active ? 'rgba(59,130,246,0.22)' : '#0f172a',
+                    color: active ? '#93c5fd' : '#cbd5e1',
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {/* SUB-VIEW TABS */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12, paddingTop: 12, borderTop: '1px solid #334155' }}>
@@ -559,7 +603,15 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           {activeView === 'platform' && <AdsPlatformBudgetView platforms={activePlatforms} cfg={cfg} />}
           {activeView === 'campaigns' && <AdsCampaignsView campaigns={activeCampaigns} filteredRawRows={kpis.activeRows} cfg={cfg} />}
           {activeView === 'adtypes' && <AdsAdTypesView adTypes={activeAdTypes} cfg={cfg} />}
-          {activeView === 'keywords' && <AdsKeywordsView keywords={activeKeywords} cfg={cfg} />}
+          {activeView === 'keywords' && (
+            <AdsKeywordsView
+              keywords={activeKeywords}
+              cfg={cfg}
+              selectedPlatform={selectedPlatform}
+              onSelectPlatform={handleSelectPlatform}
+              platformOptions={allChannelOptions}
+            />
+          )}
           {activeView === 'waste' && <AdsWastedSpendView campaigns={activeCampaigns} keywords={activeKeywords} platforms={activePlatforms} cfg={cfg} />}
           {activeView === 'alerts' && (
             <AdsAlertsView

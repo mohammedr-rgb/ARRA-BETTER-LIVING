@@ -6,13 +6,87 @@ import {
 } from '../../lib/ads/adsInsights'
 import { DataTable } from '../DataTable'
 import { StatCard } from '../ui'
-import { cardStyle, controlStyle, formatINR, formatNum, roasTone } from './adsUiUtils'
+import { cardStyle, controlStyle, downloadAdsCsv, formatINR, formatNum, roasTone } from './adsUiUtils'
 
 const TRACKER_STORAGE_KEY = 'arra_ads_action_tracker_v1'
 
-export function AdsKeywordsView({ keywords = [], cfg }) {
+export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', onSelectPlatform, platformOptions = [] }) {
   const [kwStatus, setKwStatus] = useState('All')
   const recs = useMemo(() => deriveKeywordRecommendations(keywords, cfg), [keywords, cfg])
+
+  const kwChannels = useMemo(() => {
+    const base = platformOptions.length > 0 ? platformOptions : ['All', 'Blinkit', 'Blinkit Vendor', 'Blinkit Seller']
+    return base.filter(p => p === 'All' || /blinkit/i.test(p) || p === selectedPlatform)
+  }, [platformOptions, selectedPlatform])
+
+  const totalExcessSpend = useMemo(
+    () => (recs.roasImprovement || []).reduce((s, r) => s + (r.spendExcess || 0), 0),
+    [recs.roasImprovement],
+  )
+
+  const handleExportKeywordPlan = () => {
+    const planRows = [
+      ...(recs.roasImprovement || []).map(r => ({
+        bucket: 'ROAS Fix',
+        channel: r.channel,
+        currentKeyword: r.keyword,
+        currentSpend: Math.round(r.spend || 0),
+        currentRoas: r.roas != null ? r.roas.toFixed(2) : '',
+        targetCpm: r.targetCpm ?? '',
+        suggestedKeyword: r.suggestedKeyword || '',
+        source: r.suggestionSource || r.source,
+        action: r.action,
+      })),
+      ...(recs.dataBacked || []).map(d => ({
+        bucket: 'Scale Winner',
+        channel: d.channel || selectedPlatform,
+        currentKeyword: d.keyword,
+        currentSpend: Math.round(d.spend || 0),
+        currentRoas: d.roas != null ? d.roas.toFixed(2) : '',
+        targetCpm: '',
+        suggestedKeyword: d.keyword,
+        source: d.source,
+        action: d.action,
+      })),
+      ...(recs.ideasToTest || []).map(d => ({
+        bucket: 'New Keyword Test',
+        channel: selectedPlatform,
+        currentKeyword: '',
+        currentSpend: '',
+        currentRoas: '',
+        targetCpm: '',
+        suggestedKeyword: d.keyword,
+        source: d.source,
+        action: `${d.basis} — ${d.action}`,
+      })),
+      ...(recs.negatives || []).map(k => ({
+        bucket: 'Negative / Pause',
+        channel: k.channelLabel || selectedPlatform,
+        currentKeyword: k.keyword,
+        currentSpend: Math.round(k.spend || 0),
+        currentRoas: k.roas != null ? k.roas.toFixed(2) : '0.00',
+        targetCpm: '',
+        suggestedKeyword: `Negative: ${k.keyword}`,
+        source: 'Data-backed',
+        action: `${formatNum(k.impressions)} impr, 0 units — pause or add negative exact`,
+      })),
+    ]
+    downloadAdsCsv(
+      'ads_roas_keyword_playbook.csv',
+      [
+        { key: 'bucket', label: 'Bucket' },
+        { key: 'channel', label: 'Channel' },
+        { key: 'currentKeyword', label: 'Current Keyword' },
+        { key: 'currentSpend', label: 'Current Spend (INR)' },
+        { key: 'currentRoas', label: 'Current ROAS' },
+        { key: 'targetCpm', label: 'Target CPM (INR)' },
+        { key: 'suggestedKeyword', label: 'Suggested Keyword' },
+        { key: 'source', label: 'Validation Label' },
+        { key: 'action', label: 'Recommended Action' },
+      ],
+      planRows,
+    )
+  }
 
   const statusCounts = useMemo(() => {
     const map = new Map()
@@ -123,6 +197,163 @@ export function AdsKeywordsView({ keywords = [], cfg }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* ROAS IMPROVEMENT & SUGGESTED KEYWORDS PLAYBOOK */}
+      <div style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f1f5f9' }}>
+              Suggested Keywords &amp; ROAS Improvement Playbook
+              {selectedPlatform && selectedPlatform !== 'All' ? ` — ${selectedPlatform}` : ''}
+            </h2>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+              Target ROAS <strong style={{ color: '#4ade80' }}>{cfg.targetRoas}x</strong> · Reallocates{' '}
+              <strong style={{ color: '#facc15' }}>{formatINR(totalExcessSpend)}</strong> excess spend from sub-target terms into higher-intent exact &amp; long-tail keywords.
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {typeof onSelectPlatform === 'function' && kwChannels.length > 1 && (
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', background: '#0f172a', padding: 3, borderRadius: 10, border: '1px solid #334155' }}>
+                {kwChannels.map(p => {
+                  const active = selectedPlatform === p
+                  const label = p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'Blinkit (All)' : p
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => onSelectPlatform(p)}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 7,
+                        border: 'none',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: active ? '#3b82f6' : 'transparent',
+                        color: active ? '#fff' : '#94a3b8',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleExportKeywordPlan}
+              style={{ ...controlStyle, cursor: 'pointer', fontWeight: 700, background: 'rgba(16,185,129,0.16)', border: '1px solid rgba(16,185,129,0.4)', color: '#34d399' }}
+            >
+              ⬇ Export Keyword Plan (CSV)
+            </button>
+          </div>
+        </div>
+
+        {/* High-Spend Sub-Target ROAS Fixes */}
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#facc15', marginBottom: 8 }}>
+            🎯 Top Keyword Fixes to Improve ROAS ({(recs.roasImprovement || []).length}) — Cap Over-Bidding CPM &amp; Shift to Suggested Terms
+          </div>
+          {(recs.roasImprovement || []).length === 0 ? (
+            <div style={{ fontSize: 12, color: '#94a3b8', background: '#0f172a', padding: 10, borderRadius: 8 }}>
+              No high-spend keywords below {cfg.targetRoas}x Target ROAS under the active platform filter.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 8 }}>
+              {recs.roasImprovement.slice(0, 6).map((r, i) => (
+                <div key={i} style={{ background: '#0f172a', padding: 10, borderRadius: 8, border: '1px solid rgba(250,204,21,0.25)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <div>
+                      <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{r.keyword}</strong>
+                      <span style={{ fontSize: 10, color: '#38bdf8', marginLeft: 6 }}>{r.channel}</span>
+                    </div>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: (r.roas ?? 0) < cfg.breakEvenRoas ? '#f87171' : '#facc15' }}>
+                      {(r.roas ?? 0).toFixed(2)}x ROAS
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
+                    {formatINR(r.spend)} spend → {formatINR(r.adRevenue)} rev
+                    {r.targetCpm != null && r.cpm ? ` · CPM ₹${Math.round(r.cpm)} → target ₹${r.targetCpm}` : ''}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#c084fc', marginTop: 4 }}>
+                    → Try: <strong>{r.suggestedKeyword}</strong>{' '}
+                    <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 6, background: r.suggestionSource?.startsWith('Data-backed') ? 'rgba(74,222,128,0.15)' : 'rgba(192,132,252,0.15)', color: r.suggestionSource?.startsWith('Data-backed') ? '#4ade80' : '#c084fc' }}>
+                      {r.suggestionSource}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 3 }}>{r.action}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 3-Column Scale / Test Ideas / Negatives */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 12 }}>
+          <div style={{ background: '#0f172a', padding: 12, borderRadius: 10, border: '1px solid #1e293b' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: '#4ade80' }}>
+              ✅ Data-Backed Keywords to Scale ({recs.dataBacked.length})
+            </h3>
+            {recs.dataBacked.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>No keywords currently exceed {cfg.targetRoas}x Target ROAS under this filter.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+                {recs.dataBacked.map((d, i) => (
+                  <div key={i} style={{ background: '#1e293b', padding: 8, borderRadius: 7 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
+                      <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 8, background: 'rgba(74,222,128,0.15)', color: '#4ade80', fontWeight: 700 }}>{d.source}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{d.basis}</div>
+                    <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>{d.action}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ background: '#0f172a', padding: 12, borderRadius: 10, border: '1px solid #1e293b' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: '#c084fc' }}>
+              🧪 Suggested New Keywords to Test ({recs.ideasToTest.length})
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+              {recs.ideasToTest.map((d, i) => (
+                <div key={i} style={{ background: '#1e293b', padding: 8, borderRadius: 7 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                    <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
+                    <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 8, background: 'rgba(192,132,252,0.15)', color: '#c084fc', fontWeight: 700 }}>{d.source}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{d.basis}</div>
+                  <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>{d.action}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ background: '#0f172a', padding: 12, borderRadius: 10, border: '1px solid #1e293b' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: '#f87171' }}>
+              🚫 Suggested Negative / Pause Terms ({recs.negatives.length})
+            </h3>
+            {recs.negatives.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>No keywords spent ≥ ₹{cfg.zeroOrderSpendThreshold} with 0 units under this filter.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+                {recs.negatives.map((k, i) => (
+                  <div key={i} style={{ background: '#1e293b', padding: 8, borderRadius: 7, border: '1px solid rgba(248,113,113,0.28)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ color: '#fca5a5', fontSize: 12 }}>{k.keyword}</strong>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#f87171' }}>{formatINR(k.spend)} wasted</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{k.channelLabel} · {formatNum(k.impressions)} impr · {formatNum(k.addToCarts)} ATC · 0 units</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* KEYWORD PERFORMANCE TABLE */}
       <div style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
@@ -172,72 +403,8 @@ export function AdsKeywordsView({ keywords = [], cfg }) {
           rows={shownKeywords}
           pageSize={15}
           filename="ads_keyword_intelligence.csv"
-          emptyMessage="No keyword rows in current filter (keywords exist on Blinkit PRODUCT_LISTING Seller & Vendor tabs)."
+          emptyMessage="No keyword rows in current filter (keywords exist on Blinkit PRODUCT_LISTING Seller & Vendor tabs; switch Platform Filter to Blinkit / All Channels)."
         />
-      </div>
-
-      {/* SUGGESTED KEYWORDS & NEGATIVE KEYWORDS */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16 }}>
-        <div style={cardStyle}>
-          <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 700, color: '#4ade80' }}>
-            ✅ Data-Backed Keywords to Scale ({recs.dataBacked.length})
-          </h3>
-          {recs.dataBacked.length === 0 ? (
-            <div style={{ fontSize: 12, color: '#94a3b8' }}>No keywords currently exceed {cfg.targetRoas}x Target ROAS under this filter.</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {recs.dataBacked.map((d, i) => (
-                <div key={i} style={{ background: '#0f172a', padding: 10, borderRadius: 8, border: '1px solid #1e293b' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
-                    <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 8, background: 'rgba(74,222,128,0.15)', color: '#4ade80', fontWeight: 700 }}>{d.source}</span>
-                  </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>{d.basis}</div>
-                  <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>{d.action}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div style={cardStyle}>
-          <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 700, color: '#c084fc' }}>
-            🧪 Keyword Ideas to Test ({recs.ideasToTest.length})
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {recs.ideasToTest.map((d, i) => (
-              <div key={i} style={{ background: '#0f172a', padding: 10, borderRadius: 8, border: '1px solid #1e293b' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
-                  <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 8, background: 'rgba(192,132,252,0.15)', color: '#c084fc', fontWeight: 700 }}>{d.source}</span>
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>{d.basis}</div>
-                <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>{d.action}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div style={cardStyle}>
-          <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 700, color: '#f87171' }}>
-            🚫 Suggested Negative Keywords ({recs.negatives.length})
-          </h3>
-          {recs.negatives.length === 0 ? (
-            <div style={{ fontSize: 12, color: '#94a3b8' }}>No keywords spent ≥ ₹{cfg.zeroOrderSpendThreshold} with 0 units under this filter.</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {recs.negatives.map((k, i) => (
-                <div key={i} style={{ background: '#0f172a', padding: 10, borderRadius: 8, border: '1px solid rgba(248,113,113,0.28)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <strong style={{ color: '#fca5a5', fontSize: 12 }}>{k.keyword}</strong>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#f87171' }}>{formatINR(k.spend)} wasted</span>
-                  </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{k.channelLabel} · {formatNum(k.impressions)} impr · {formatNum(k.addToCarts)} ATC · 0 units</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
     </div>
   )
