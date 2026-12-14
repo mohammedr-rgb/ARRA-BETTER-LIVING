@@ -170,7 +170,7 @@ export default function AdsPlatformBudgetView({ platforms = [], cfg }) {
           Platform-Wise Performance, Spend Share vs Revenue Share &amp; Budget Pacing
         </h2>
         <p style={{ margin: '0 0 14px', fontSize: 12, color: '#94a3b8' }}>
-          Includes <strong>Amazon Vendor</strong> (Spend/Clicks/Budget only — no revenue column in sheet), <strong>Swiggy Instamart</strong>, <strong>Blinkit Vendor</strong>, and <strong>Blinkit Seller</strong> side by side.
+          Includes <strong>Amazon Vendor</strong> (Spend = <em>Campaign budget amount</em>, Ad Revenue = <em>Total cost</em>), <strong>Swiggy Instamart</strong>, <strong>Blinkit Vendor</strong>, and <strong>Blinkit Seller</strong> side by side.
         </p>
 
         <DataTable

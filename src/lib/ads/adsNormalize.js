@@ -261,8 +261,10 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       campaignStatus = cleanAdStr(obj['Status']) || cleanAdStr(obj['State'])
       adGroup = cleanAdStr(obj['Targeting']) || null
       clicks = cleanAdNumber(obj['Clicks'])
-      spend = cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
-      budgetDaily = cleanAdNumber(obj['Campaign budget amount']) ?? cleanAdNumber(obj['Campaign budget amount (converted)'])
+      // Per workbook schema: Campaign budget amount = Total Spend, Total cost = Ad Revenue
+      spend = cleanAdNumber(obj['Campaign budget amount']) ?? cleanAdNumber(obj['Campaign budget amount (converted)'])
+      adRevenue = cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
+      budgetDaily = null
       sheetCtr = cleanAdNumber(obj['CTR'])
       tosImpShare = cleanAdStr(obj['Top-of-search impression share']) || null
     } else {

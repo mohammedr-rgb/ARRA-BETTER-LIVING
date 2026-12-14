@@ -100,18 +100,19 @@ test('adsMetrics enforces Seller vs Vendor default isolation, divide-by-zero saf
   assert.equal(cmp.deltas.spend, 25) // +25% Nov vs Oct
   assert.equal(cmp.deltas.roas, 50) // 4x -> 6x = +50%
 
-  // Amazon Vendor alone has Spend & Clicks, but null ROAS & null Impressions
+  // Amazon Vendor maps Campaign budget amount -> spend (1,000) and Total cost -> ad_revenue (10,000) => ROAS = 10x
   const vendorBreakdown = buildPlatformBreakdown(filterAdsRows(all, { accountType: 'Vendor' }))
-  assert.equal(vendorBreakdown[0].spend, 10000)
-  assert.equal(vendorBreakdown[0].cpc, 100)
-  assert.equal(vendorBreakdown[0].roas, null)
+  assert.equal(vendorBreakdown[0].spend, 1000)
+  assert.equal(vendorBreakdown[0].adRevenue, 10000)
+  assert.equal(vendorBreakdown[0].roas, 10)
+  assert.equal(vendorBreakdown[0].cpc, 10)
   assert.equal(vendorBreakdown[0].impressions, null)
 
-  // Combined "All" calculates measured ROAS over attributedSpend so Amazon spend does not silently zero out Instamart ROAS
+  // Combined "All" calculates exact combined ROAS across Instamart + Amazon Vendor
   const allCmp = computeComparisonKPIs(all, { accountType: 'All' })
-  assert.equal(allCmp.active.spend, 14500)
-  assert.equal(allCmp.active.attributedSpend, 4500)
-  assert.ok(Math.abs(allCmp.active.roas - 23000 / 4500) < 0.01)
+  assert.equal(allCmp.active.spend, 5500)
+  assert.equal(allCmp.active.adRevenue, 33000)
+  assert.ok(Math.abs(allCmp.active.roas - 33000 / 5500) < 0.01)
 })
 
 test('adsInsights classifies campaigns, keywords, wasted spend projections, and alerts accurately', () => {

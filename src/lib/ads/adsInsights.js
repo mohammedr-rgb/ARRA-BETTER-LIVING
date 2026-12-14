@@ -473,7 +473,7 @@ export function buildConsultantSummary({ kpis, platforms, campaigns, waste, cfg 
   ]
 
   const dataGaps = [
-    'Ads - Amazon Vendor contains Spend, Clicks, CTR, CPC, and Budget only — Impressions, Ad Revenue, Orders, Units, and Search Terms are absent (ROAS/ACOS/CPA cannot be computed for Amazon).',
+    'Ads - Amazon Vendor maps Campaign budget amount → Total Spend and Total cost → Ad Revenue per sheet setup; Impressions, Orders, Units, and Search Terms are not exported (ROAS & ACOS compute directly from those columns).',
     'Ads - Blinkit Seller/Vendor PRODUCT_LISTING & PRODUCT_RECOMMENDATION report Impressions, CPM, Direct/Indirect ATC, Quantities Sold (Units), Direct/Indirect Sales, and New Users Acquired — Clicks, CTR, CPC, Orders, and ₹ Budget are absent.',
     'Ads - Blinkit Seller BRAND_BOOSTER contains only 2 historical rows (Jul 2026) with Impressions, Reach, Unique Clicks, CTR, and Spend — zero sales/conversion attribution.',
     'Ads - Instamart reports Monthly campaign totals (no daily rows or keyword text); TOTAL_ATTRIBUTED_USER_COUNT is NA on 167/168 rows; Blinkit & Amazon lack explicit SKU/ASIN columns.',

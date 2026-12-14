@@ -270,7 +270,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
         {/* ATTRIBUTION NOTICE */}
         <div style={{ marginTop: 10, padding: '7px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
           <strong>Attribution Note ({accountType}):</strong>
-          {' '}<strong>Swiggy Instamart</strong> reports Monthly 7d/14d Orders &amp; GMV · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold (no Clicks/Orders) · <strong>Amazon Vendor</strong> reports Monthly Spend, Clicks &amp; Budgets only (no attributed Ad Revenue — ROAS is calculated over revenue-reporting spend).
+          {' '}<strong>Swiggy Instamart</strong> reports Monthly 7d/14d Orders &amp; GMV · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold (no Clicks/Orders) · <strong>Amazon Vendor</strong> maps <em>Campaign budget amount</em> → Total Spend &amp; <em>Total cost</em> → Ad Revenue (Monthly, no Impressions/Orders).
         </div>
 
         {loadError && (
