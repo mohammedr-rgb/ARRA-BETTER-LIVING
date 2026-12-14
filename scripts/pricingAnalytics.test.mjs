@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildPricingAnalytics,
+  buildPricingExportData,
   parsePricingDetailsRows,
   deriveSellingFromBilling,
   deriveBillingFromSelling,
@@ -155,4 +156,17 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
   assert.ok(sesameMed.suggestedMrp > sesameMed.suggestedSellingPrice)
   const amzMed = medianMode.rows.find(r => r.skuCode === 'B0F4DXDXPR')
   assert.ok(amzMed.suggestedAsp <= 402 && amzMed.projectedUnitProfit > 0)
+
+  // 3) CSV & Multi-Sheet XLSX export includes Platform-wise sheets/summary + explicit ASIN / Product Code column
+  const exp = buildPricingExportData(strict.rows)
+  assert.equal(exp.sheets[0].name, 'Platform Summary')
+  assert.equal(exp.sheets[1].name, 'All SKUs (Platform Wise)')
+  assert.ok(exp.sheets.some(s => s.name === 'Swiggy Tamil Nadu'))
+  assert.ok(exp.sheets.some(s => s.name === 'Blinkit'))
+  assert.ok(exp.sheets.some(s => s.name === 'Amazon Seller'))
+  assert.equal(exp.detailAoa[0][0], 'Platform')
+  assert.equal(exp.detailAoa[0][1], 'ASIN / Product Code')
+  assert.ok(exp.detailAoa.slice(1).some(r => r[1] === '385204' && r[0] === 'Swiggy Tamil Nadu'))
+  assert.ok(exp.detailAoa.slice(1).some(r => r[1] === 'B0F4DXDXPR' && r[0] === 'Amazon Seller'))
+  assert.ok(exp.csvLines.some(l => l.includes('ASIN / Product Code') && l.includes('Platform')))
 })

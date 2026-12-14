@@ -1,4 +1,4 @@
-import { num, parseCSVRaw } from './utils.js'
+import { num, parseCSVRaw, csvEscape } from './utils.js'
 import { buildLogisticsAnalytics } from './logisticsService.js'
 import { buildLiveStockCoverLookup, getRowLiveStockCover } from './liveStockCover.js'
 import { boxTypeForLocation } from './v2/demandPlanning.js'
@@ -806,4 +806,197 @@ export function buildPricingAnalytics({
       total3mAdsSpend,
     },
   }
+}
+
+const EXPORT_DETAIL_HEADERS = [
+  'Platform',
+  'ASIN / Product Code',
+  'Product Name',
+  'Current MRP',
+  'Current Invoice / NLC',
+  'Current Sell (ASP)',
+  'Current Net Realization',
+  'Prod Cost',
+  'Ads / u (Flat)',
+  'Logs / u',
+  'Office / u',
+  'Return Log / u',
+  'Total Cost / u',
+  'Current P&L / u',
+  'Current Margin %',
+  'Comp Min Brand',
+  'Comp Min Sell',
+  'Comp Med Sell',
+  'Comp Max Sell',
+  'Sugg NLC / Inv',
+  'Sugg Sell / ASP',
+  'Suggested MRP',
+  'Post-Fix Zero-Loss P&L / u',
+  'Post-Fix Margin %',
+  'Safe Promo %',
+  'Safe Promo Rs',
+  'Eff Sell After Promo',
+  'Match Rival Promo %',
+  'Match Rival Promo Rs',
+  '3M Avg Monthly Units',
+  '30d Trend %',
+  'Stock Hold Qty',
+  'DOI Days',
+  'Priority Flag',
+  'Recommended Action',
+]
+
+function roundOrBlank(v, decimals = 0) {
+  if (v == null || !Number.isFinite(v)) return ''
+  const factor = 10 ** decimals
+  return Math.round(v * factor) / factor
+}
+
+function buildDetailExportRow(r) {
+  const suggBilling = r.channelMode === 'amazon'
+    ? r.suggestedNlc
+    : (r.channelMode === 'instamart' ? r.suggestedNlc : r.suggestedInvoiceCost)
+  const suggSellOrAsp = r.channelMode === 'amazon' ? r.suggestedAsp : r.suggestedSellingPrice
+  return [
+    r.displayPlatform || r.salesPlatform || '',
+    r.skuCode || '',
+    r.productName || '',
+    roundOrBlank(r.mrp),
+    roundOrBlank(r.invoiceCost),
+    roundOrBlank(r.sellingPrice),
+    roundOrBlank(r.currentRealizationPerUnit),
+    roundOrBlank(r.productionCost),
+    roundOrBlank(r.adsCostPerUnit),
+    roundOrBlank(r.logisticsCostPerUnit, 2),
+    roundOrBlank(r.officeExpensePerUnit),
+    roundOrBlank(r.returnLogisticsPerUnit),
+    roundOrBlank(r.totalCostPerUnit),
+    roundOrBlank(r.netUnitProfit),
+    roundOrBlank(r.netMarginPct, 1),
+    r.compLowestBrand || '',
+    roundOrBlank(r.compLowestPrice),
+    roundOrBlank(r.compMedianPrice),
+    roundOrBlank(r.compHighestPrice),
+    roundOrBlank(suggBilling),
+    roundOrBlank(suggSellOrAsp),
+    roundOrBlank(r.suggestedMrp),
+    roundOrBlank(r.projectedUnitProfit),
+    roundOrBlank(r.projectedMarginPct, 1),
+    roundOrBlank(r.suggestedOfferPct),
+    roundOrBlank(r.suggestedPromoRs),
+    roundOrBlank(r.effectivePromoSell),
+    roundOrBlank(r.compMatchPromoPct),
+    roundOrBlank(r.compMatchGapRs),
+    roundOrBlank(r.avgMonthlyUnits),
+    roundOrBlank(r.trendPct, 1),
+    r.stockHoldQty != null ? Math.round(r.stockHoldQty) : '',
+    roundOrBlank(r.doiDays, 1),
+    r.priorityFlag || '',
+    r.offerAction || '',
+  ]
+}
+
+/**
+ * Builds structured Platform-wise Summary + All-SKU + Per-Platform workbook sheets
+ * and combined CSV lines, preserving ASIN/Product Code & Platform columns cleanly.
+ */
+export function buildPricingExportData(rows = []) {
+  const sortedRows = [...(rows || [])].sort((a, b) => {
+    const pCmp = String(a.displayPlatform || '').localeCompare(String(b.displayPlatform || ''))
+    if (pCmp !== 0) return pCmp
+    return String(a.productName || '').localeCompare(String(b.productName || ''))
+  })
+
+  const byPlat = new Map()
+  for (const r of sortedRows) {
+    const k = r.displayPlatform || r.salesPlatform || 'Unknown'
+    const list = byPlat.get(k) || []
+    list.push(r)
+    byPlat.set(k, list)
+  }
+
+  const avg = (list, pick) => {
+    const vals = list.map(pick).filter(v => v != null && Number.isFinite(v))
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+  }
+
+  const summaryHeaders = [
+    'Platform',
+    'Total SKUs',
+    'Current Loss SKUs',
+    'Avg Current Sell (ASP)',
+    'Avg Total Cost / u',
+    'Avg Current P&L / u',
+    'Avg Sugg NLC / Inv',
+    'Avg Sugg Sell / ASP',
+    'Avg Suggested MRP',
+    'Avg Post-Fix Margin %',
+    'Avg Safe Promo %',
+    '3M Net Sales',
+    'Stock Hold Units',
+  ]
+
+  const summaryRows = []
+  const platformSheets = []
+
+  for (const [plat, list] of byPlat.entries()) {
+    const suggBillingAvg = avg(list, r => (r.channelMode === 'amazon' ? r.suggestedNlc : (r.channelMode === 'instamart' ? r.suggestedNlc : r.suggestedInvoiceCost)))
+    const suggSellAvg = avg(list, r => (r.channelMode === 'amazon' ? r.suggestedAsp : r.suggestedSellingPrice))
+    summaryRows.push([
+      plat,
+      list.length,
+      list.filter(r => r.netUnitProfit < 0).length,
+      roundOrBlank(avg(list, r => r.sellingPrice)),
+      roundOrBlank(avg(list, r => r.totalCostPerUnit)),
+      roundOrBlank(avg(list, r => r.netUnitProfit)),
+      roundOrBlank(suggBillingAvg),
+      roundOrBlank(suggSellAvg),
+      roundOrBlank(avg(list, r => r.suggestedMrp)),
+      roundOrBlank(avg(list, r => r.projectedMarginPct), 1),
+      roundOrBlank(avg(list, r => r.suggestedOfferPct), 1),
+      Math.round(list.reduce((a, r) => a + (r.net90d || 0), 0)),
+      Math.round(list.reduce((a, r) => a + (r.stockHoldQty || 0), 0)),
+    ])
+    platformSheets.push({
+      name: plat,
+      aoa: [EXPORT_DETAIL_HEADERS, ...list.map(buildDetailExportRow)],
+    })
+  }
+
+  if (sortedRows.length > 0) {
+    const allBillingAvg = avg(sortedRows, r => (r.channelMode === 'amazon' ? r.suggestedNlc : (r.channelMode === 'instamart' ? r.suggestedNlc : r.suggestedInvoiceCost)))
+    const allSellAvg = avg(sortedRows, r => (r.channelMode === 'amazon' ? r.suggestedAsp : r.suggestedSellingPrice))
+    summaryRows.push([
+      'ALL PLATFORMS',
+      sortedRows.length,
+      sortedRows.filter(r => r.netUnitProfit < 0).length,
+      roundOrBlank(avg(sortedRows, r => r.sellingPrice)),
+      roundOrBlank(avg(sortedRows, r => r.totalCostPerUnit)),
+      roundOrBlank(avg(sortedRows, r => r.netUnitProfit)),
+      roundOrBlank(allBillingAvg),
+      roundOrBlank(allSellAvg),
+      roundOrBlank(avg(sortedRows, r => r.suggestedMrp)),
+      roundOrBlank(avg(sortedRows, r => r.projectedMarginPct), 1),
+      roundOrBlank(avg(sortedRows, r => r.suggestedOfferPct), 1),
+      Math.round(sortedRows.reduce((a, r) => a + (r.net90d || 0), 0)),
+      Math.round(sortedRows.reduce((a, r) => a + (r.stockHoldQty || 0), 0)),
+    ])
+  }
+
+  const detailAoa = [EXPORT_DETAIL_HEADERS, ...sortedRows.map(buildDetailExportRow)]
+  const summaryAoa = [summaryHeaders, ...summaryRows]
+
+  const csvLines = [
+    ...summaryAoa.map(row => row.map(v => csvEscape(v)).join(',')),
+    '',
+    ...detailAoa.map(row => row.map(v => csvEscape(v)).join(',')),
+  ]
+
+  const sheets = [
+    { name: 'Platform Summary', aoa: summaryAoa },
+    { name: 'All SKUs (Platform Wise)', aoa: detailAoa },
+    ...platformSheets,
+  ]
+
+  return { csvLines, sheets, sortedRows, summaryAoa, detailAoa }
 }

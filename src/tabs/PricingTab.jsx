@@ -8,7 +8,9 @@ import {
   PRICING_DETAILS_TAB,
   fetchPricingDetailsSheetData,
   buildPricingAnalytics,
+  buildPricingExportData,
 } from '../lib/pricingAnalytics'
+import { downloadCSV, downloadMultiSheetXLSX } from '../lib/utils'
 import { classifyOilCategory } from '../lib/oilSummary'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { StatCard, ChartEmpty, ProfileSection } from '../components/ui'
@@ -754,6 +756,14 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
           rows={filteredRows}
           pageSize={15}
           filename={`pricing_mrp_offer_analysis_${selectedPlatform}.csv`}
+          onExportCSV={() => {
+            const { csvLines } = buildPricingExportData(filteredRows)
+            downloadCSV(csvLines, `pricing_mrp_offer_analysis_${selectedPlatform}.csv`)
+          }}
+          onExportXLSX={() => {
+            const { sheets } = buildPricingExportData(filteredRows)
+            downloadMultiSheetXLSX(sheets, `pricing_mrp_offer_analysis_${selectedPlatform}.xlsx`)
+          }}
           emptyMessage={isLoading ? 'Syncing Pricing Details sheet…' : 'No SKUs match the selected filters.'}
         />
       </div>
