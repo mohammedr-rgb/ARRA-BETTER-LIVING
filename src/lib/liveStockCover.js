@@ -8,13 +8,16 @@ export function buildLiveStockCoverLookup({
   salesRows = [],
   aliases = {},
 } = {}) {
+  const safeAliases = Object.fromEntries(
+    Object.entries(aliases || {}).filter(([k]) => !/amazon\s*seller/i.test(k)),
+  )
   const sigByPlatCode = new Map()
   let maxDate = ''
   for (const s of salesRows || []) {
     if (s.date && s.date > maxDate) maxDate = s.date
     const sig = buildCanonicalProductSignature(s.productName, s.variant).signature
     if (s.itemCode) {
-      const plat = normalizeAlias(s.platform || '', aliases)
+      const plat = normalizeAlias(s.platform || '', safeAliases)
       sigByPlatCode.set(`${plat}|${s.itemCode}`, sig)
     }
   }
@@ -30,7 +33,7 @@ export function buildLiveStockCoverLookup({
   for (const s of salesRows || []) {
     if (cutoff && (!s.date || s.date < cutoff)) continue
     if (s.date) distinctDates.add(s.date)
-    const plat = normalizeAlias(s.platform || '', aliases)
+    const plat = normalizeAlias(s.platform || '', safeAliases)
     const sig = buildCanonicalProductSignature(s.productName, s.variant).signature
     const units = s.units || 0
     const pKey = `${plat}|${sig}`
@@ -61,7 +64,7 @@ export function buildLiveStockCoverLookup({
   }
 
   for (const inv of inventoryRows || []) {
-    const plat = normalizeAlias(inv.platform || '', aliases)
+    const plat = normalizeAlias(inv.platform || '', safeAliases)
     const sig = (inv.itemCode && sigByPlatCode.get(`${plat}|${inv.itemCode}`))
       || buildCanonicalProductSignature(inv.productName).signature
     touchInv(invByPlatSig, `${plat}|${sig}`, inv)
@@ -83,7 +86,10 @@ export function buildLiveStockCoverLookup({
 
 export function getRowLiveStockCover(row, lookup, aliases = {}) {
   if (!row || !lookup) return { stockQty: null, doi: null, drr: 0, scope: null, oosNodes: 0, nodes: 0 }
-  const plat = normalizeAlias(row['Platform'] || '', aliases)
+  const safeAliases = Object.fromEntries(
+    Object.entries(aliases || {}).filter(([k]) => !/amazon\s*seller/i.test(k)),
+  )
+  const plat = normalizeAlias(row['Platform'] || '', safeAliases)
   const sig = buildCanonicalProductSignature(row['Product'] || '').signature
   const city = normalizeCityName(row['City'] ?? row['City '] ?? row['CITY'] ?? '', row['FacilityName'] || '')
 

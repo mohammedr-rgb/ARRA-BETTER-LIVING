@@ -169,4 +169,39 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
   assert.ok(exp.detailAoa.slice(1).some(r => r[1] === '385204' && r[0] === 'Swiggy Tamil Nadu'))
   assert.ok(exp.detailAoa.slice(1).some(r => r[1] === 'B0F4DXDXPR' && r[0] === 'Amazon Seller'))
   assert.ok(exp.csvLines.some(l => l.includes('ASIN / Product Code') && l.includes('Platform')))
+
+  // 4) Amazon Seller MUST NEVER inherit Amazon Vendor-Inv stock even when config aliases map Amazon Seller -> Amazon Vendor
+  const vendorAndSellerRes = buildPricingAnalytics({
+    pricingRows: [
+      {
+        sno: '18', skuCode: 'B0F4DXDXPR', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr",
+        rawPlatform: 'Amazon Vendor', salesPlatform: 'Amazon Vendor', regionScope: 'all', displayPlatform: 'Amazon Vendor',
+        signature: 'gem_groundnut_bottle_1000ml', volumeMl: 1000,
+        productionCost: 201, invoiceCost: 273, mrp: 399, sellingPrice: 249,
+        competitors: [], compCount: 0,
+      },
+      {
+        sno: '39', skuCode: 'B0F4DXDXPR', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr",
+        rawPlatform: 'Amazon Seller', salesPlatform: 'Amazon Seller', regionScope: 'all', displayPlatform: 'Amazon Seller',
+        signature: 'gem_groundnut_bottle_1000ml', volumeMl: 1000,
+        productionCost: 201, invoiceCost: 249, mrp: 399, sellingPrice: 249,
+        competitors: [], compCount: 0,
+      },
+    ],
+    salesRows: [
+      { platform: 'Amazon Vendor', city: 'Mumbai', date: '2026-12-05', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr", itemCode: 'B0F4DXDXPR', units: 60, grossValue: 14940, netSales: 11000 },
+    ],
+    inventoryRows: [
+      { platform: 'Amazon Vendor', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr", itemCode: 'B0F4DXDXPR', stockQty: 420, openPoQty: 100 },
+    ],
+    aliases: { 'Amazon Seller': 'Amazon Vendor', 'Amazon Vendor': 'Amazon Vendor' },
+  })
+  const vRow = vendorAndSellerRes.rows.find(r => r.displayPlatform === 'Amazon Vendor')
+  const sRow = vendorAndSellerRes.rows.find(r => r.displayPlatform === 'Amazon Seller')
+  assert.equal(vRow.stockHoldQty, 420)
+  assert.equal(vRow.openPoQty, 100)
+  assert.equal(sRow.stockHoldQty, null)
+  assert.equal(sRow.doiDays, null)
+  assert.equal(sRow.stockHoldValue, null)
+  assert.equal(sRow.openPoQty, 0)
 })

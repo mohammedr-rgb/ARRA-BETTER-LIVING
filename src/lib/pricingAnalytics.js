@@ -230,6 +230,10 @@ export function buildPricingAnalytics({
   targetMarginPct = 10,
   compCapMode = 'lowest',
 } = {}) {
+  // Never alias Amazon Seller -> Amazon Vendor so Vendor-Inv & Vendor sales never leak into Amazon Seller rows
+  const invAliases = Object.fromEntries(
+    Object.entries(aliases || {}).filter(([k]) => !/amazon\s*seller/i.test(k)),
+  )
   // 1. Last 3 months Sales window (90 days split into three 30d buckets w1/w2/w3)
   const maxSalesDate = (salesRows || []).reduce((m, r) => (!m || (r.date && r.date > m) ? r.date : m), '')
   const w3End = maxSalesDate || new Date().toISOString().slice(0, 10)
@@ -299,11 +303,11 @@ export function buildPricingAnalytics({
     if (p && p !== ch) ads3mByChannel.set(p, (ads3mByChannel.get(p) || 0) + spend)
   }
 
-  // 3. Inventory Hold (using shared liveStockCover + regional Swiggy split)
-  const liveCoverLookup = buildLiveStockCoverLookup({ inventoryRows, salesRows, aliases })
+  // 3. Inventory Hold (using shared liveStockCover + regional Swiggy split; Amazon Seller strictly isolated from Amazon Vendor-Inv)
+  const liveCoverLookup = buildLiveStockCoverLookup({ inventoryRows, salesRows, aliases: invAliases })
   const regionalInvMap = new Map() // `${plat}|${region}|${sig}`
   for (const inv of inventoryRows || []) {
-    const plat = normalizeAlias(inv.platform || '', aliases)
+    const plat = normalizeAlias(inv.platform || '', invAliases)
     const code = String(inv.itemCode || '').replace(/\s+/g, '')
     const sig = (code && sigByPlatCode.get(`${plat}|${code}`)) || buildCanonicalProductSignature(inv.productName).signature
     const reg = plat === 'Swiggy Instamart'
@@ -373,15 +377,20 @@ export function buildPricingAnalytics({
     const offerPct3m = s.gross90d > 0 ? (s.offer90d / s.gross90d) * 100 : 0
     const deductionPct3m = s.gross90d > 0 ? Math.max(0, ((s.gross90d - s.net90d) / s.gross90d) * 100) : 0
 
-    // Inventory Hold & DOI
-    const regInv = item.regionScope !== 'all' ? regionalInvMap.get(`${platKey}|${item.regionScope}|${resolvedSig}`) : null
-    const platInv = regionalInvMap.get(`${platKey}|all|${resolvedSig}`)
+    // Inventory Hold & DOI (Amazon Seller has no inventory feed — never fall back to Amazon Vendor-Inv)
+    const isAmazonSeller = platKey === 'Amazon Seller'
+    const regInv = !isAmazonSeller && item.regionScope !== 'all'
+      ? regionalInvMap.get(`${platKey}|${item.regionScope}|${resolvedSig}`)
+      : null
+    const platInv = !isAmazonSeller ? regionalInvMap.get(`${platKey}|all|${resolvedSig}`) : null
     const inv = regInv || platInv
-    const coverFallback = getRowLiveStockCover(
-      { Platform: platKey, City: item.regionScope === 'tn' ? 'Chennai' : '', Product: item.productName },
-      liveCoverLookup,
-      aliases,
-    )
+    const coverFallback = isAmazonSeller
+      ? { stockQty: null, doi: null }
+      : getRowLiveStockCover(
+          { Platform: platKey, City: item.regionScope === 'tn' ? 'Chennai' : '', Product: item.productName },
+          liveCoverLookup,
+          invAliases,
+        )
     const stockHoldQty = inv?.stockQty ?? coverFallback.stockQty ?? null
     const drr = s.w3Units > 0 ? s.w3Units / 30 : (s.units90d / 90)
     const doiDays = (stockHoldQty != null && drr > 0)
