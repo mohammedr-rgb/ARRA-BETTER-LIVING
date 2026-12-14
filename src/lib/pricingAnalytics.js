@@ -464,41 +464,58 @@ export function buildPricingAnalytics({
       ? (compCapMode === 'median' ? 'Comp Med' : (item.compLowestBrand || 'Min Rival'))
       : ''
 
-    // Competitor-Capped Selling Price & Realization Solver
-    // Rule: If a competitor sells at a lower price than our target, keep Suggested Selling Price <= Competitor Selling Price.
+    // Zero-Loss Base Pricing Solver + Competitor-Gap Promo Offer Conversion
+    // 1) Never recommend a Base NLC / Invoice / ASP below safe profit floor (no loss!).
+    // 2) If Competitor sits below our profitable base price, convert the gap into Suggested Promo Offers.
     const refCurSell = item.sellingPrice ?? currentExpectedSelling ?? safeFloorSell
     let candidateSell = refCurSell
     let priceReason = 'Optimal vs Cost & Competitors'
     let compCapped = false
+    let compPromoConverted = false
     let compCeilingAlert = null
 
     if (netUnitProfit < 0 || currentRealizationPerUnit < safeFloorRealization) {
-      // PRIORITY 1: Overcome current loss! Start from Target Margin sell, then enforce <= Competitor cap if lower.
-      candidateSell = idealSell
-      priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss (${Math.round(clampedTargetMargin * 100)}% target margin)`
+      // PRIORITY 1: Overcome current loss! Base MUST stay profitable (>= safeFloorRealization)
       if (hasComp && compAnchorPrice != null) {
         if (idealSell <= compAnchorPrice - 2) {
-          // Headroom below competitor: keep < competitor, gently capture extra margin if deeply below rival
+          // Comfortable headroom below competitor: earn target margin (+ modest lift if well below rival)
           const boostCap = Math.min(
             Math.round(deriveSellingFromBilling(channelMode, totalCostPerUnit * 1.22)),
             Math.floor(compAnchorPrice) - 1,
           )
           candidateSell = Math.max(idealSell, Math.min(Math.round(idealSell * 1.05), boostCap))
           priceReason = `Fixes loss & stays < ${compAnchorLabel} (₹${Math.round(compAnchorPrice)})`
-        } else {
-          // Competitor sells lower than our cost-plus target -> CAP strictly <= competitor selling price!
+        } else if (safeFloorSell <= compAnchorPrice) {
+          // Tight vs target margin, yet profitable at or below competitor! Fit base <= competitor without loss
           candidateSell = Math.floor(compAnchorPrice)
           compCapped = true
-          priceReason = `Capped ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} (Market ceiling)`
+          priceReason = `Fits ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} (+5% profitable base)`
+        } else {
+          // Competitor sells BELOW even our minimum break-even/safe floor:
+          // Hold Base at +5% zero-loss floor (NEVER take a loss!), convert remaining rival gap into Promo Offer!
+          candidateSell = safeFloorSell
+          compPromoConverted = true
+          priceReason = `Zero-loss base (+5% above Cost); convert ₹${Math.ceil(safeFloorSell - compAnchorPrice)} gap to Promo`
         }
+      } else {
+        candidateSell = idealSell
+        priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss (${Math.round(clampedTargetMargin * 100)}% target margin)`
       }
     } else if (hasComp && compAnchorPrice != null) {
-      // PRIORITY 2: Profitable -> Keep <= Competitor Selling Price, optimize vs DOI & Sales Trend
+      // PRIORITY 2: Already profitable -> Optimize against Competitor Selling Price without losing money
       if (candidateSell > compAnchorPrice) {
-        // Currently priced above competitor! Bring down <= competitor (floor at safeFloorSell only if <= compAnchorPrice, else strict cap <= compAnchorPrice)
-        candidateSell = Math.floor(compAnchorPrice)
-        compCapped = true
-        priceReason = `Align ≤ ${compAnchorLabel} (₹${Math.round(compAnchorPrice)})`
+        if (safeFloorSell <= compAnchorPrice) {
+          candidateSell = Math.floor(compAnchorPrice)
+          compCapped = true
+          priceReason = `Align base ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} (Profitable)`
+        } else {
+          // Trim safely only down to +5% floor (never into loss), bridge rest via Promo Offer
+          candidateSell = Math.min(candidateSell, Math.max(safeFloorSell, Math.floor(compAnchorPrice)))
+          compPromoConverted = candidateSell > compAnchorPrice
+          priceReason = compPromoConverted
+            ? `Zero-loss base ₹${Math.round(candidateSell)}; bridge to ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} via Promo`
+            : `Align ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)}`
+        }
       } else if (
         ((doiDays != null && doiDays > 45) || (trendPct != null && trendPct <= -15))
         && compLow != null
@@ -526,10 +543,10 @@ export function buildPricingAnalytics({
       }
     }
 
-    // Channel-specific exact outputs with strict <= compAnchorPrice guarantee (use floor on NLC/Inv/ASP when comp-capped):
-    // - Instamart -> Suggested NLC Cost & Selling Price = Math.round(NLC * 1.12) <= compAnchorPrice
-    // - Blinkit   -> Suggested Invoice Cost & Selling Price = Math.round(Inv * 1.12) <= compAnchorPrice
-    // - Amazon    -> Suggested ASP = candidateSell <= compAnchorPrice & Payout = ASP * 0.72 - 5
+    // Channel-specific exact Base outputs (strictly loss-free: >= safeFloorRealization whenever costs exist)
+    // - Instamart -> Suggested NLC Cost & Selling Price = NLC * 1.12
+    // - Blinkit   -> Suggested Invoice Cost & Selling Price = Inv * 1.12
+    // - Amazon    -> Suggested ASP = (Target Realization + 5) / 0.72 & Payout = ASP * 0.72 - 5
     let suggestedNlc = null
     let suggestedInvoiceCost = item.invoiceCost
     let suggestedAsp = null
@@ -540,31 +557,22 @@ export function buildPricingAnalytics({
     if (channelMode === 'amazon') {
       suggestedAsp = isHold && item.sellingPrice != null
         ? item.sellingPrice
-        : Math.max(1, compCapped ? Math.floor(compAnchorPrice) : Math.round(candidateSell))
-      if (compAnchorPrice != null && suggestedAsp > compAnchorPrice) {
-        suggestedAsp = Math.floor(compAnchorPrice)
-        compCapped = true
-      }
+        : Math.max(breakEvenSellingPrice, Math.round(candidateSell))
       suggestedSellingPrice = suggestedAsp
       suggestedNlc = Math.round(deriveBillingFromSelling('amazon', suggestedAsp))
       suggestedInvoiceCost = item.displayPlatform === 'Amazon Seller' ? suggestedAsp : suggestedNlc
     } else {
       let targetBill
       if (isHold && item.invoiceCost != null) {
-        targetBill = item.invoiceCost
-      } else if (compCapped || (compAnchorPrice != null && deriveSellingFromBilling(channelMode, Math.round(deriveBillingFromSelling(channelMode, candidateSell))) > compAnchorPrice)) {
-        // Floor billing cost so that billing * 1.12 never creeps ₹1 above compAnchorPrice
-        targetBill = Math.max(1, Math.floor(deriveBillingFromSelling(channelMode, Math.floor(compAnchorPrice))))
-        if (Math.round(deriveSellingFromBilling(channelMode, targetBill)) > Math.floor(compAnchorPrice)) {
-          targetBill = Math.max(1, targetBill - 1)
+        targetBill = Math.max(breakEvenRealization, Math.round(item.invoiceCost))
+      } else if (compCapped && compAnchorPrice != null && safeFloorSell <= compAnchorPrice) {
+        // Fit billing so Selling <= compAnchorPrice while remaining >= breakEvenRealization (profit >= 0)
+        targetBill = Math.max(breakEvenRealization, Math.floor(deriveBillingFromSelling(channelMode, Math.floor(compAnchorPrice))))
+        if (Math.round(deriveSellingFromBilling(channelMode, targetBill)) > Math.floor(compAnchorPrice) && targetBill - 1 >= breakEvenRealization) {
+          targetBill -= 1
         }
-        compCapped = true
       } else {
         targetBill = Math.max(Math.ceil(safeFloorRealization), Math.round(deriveBillingFromSelling(channelMode, candidateSell)))
-        if (compAnchorPrice != null && Math.round(deriveSellingFromBilling(channelMode, targetBill)) > Math.floor(compAnchorPrice)) {
-          targetBill = Math.max(1, Math.floor(deriveBillingFromSelling(channelMode, Math.floor(compAnchorPrice))))
-          compCapped = true
-        }
       }
       suggestedInvoiceCost = targetBill
       if (channelMode === 'instamart') suggestedNlc = targetBill
@@ -576,9 +584,72 @@ export function buildPricingAnalytics({
       : suggestedInvoiceCost
     const projectedUnitProfit = projectedRealization - totalCostPerUnit
     const projectedMarginPct = projectedRealization > 0 ? (projectedUnitProfit / projectedRealization) * 100 : null
-    const costGapPerUnit = projectedUnitProfit < 0 ? Math.ceil(Math.abs(projectedUnitProfit)) : 0
-    if (compCapped && costGapPerUnit > 0) {
-      compCeilingAlert = `Capped ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)}: cut Cost/Ads by ₹${costGapPerUnit}/u (Max Cost ₹${Math.floor(projectedRealization)} vs Uncapped BE Sell ₹${breakEvenSellingPrice})`
+    const costGapPerUnit = (hasComp && compAnchorPrice != null && suggestedSellingPrice > compAnchorPrice)
+      ? Math.max(0, Math.ceil(totalCostPerUnit - deriveBillingFromSelling(channelMode, compAnchorPrice)))
+      : 0
+
+    // Competitor Gap -> Suggested Promo Offer Conversion (zero-loss safe offer + full rival-match promo reference)
+    const compMatchGapRs = (hasComp && compAnchorPrice != null && suggestedSellingPrice > compAnchorPrice)
+      ? Math.ceil(suggestedSellingPrice - compAnchorPrice)
+      : 0
+    const compMatchPromoPct = compMatchGapRs > 0 && suggestedSellingPrice > 0
+      ? Math.min(75, Math.ceil((compMatchGapRs / suggestedSellingPrice) * 100))
+      : 0
+
+    const maxZeroLossPromoRs = channelMode === 'amazon'
+      ? Math.max(0, Math.floor((suggestedAsp ?? suggestedSellingPrice) - breakEvenSellingPrice))
+      : Math.max(0, Math.floor(projectedUnitProfit))
+    const maxZeroLossPromoPct = suggestedSellingPrice > 0
+      ? Math.min(35, Math.floor((maxZeroLossPromoRs / suggestedSellingPrice) * 100))
+      : 0
+
+    let suggestedOfferPct = 0
+    let suggestedPromoRs = 0
+    let effectivePromoSell = suggestedSellingPrice
+    let offerAction = 'Hold Promo (0%)'
+
+    if (compMatchGapRs > 0) {
+      if (compMatchGapRs <= maxZeroLossPromoRs) {
+        // Can match competitor 100% via Promo Offer WITHOUT taking a loss!
+        suggestedOfferPct = compMatchPromoPct
+        suggestedPromoRs = compMatchGapRs
+        effectivePromoSell = Math.max(Math.floor(compAnchorPrice), suggestedSellingPrice - suggestedPromoRs)
+        offerAction = `Promo ${suggestedOfferPct}% (₹${suggestedPromoRs} off) → Eff ₹${Math.round(effectivePromoSell)} (Matches ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} · Zero Loss)`
+      } else {
+        // Offer maximum loss-free promo headroom, and flag exact Co-Funded / Platform Coupon % needed to match rival
+        suggestedOfferPct = maxZeroLossPromoPct
+        suggestedPromoRs = maxZeroLossPromoRs
+        effectivePromoSell = suggestedSellingPrice - suggestedPromoRs
+        compCeilingAlert = `Safe Promo ${suggestedOfferPct}% (₹${suggestedPromoRs} off → Eff ₹${Math.round(effectivePromoSell)}) · Match ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} needs ${compMatchPromoPct}% (₹${compMatchGapRs} Co-Fund/Coupon)`
+        offerAction = compCeilingAlert
+      }
+    } else if (doiDays != null && doiDays > 45 && s.units90d > 0) {
+      suggestedOfferPct = Math.min(maxZeroLossPromoPct, Math.max(0, Math.min(15, maxZeroLossPromoPct)))
+      suggestedPromoRs = Math.round((suggestedSellingPrice * suggestedOfferPct) / 100)
+      effectivePromoSell = suggestedSellingPrice - suggestedPromoRs
+      offerAction = `Flash/Bundle Promo ${suggestedOfferPct}% (₹${suggestedPromoRs} off → Eff ₹${Math.round(effectivePromoSell)}) to clear ${Math.round(doiDays)}d DOI (Zero Loss)`
+    } else if ((doiDays != null && doiDays < 10) || stockHoldQty === 0) {
+      suggestedOfferPct = 0
+      offerAction = 'Pause Offers (0%) — low stock / OOS risk, protect margin'
+    } else if (trendPct != null && trendPct <= -15) {
+      suggestedOfferPct = Math.min(maxZeroLossPromoPct, 10)
+      suggestedPromoRs = Math.round((suggestedSellingPrice * suggestedOfferPct) / 100)
+      effectivePromoSell = suggestedSellingPrice - suggestedPromoRs
+      offerAction = suggestedOfferPct > 0
+        ? `Promo Boost ${suggestedOfferPct}% (₹${suggestedPromoRs} off → Eff ₹${Math.round(effectivePromoSell)}) to arrest -${Math.abs(trendPct).toFixed(0)}% drop`
+        : 'Base already lean — defend conversion via search visibility'
+    } else if (trendPct != null && trendPct >= 15) {
+      suggestedOfferPct = Math.min(maxZeroLossPromoPct, 5)
+      suggestedPromoRs = Math.round((suggestedSellingPrice * suggestedOfferPct) / 100)
+      effectivePromoSell = suggestedSellingPrice - suggestedPromoRs
+      offerAction = `Trim Offer to ${suggestedOfferPct}% — demand accelerating (+${trendPct.toFixed(0)}%)`
+    } else {
+      suggestedOfferPct = Math.min(maxZeroLossPromoPct, 5)
+      suggestedPromoRs = Math.round((suggestedSellingPrice * suggestedOfferPct) / 100)
+      effectivePromoSell = suggestedSellingPrice - suggestedPromoRs
+      offerAction = suggestedOfferPct > 0
+        ? `Up to ${suggestedOfferPct}% Safe Coupon (Eff ₹${Math.round(effectivePromoSell)}) — Competitive & Profitable`
+        : 'Hold Base Price (0% extra promo) — Zero Loss'
     }
 
     let invoiceAction = 'Hold Cost'
@@ -602,17 +673,17 @@ export function buildPricingAnalytics({
     const sellDelta = suggestedSellingPrice - (item.sellingPrice ?? suggestedSellingPrice)
     const priceAction = Math.abs(sellDelta) <= 2 ? 'Hold Selling Price' : priceReason
 
-    // Suggested MRP: must stay above Suggested Selling Price with 18%–45% shelf discount room
+    // Suggested MRP: must stay above Suggested Selling Price with extra shelf room when Promo Offers are needed
     let suggestedMrp = item.mrp
     let mrpAction = 'MRP Optimal'
     if (suggestedSellingPrice > 0) {
       if (!(item.mrp > 0)) {
-        suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.74)
-        mrpAction = `Set MRP ₹${suggestedMrp} (~26% shelf disc)`
+        suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.72)
+        mrpAction = `Set MRP ₹${suggestedMrp} (~28% shelf disc)`
       } else {
         const effectiveDisc = ((item.mrp - suggestedSellingPrice) / item.mrp) * 100
         if (suggestedSellingPrice >= item.mrp * 0.88 || effectiveDisc < 16) {
-          suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.74) // ~26% off MRP headroom
+          suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.72) // ~28% off MRP headroom for promos
           if (suggestedMrp <= suggestedSellingPrice) suggestedMrp = psychologicalMrp(suggestedSellingPrice * 1.25)
           mrpAction = `Revise MRP ↑ ₹${item.mrp} → ₹${suggestedMrp} (${Math.round(((suggestedMrp - suggestedSellingPrice) / suggestedMrp) * 100)}% off)`
         } else if (effectiveDisc > 48 && item.compMedianPrice && item.mrp > item.compMedianPrice * 1.65) {
@@ -625,39 +696,7 @@ export function buildPricingAnalytics({
       }
     }
 
-    // Offer Suggestion based on ongoing Q-Commerce Trend + DOI + Post-Revision Headroom + Competitors
     const minViableSelling = safeFloorSell
-    const headroomPct = projectedRealization > safeFloorRealization
-      ? Math.min(18, Math.max(0, ((projectedRealization - safeFloorRealization) / projectedRealization) * 100))
-      : 0
-    let suggestedOfferPct = 0
-    let offerAction = 'Hold Promo (0–5%)'
-
-    if (projectedUnitProfit < 0) {
-      suggestedOfferPct = 0
-      offerAction = compCeilingAlert || `STOP Offers (0%) · Cut Cost/Ads by ₹${costGapPerUnit}/u to break even at ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : `Sell ₹${suggestedSellingPrice}`}`
-    } else if (netUnitProfit < 0) {
-      suggestedOfferPct = 0
-      offerAction = `STOP Offers Now (0%) until ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : channelMode === 'instamart' ? `NLC ₹${suggestedNlc}` : `Inv ₹${suggestedInvoiceCost}`} goes live`
-    } else if (doiDays != null && doiDays > 45 && s.units90d > 0) {
-      suggestedOfferPct = Math.max(5, Math.min(15, Math.round(headroomPct || 6)))
-      offerAction = `Flash/Bundle Offer (${suggestedOfferPct}%) to clear ${Math.round(doiDays)}d DOI inventory`
-    } else if ((doiDays != null && doiDays < 10) || stockHoldQty === 0) {
-      suggestedOfferPct = 0
-      offerAction = 'Pause Offers (0%) — low stock / OOS risk, protect margin'
-    } else if (trendPct != null && trendPct <= -15) {
-      suggestedOfferPct = Math.max(4, Math.min(12, Math.round(headroomPct || 5)))
-      offerAction = `Coupon / Search Boost (${suggestedOfferPct}%) to arrest -${Math.abs(trendPct).toFixed(0)}% drop`
-    } else if (compLow != null && suggestedSellingPrice > compLow * 1.10 && headroomPct >= 5) {
-      suggestedOfferPct = Math.max(4, Math.min(10, Math.round(headroomPct)))
-      offerAction = `Targeted ${suggestedOfferPct}% Cart Coupon vs ${item.compLowestBrand} (₹${Math.round(compLow)})`
-    } else if (trendPct != null && trendPct >= 15) {
-      suggestedOfferPct = Math.min(5, Math.round(headroomPct))
-      offerAction = `Trim Offer to ${suggestedOfferPct}% — demand accelerating (+${trendPct.toFixed(0)}%)`
-    } else {
-      suggestedOfferPct = Math.min(8, Math.round(headroomPct))
-      offerAction = `Maintain ${suggestedOfferPct}% Q-Com Visibility Boost`
-    }
 
     let priorityFlag = 'Healthy'
     if (netUnitProfit < 0) priorityFlag = 'Action: Margin Loss'
@@ -726,7 +765,14 @@ export function buildPricingAnalytics({
       projectedMarginPct,
       costGapPerUnit,
       compCapped,
+      compPromoConverted,
       compAnchorPrice,
+      compMatchGapRs,
+      compMatchPromoPct,
+      maxZeroLossPromoRs,
+      maxZeroLossPromoPct,
+      suggestedPromoRs,
+      effectivePromoSell,
       compCeilingAlert,
       suggestedMrp,
       mrpAction,

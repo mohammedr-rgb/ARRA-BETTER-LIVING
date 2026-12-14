@@ -102,7 +102,9 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
     compCount: 2, compLowestBrand: 'Gramiyaa', compLowestPrice: 212, compHighestBrand: 'Conscious', compHighestPrice: 241, compMedianPrice: 226.5, compAvgPrice: 226.5,
   }
 
-  // 1) Default strict mode: Suggested Selling Price / ASP NEVER exceeds Competitor Lowest Price
+  // 1) Zero-Loss Base + Promo Offer Conversion (compCapMode: 'lowest'):
+  //    Base Suggested NLC / Inv / ASP NEVER takes a loss (projectedUnitProfit >= 0),
+  //    and competitor price gap converts into Suggested Promo Offers!
   const strict = buildPricingAnalytics({
     pricingRows: [...pricingRows, sku500],
     salesRows,
@@ -119,28 +121,33 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
   assert.equal(sesameStrict.returnLogisticsPerUnit, RETURN_LOGISTICS_PER_UNIT)
   assert.ok(sesameStrict.netUnitProfit < 0)
   assert.equal(sesameStrict.priorityFlag, 'Action: Margin Loss')
-  assert.ok(sesameStrict.suggestedSellingPrice <= 299) // capped <= TATA ₹299
+  assert.ok(sesameStrict.projectedUnitProfit >= 0) // ZERO BASE LOSS!
   assert.equal(sesameStrict.suggestedSellingPrice, Math.round(sesameStrict.suggestedInvoiceCost * 1.12))
-  assert.ok(sesameStrict.costGapPerUnit > 0)
+  assert.ok(sesameStrict.compMatchPromoPct > 0) // rival gap vs TATA 299 converted to Promo Offer suggestion!
+  assert.ok(sesameStrict.suggestedOfferPct <= sesameStrict.maxZeroLossPromoPct) // suggested promo itself never takes a loss!
 
   const pouchStrict = strict.rows.find(r => r.skuCode === '385204')
   assert.equal(pouchStrict.adsCostPerUnit, 10)
   assert.equal(pouchStrict.salesScope, 'tn')
-  assert.ok(pouchStrict.suggestedSellingPrice <= 195) // capped <= Fortune ₹195
+  assert.ok(pouchStrict.projectedUnitProfit >= 0) // ZERO BASE LOSS!
   assert.equal(pouchStrict.suggestedSellingPrice, Math.round(pouchStrict.suggestedNlc * 1.12))
-  assert.ok(pouchStrict.compCeilingAlert)
+  assert.ok(pouchStrict.compPromoConverted)
+  assert.ok(pouchStrict.compMatchPromoPct > 0 && pouchStrict.suggestedOfferPct > 0)
+  assert.ok(pouchStrict.effectivePromoSell < pouchStrict.suggestedSellingPrice)
 
   const amzStrict = strict.rows.find(r => r.skuCode === 'B0F4DXDXPR')
   assert.equal(amzStrict.adsCostPerUnit, 10)
   assert.equal(amzStrict.channelMode, 'amazon')
   assert.ok(Math.abs(amzStrict.currentRealizationPerUnit - (249 * 0.72 - 5)) < 0.01)
-  assert.ok(amzStrict.suggestedAsp <= 229) // capped <= Jivo ₹229
+  assert.ok(amzStrict.projectedUnitProfit >= 0) // ZERO BASE LOSS on Amazon ASP!
+  assert.ok(amzStrict.suggestedAsp > 249)
+  assert.ok(amzStrict.compMatchPromoPct > 0) // Jivo ₹229 gap converted to Promo Offer!
 
   const sku500Res = strict.rows.find(r => r.skuCode === '748784')
-  assert.ok(sku500Res.suggestedSellingPrice < 212) // stays strictly less than Gramiyaa ₹212
-  assert.ok(sku500Res.projectedUnitProfit > 0) // AND profitable!
+  assert.ok(sku500Res.suggestedSellingPrice < 212) // fits cleanly below Gramiyaa ₹212 without promo needed
+  assert.ok(sku500Res.projectedUnitProfit > 0)
 
-  // 2) Market Median cap mode: caps <= compMedianPrice, allowing full profit recovery when median supports it
+  // 2) Market Median benchmark mode: fits <= compMedianPrice & earns profit cleanly
   const medianMode = buildPricingAnalytics({ pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, compCapMode: 'median' })
   const sesameMed = medianMode.rows.find(r => r.skuCode === '10304307')
   assert.ok(sesameMed.suggestedSellingPrice <= 527)

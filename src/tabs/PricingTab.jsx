@@ -393,9 +393,11 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
         let subText = Math.abs(diff) > 2 ? `${diff > 0 ? '+' : ''}₹${Math.round(diff)}` : 'Aligned'
         let subColor = '#94a3b8'
         if (r.compAnchorPrice != null && val != null) {
-          if (r.compCapped) {
-            subText = `≤ Comp ₹${Math.round(r.compAnchorPrice)}`
-            subColor = r.costGapPerUnit > 0 ? '#fbbf24' : '#4ade80'
+          if (r.compMatchGapRs > 0) {
+            subText = r.suggestedPromoRs > 0
+              ? `Eff ₹${Math.round(r.effectivePromoSell)} w/ ${r.suggestedOfferPct}% Promo`
+              : `Match ₹${Math.round(r.compAnchorPrice)} via ${r.compMatchPromoPct}% Promo`
+            subColor = '#fbbf24'
           } else {
             subText = `${val < r.compAnchorPrice ? '<' : '≤'} Comp ₹${Math.round(r.compAnchorPrice)}`
             subColor = '#4ade80'
@@ -458,21 +460,21 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     },
     {
       key: 'offerAction',
-      label: 'Post-Fix P&L & Offer',
-      maxWidth: 255,
-      accessor: r => r.projectedUnitProfit,
-      exportAccessor: r => `Post-Fix +${Math.round(r.projectedUnitProfit)}/u (${r.projectedMarginPct?.toFixed(1) ?? 0}%) | ${r.priorityFlag} | ${r.suggestedOfferPct}% Cap | ${r.offerAction}`,
+      label: 'Suggested Promo & P&L',
+      maxWidth: 270,
+      accessor: r => r.suggestedOfferPct,
+      exportAccessor: r => `Zero-Loss Base +${Math.round(r.projectedUnitProfit)}/u (${r.projectedMarginPct?.toFixed(1) ?? 0}%) | Safe Promo ${r.suggestedOfferPct}% (₹${r.suggestedPromoRs ?? 0} off -> Eff ${Math.round(r.effectivePromoSell ?? 0)}) | Match Rival Promo ${r.compMatchPromoPct ?? 0}% | ${r.offerAction}`,
       render: r => {
         const c = PRIORITY_COLORS[r.priorityFlag] || '#38bdf8'
         const projPos = r.projectedUnitProfit >= 0
         return (
-          <div style={{ whiteSpace: 'normal', minWidth: 210, maxWidth: 255, fontSize: 11, lineHeight: 1.35 }}>
+          <div style={{ whiteSpace: 'normal', minWidth: 225, maxWidth: 270, fontSize: 11, lineHeight: 1.35 }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 2 }}>
               <span style={{ display: 'inline-block', padding: '1px 7px', borderRadius: 10, fontSize: 10, fontWeight: 700, background: `${c}1f`, color: c, border: `1px solid ${c}44` }}>
-                {r.priorityFlag}
+                {r.suggestedOfferPct > 0 ? `${r.suggestedOfferPct}% Promo Offer` : r.priorityFlag}
               </span>
               <span style={{ fontSize: 10, fontWeight: 700, color: projPos ? '#4ade80' : '#f87171' }}>
-                Post-Fix: {projPos ? '+' : ''}{currency(r.projectedUnitProfit)}/u ({r.projectedMarginPct?.toFixed(0) ?? 0}%)
+                Base: {projPos ? '+' : ''}{currency(r.projectedUnitProfit)}/u ({r.projectedMarginPct?.toFixed(0) ?? 0}%)
               </span>
             </div>
             <div style={{ fontSize: 10, color: '#cbd5e1' }}>{r.offerAction}</div>
@@ -610,8 +612,8 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
               onChange={e => setCompCapMode(e.target.value)}
               style={controlStyle}
             >
-              <option value="lowest">Comp Cap: ≤ Lowest Rival</option>
-              <option value="median">Comp Cap: ≤ Market Median</option>
+              <option value="lowest">Promo Benchmark: Lowest Rival</option>
+              <option value="median">Promo Benchmark: Market Median</option>
             </select>
           </div>
         </div>
@@ -631,8 +633,8 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
             <div style={{ color: '#94a3b8', marginTop: 2 }}>Payout = <strong style={{ color: '#cbd5e1' }}>ASP − 28% − ₹5</strong> · Suggests ASP = (Target + ₹5) ÷ 0.72</div>
           </div>
           <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
-            <strong style={{ color: '#facc15' }}>Blinkit (Invoice Rule)</strong>
-            <div style={{ color: '#94a3b8', marginTop: 2 }}>Selling Price = <strong style={{ color: '#cbd5e1' }}>Invoice Cost + 12%</strong> · MRP sized for 22–30% promo room</div>
+            <strong style={{ color: '#c084fc' }}>Zero-Loss + Promo Rule</strong>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Base NLC/ASP stays <strong style={{ color: '#4ade80' }}>≥ Break-Even (No Loss)</strong>; lower rival prices convert to <strong style={{ color: '#cbd5e1' }}>Suggested Promo Offers</strong></div>
           </div>
         </div>
       </div>
