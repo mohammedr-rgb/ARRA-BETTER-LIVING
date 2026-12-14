@@ -227,6 +227,7 @@ export function buildPricingAnalytics({
   masterPoRows = [],
   aliases = {},
   targetMarginPct = 10,
+  compCapMode = 'lowest',
 } = {}) {
   // 1. Last 3 months Sales window (90 days split into three 30d buckets w1/w2/w3)
   const maxSalesDate = (salesRows || []).reduce((m, r) => (!m || (r.date && r.date > m) ? r.date : m), '')
@@ -451,92 +452,118 @@ export function buildPricingAnalytics({
     const safeFloorSell = Math.ceil(deriveSellingFromBilling(channelMode, safeFloorRealization))
     const idealSell = Math.round(deriveSellingFromBilling(channelMode, idealTargetRealization))
 
-    const hasComp = item.compCount > 0 && item.compMedianPrice != null
+    const hasComp = item.compCount > 0 && item.compLowestPrice != null
     const compLow = item.compLowestPrice
     const compMed = item.compMedianPrice
-    const compHigh = item.compHighestPrice
+    const compAnchorPrice = hasComp
+      ? (compCapMode === 'median' && compMed != null ? compMed : compLow)
+      : null
+    const compAnchorLabel = hasComp
+      ? (compCapMode === 'median' ? 'Comp Med' : (item.compLowestBrand || 'Min Rival'))
+      : ''
 
-    // Competitor-Aware Target Realization & Selling Price Solver
-    let targetRealization = Math.max(currentRealizationPerUnit, Math.ceil(safeFloorRealization))
+    // Competitor-Capped Selling Price & Realization Solver
+    // Rule: If a competitor sells at a lower price than our target, keep Suggested Selling Price <= Competitor Selling Price.
+    const refCurSell = item.sellingPrice ?? currentExpectedSelling ?? safeFloorSell
+    let candidateSell = refCurSell
     let priceReason = 'Optimal vs Cost & Competitors'
+    let compCapped = false
     let compCeilingAlert = null
 
     if (netUnitProfit < 0 || currentRealizationPerUnit < safeFloorRealization) {
-      // PRIORITY 1: Overcome current loss! Never recommend a price/NLC/ASP below safe floor.
-      if (hasComp) {
-        if (idealSell <= compMed * 0.98) {
-          // Plenty of competitor headroom: secure full target margin (and nudge modestly if deep under median)
-          const upsideCap = Math.min(totalCostPerUnit * 1.22, deriveBillingFromSelling(channelMode, compMed * 0.95))
-          targetRealization = Math.ceil(Math.max(idealTargetRealization, Math.min(idealTargetRealization * 1.04, upsideCap)))
-          priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss & stays below Comp Med ₹${Math.round(compMed)}`
-        } else if (safeFloorSell <= compHigh) {
-          // Tighter than median, but within top competitor band: take best margin possible while beating comp ceiling
-          const blendedRealization = deriveBillingFromSelling(channelMode, compMed)
-          targetRealization = Math.ceil(Math.max(safeFloorRealization, Math.min(idealTargetRealization, blendedRealization)))
-          priceReason = `Recovers loss within market band (vs Comp High ${item.compHighestBrand} ₹${Math.round(compHigh)})`
+      // PRIORITY 1: Overcome current loss! Start from Target Margin sell, then enforce <= Competitor cap if lower.
+      candidateSell = idealSell
+      priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss (${Math.round(clampedTargetMargin * 100)}% target margin)`
+      if (hasComp && compAnchorPrice != null) {
+        if (idealSell <= compAnchorPrice - 2) {
+          // Headroom below competitor: keep < competitor, gently capture extra margin if deeply below rival
+          const boostCap = Math.min(
+            Math.round(deriveSellingFromBilling(channelMode, totalCostPerUnit * 1.22)),
+            Math.floor(compAnchorPrice) - 1,
+          )
+          candidateSell = Math.max(idealSell, Math.min(Math.round(idealSell * 1.05), boostCap))
+          priceReason = `Fixes loss & stays < ${compAnchorLabel} (₹${Math.round(compAnchorPrice)})`
         } else {
-          // Cost floor exceeds even highest competitor: recover loss at lean +5% floor & flag cost compression needed
-          targetRealization = Math.ceil(safeFloorRealization)
-          priceReason = `Fixes loss at +5% safe floor; cut Ads (₹${adsCostPerUnit.toFixed(0)}/u) / Prod to match Comp High ₹${Math.round(compHigh)}`
-          compCeilingAlert = `Post-fix ₹${safeFloorSell} is ₹${Math.round(safeFloorSell - compHigh)} above ${item.compHighestBrand} (₹${Math.round(compHigh)})`
+          // Competitor sells lower than our cost-plus target -> CAP strictly <= competitor selling price!
+          candidateSell = Math.floor(compAnchorPrice)
+          compCapped = true
+          priceReason = `Capped ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} (Market ceiling)`
         }
-      } else {
-        targetRealization = Math.ceil(idealTargetRealization)
-        priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss (${Math.round(clampedTargetMargin * 100)}% target margin)`
       }
-    } else if (hasComp) {
-      // PRIORITY 2: Already profitable -> Optimize against Competitor Selling Price + DOI + Sales Trend
-      const refCurSell = item.sellingPrice ?? currentExpectedSelling ?? safeFloorSell
-      if (
+    } else if (hasComp && compAnchorPrice != null) {
+      // PRIORITY 2: Profitable -> Keep <= Competitor Selling Price, optimize vs DOI & Sales Trend
+      if (candidateSell > compAnchorPrice) {
+        // Currently priced above competitor! Bring down <= competitor (floor at safeFloorSell only if <= compAnchorPrice, else strict cap <= compAnchorPrice)
+        candidateSell = Math.floor(compAnchorPrice)
+        compCapped = true
+        priceReason = `Align ≤ ${compAnchorLabel} (₹${Math.round(compAnchorPrice)})`
+      } else if (
         ((doiDays != null && doiDays > 45) || (trendPct != null && trendPct <= -15))
         && compLow != null
-        && refCurSell > compLow * 1.06
+        && refCurSell > compLow
         && currentRealizationPerUnit > safeFloorRealization * 1.03
       ) {
-        const compBlendSell = (compLow + compMed) / 2
-        const trimmedRealization = Math.ceil(Math.max(safeFloorRealization, deriveBillingFromSelling(channelMode, compBlendSell)))
-        if (trimmedRealization < currentRealizationPerUnit - 2) {
-          targetRealization = trimmedRealization
+        candidateSell = Math.max(safeFloorSell, Math.floor(compLow))
+        if (candidateSell < refCurSell - 2) {
           priceReason = doiDays != null && doiDays > 45
-            ? `Trim safely toward Comp ₹${Math.round(compBlendSell)} to clear ${Math.round(doiDays)}d DOI stock`
-            : `Trim safely vs ${item.compLowestBrand} (₹${Math.round(compLow)}) to reverse ${trendPct.toFixed(0)}% drop`
+            ? `Trim ≤ ${item.compLowestBrand} ₹${Math.round(compLow)} to clear ${Math.round(doiDays)}d DOI`
+            : `Trim ≤ ${item.compLowestBrand} ₹${Math.round(compLow)} to reverse ${trendPct.toFixed(0)}% drop`
+        } else {
+          candidateSell = refCurSell
         }
       } else if (
-        refCurSell < compMed * 0.88
+        refCurSell < compAnchorPrice * 0.88
         && (doiDays == null || doiDays < 38)
         && (trendPct == null || trendPct >= -10)
       ) {
-        const marketLiftSell = Math.min(compMed * 0.94, refCurSell * 1.12)
-        const liftedRealization = Math.round(deriveBillingFromSelling(channelMode, marketLiftSell))
-        if (liftedRealization > currentRealizationPerUnit + 3) {
-          targetRealization = Math.max(Math.ceil(idealTargetRealization), liftedRealization)
-          priceReason = `Underpriced vs Comp Med ₹${Math.round(compMed)} — capture extra margin headroom`
+        const lifted = Math.min(Math.floor(compAnchorPrice) - 1, Math.round(refCurSell * 1.10))
+        if (lifted > refCurSell + 3 && lifted <= compAnchorPrice) {
+          candidateSell = lifted
+          priceReason = `Underpriced vs ${compAnchorLabel} ₹${Math.round(compAnchorPrice)} — lift while staying < rival`
         }
       }
     }
 
-    // Channel-specific exact outputs:
-    // - Instamart -> Suggested NLC Cost & Selling Price = NLC * 1.12
-    // - Blinkit   -> Suggested Invoice Cost & Selling Price = Inv * 1.12
-    // - Amazon    -> Suggested ASP = (Target Realization + 5) / 0.72 & Payout = ASP * 0.72 - 5
+    // Channel-specific exact outputs with strict <= compAnchorPrice guarantee (use floor on NLC/Inv/ASP when comp-capped):
+    // - Instamart -> Suggested NLC Cost & Selling Price = Math.round(NLC * 1.12) <= compAnchorPrice
+    // - Blinkit   -> Suggested Invoice Cost & Selling Price = Math.round(Inv * 1.12) <= compAnchorPrice
+    // - Amazon    -> Suggested ASP = candidateSell <= compAnchorPrice & Payout = ASP * 0.72 - 5
     let suggestedNlc = null
     let suggestedInvoiceCost = item.invoiceCost
     let suggestedAsp = null
     let suggestedSellingPrice = item.sellingPrice
 
+    const isHold = netUnitProfit >= 0 && currentRealizationPerUnit >= safeFloorRealization && priceReason === 'Optimal vs Cost & Competitors'
+
     if (channelMode === 'amazon') {
-      suggestedAsp = Math.ceil(deriveSellingFromBilling('amazon', targetRealization))
-      // Keep current ASP if already optimal and profitable
-      if (netUnitProfit >= 0 && currentRealizationPerUnit >= safeFloorRealization && priceReason === 'Optimal vs Cost & Competitors' && item.sellingPrice != null) {
-        suggestedAsp = item.sellingPrice
+      suggestedAsp = isHold && item.sellingPrice != null
+        ? item.sellingPrice
+        : Math.max(1, compCapped ? Math.floor(compAnchorPrice) : Math.round(candidateSell))
+      if (compAnchorPrice != null && suggestedAsp > compAnchorPrice) {
+        suggestedAsp = Math.floor(compAnchorPrice)
+        compCapped = true
       }
       suggestedSellingPrice = suggestedAsp
       suggestedNlc = Math.round(deriveBillingFromSelling('amazon', suggestedAsp))
       suggestedInvoiceCost = item.displayPlatform === 'Amazon Seller' ? suggestedAsp : suggestedNlc
     } else {
-      const targetBill = (netUnitProfit >= 0 && currentRealizationPerUnit >= safeFloorRealization && priceReason === 'Optimal vs Cost & Competitors' && item.invoiceCost != null)
-        ? item.invoiceCost
-        : Math.max(Math.ceil(safeFloorRealization), Math.round(targetRealization))
+      let targetBill
+      if (isHold && item.invoiceCost != null) {
+        targetBill = item.invoiceCost
+      } else if (compCapped || (compAnchorPrice != null && deriveSellingFromBilling(channelMode, Math.round(deriveBillingFromSelling(channelMode, candidateSell))) > compAnchorPrice)) {
+        // Floor billing cost so that billing * 1.12 never creeps ₹1 above compAnchorPrice
+        targetBill = Math.max(1, Math.floor(deriveBillingFromSelling(channelMode, Math.floor(compAnchorPrice))))
+        if (Math.round(deriveSellingFromBilling(channelMode, targetBill)) > Math.floor(compAnchorPrice)) {
+          targetBill = Math.max(1, targetBill - 1)
+        }
+        compCapped = true
+      } else {
+        targetBill = Math.max(Math.ceil(safeFloorRealization), Math.round(deriveBillingFromSelling(channelMode, candidateSell)))
+        if (compAnchorPrice != null && Math.round(deriveSellingFromBilling(channelMode, targetBill)) > Math.floor(compAnchorPrice)) {
+          targetBill = Math.max(1, Math.floor(deriveBillingFromSelling(channelMode, Math.floor(compAnchorPrice))))
+          compCapped = true
+        }
+      }
       suggestedInvoiceCost = targetBill
       if (channelMode === 'instamart') suggestedNlc = targetBill
       suggestedSellingPrice = Math.round(deriveSellingFromBilling(channelMode, targetBill))
@@ -547,6 +574,10 @@ export function buildPricingAnalytics({
       : suggestedInvoiceCost
     const projectedUnitProfit = projectedRealization - totalCostPerUnit
     const projectedMarginPct = projectedRealization > 0 ? (projectedUnitProfit / projectedRealization) * 100 : null
+    const costGapPerUnit = projectedUnitProfit < 0 ? Math.ceil(Math.abs(projectedUnitProfit)) : 0
+    if (compCapped && costGapPerUnit > 0) {
+      compCeilingAlert = `Capped ≤ ${compAnchorLabel} ₹${Math.round(compAnchorPrice)}: cut Cost/Ads by ₹${costGapPerUnit}/u (Max Cost ₹${Math.floor(projectedRealization)} vs Uncapped BE Sell ₹${breakEvenSellingPrice})`
+    }
 
     let invoiceAction = 'Hold Cost'
     if (channelMode === 'instamart') {
@@ -600,9 +631,12 @@ export function buildPricingAnalytics({
     let suggestedOfferPct = 0
     let offerAction = 'Hold Promo (0–5%)'
 
-    if (netUnitProfit < 0) {
+    if (projectedUnitProfit < 0) {
       suggestedOfferPct = 0
-      offerAction = `STOP Offers Now (0%) until ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : channelMode === 'instamart' ? `NLC ₹${suggestedNlc}` : `Inv ₹${suggestedInvoiceCost}`} goes live${compCeilingAlert ? ` · ${compCeilingAlert}` : ''}`
+      offerAction = compCeilingAlert || `STOP Offers (0%) · Cut Cost/Ads by ₹${costGapPerUnit}/u to break even at ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : `Sell ₹${suggestedSellingPrice}`}`
+    } else if (netUnitProfit < 0) {
+      suggestedOfferPct = 0
+      offerAction = `STOP Offers Now (0%) until ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : channelMode === 'instamart' ? `NLC ₹${suggestedNlc}` : `Inv ₹${suggestedInvoiceCost}`} goes live`
     } else if (doiDays != null && doiDays > 45 && s.units90d > 0) {
       suggestedOfferPct = Math.max(5, Math.min(15, Math.round(headroomPct || 6)))
       offerAction = `Flash/Bundle Offer (${suggestedOfferPct}%) to clear ${Math.round(doiDays)}d DOI inventory`
@@ -687,6 +721,9 @@ export function buildPricingAnalytics({
       projectedRealization,
       projectedUnitProfit,
       projectedMarginPct,
+      costGapPerUnit,
+      compCapped,
+      compAnchorPrice,
       compCeilingAlert,
       suggestedMrp,
       mrpAction,

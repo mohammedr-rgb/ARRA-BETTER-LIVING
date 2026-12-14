@@ -45,8 +45,8 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
       rawPlatform: 'Blinkit', salesPlatform: 'Blinkit', regionScope: 'all', displayPlatform: 'Blinkit',
       signature: 'gem_sesame_1000ml', volumeMl: 1000,
       productionCost: 339, invoiceCost: 321, mrp: 449, sellingPrice: 359,
-      competitors: [{ brand: 'TATA', price: 299 }, { brand: 'SAFFOLA', price: 533 }],
-      compCount: 2, compLowestBrand: 'TATA', compLowestPrice: 299, compHighestBrand: 'SAFFOLA', compHighestPrice: 533, compMedianPrice: 416, compAvgPrice: 416,
+      competitors: [{ brand: 'TATA', price: 299 }, { brand: 'GULAB', price: 523 }, { brand: 'ANVESHAN', price: 531 }, { brand: 'SAFFOLA', price: 533 }],
+      compCount: 4, compLowestBrand: 'TATA', compLowestPrice: 299, compHighestBrand: 'SAFFOLA', compHighestPrice: 533, compMedianPrice: 527, compAvgPrice: 471.5,
     },
     // Swiggy TN Groundnut 1L Pouch: Prod 187, NLC 195 -> loss after Ads + Log + ₹10 fixed, must suggest NLC >= Total Cost & Sell = NLC * 1.12
     {
@@ -91,34 +91,57 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
     { 'PO Number': 'P-TN', Platform: 'Swiggy', City: 'Chennai', State: 'Tamil Nadu', Status: 'Delivered', Transporter: 'LCC', 'Transport Charge': '2000', 'Invoice Date (MM-DD-YYYY)': '11-10-2026', 'PO Qty': '220', 'Dispatched QTY': '220', Tonnage: '200' },
   ]
 
-  const result = buildPricingAnalytics({ pricingRows, salesRows, adsRows, inventoryRows, masterPoRows })
-  assert.equal(result.rows.length, 3)
+  // Swiggy TN 500ml: cost fits comfortably BELOW Comp Min ₹212 -> fixes loss and stays < ₹212 with positive profit
+  const sku500 = {
+    sno: '2', skuCode: '748784', productName: "GEM'S GOLD Cold Pressed Groundnut oil 500.0 ml",
+    rawPlatform: 'Swiggy Tamil Nadu', salesPlatform: 'Swiggy Instamart', regionScope: 'tn', displayPlatform: 'Swiggy Tamil Nadu',
+    signature: 'gem_groundnut_500ml', volumeMl: 500,
+    productionCost: 102, invoiceCost: 110, mrp: 180, sellingPrice: 170,
+    competitors: [{ brand: 'Gramiyaa', price: 212 }, { brand: 'Conscious', price: 241 }],
+    compCount: 2, compLowestBrand: 'Gramiyaa', compLowestPrice: 212, compHighestBrand: 'Conscious', compHighestPrice: 241, compMedianPrice: 226.5, compAvgPrice: 226.5,
+  }
 
-  const sesame = result.rows.find(r => r.skuCode === '10304307')
-  assert.equal(sesame.officeExpensePerUnit, OFFICE_EXPENSE_PER_UNIT)
-  assert.equal(sesame.returnLogisticsPerUnit, RETURN_LOGISTICS_PER_UNIT)
-  assert.ok(sesame.netUnitProfit < 0)
-  assert.equal(sesame.priorityFlag, 'Action: Margin Loss')
-  assert.ok(sesame.suggestedInvoiceCost > sesame.totalCostPerUnit)
-  assert.equal(sesame.suggestedSellingPrice, Math.round(sesame.suggestedInvoiceCost * 1.12))
-  assert.ok(sesame.projectedUnitProfit > 0)
-  assert.ok(sesame.suggestedMrp > sesame.suggestedSellingPrice)
-  assert.equal(sesame.suggestedOfferPct, 0)
+  // 1) Default strict mode: Suggested Selling Price / ASP NEVER exceeds Competitor Lowest Price
+  const strict = buildPricingAnalytics({
+    pricingRows: [...pricingRows, sku500],
+    salesRows,
+    adsRows,
+    inventoryRows,
+    masterPoRows,
+    compCapMode: 'lowest',
+  })
+  assert.equal(strict.rows.length, 4)
 
-  const pouchTn = result.rows.find(r => r.skuCode === '385204')
-  assert.equal(pouchTn.salesScope, 'tn')
-  assert.ok(pouchTn.netUnitProfit < 0)
-  assert.ok(pouchTn.suggestedNlc > pouchTn.totalCostPerUnit)
-  assert.equal(pouchTn.suggestedSellingPrice, Math.round(pouchTn.suggestedNlc * 1.12))
-  assert.ok(pouchTn.projectedUnitProfit > 0)
-  assert.ok(pouchTn.suggestedMrp > 260) // must raise MRP above 260 because NLC fix pushes Selling Price up
-  assert.ok(pouchTn.compCeilingAlert) // alerts that cost floor sits above Fortune/Mr.Gold ceiling
+  const sesameStrict = strict.rows.find(r => r.skuCode === '10304307')
+  assert.equal(sesameStrict.officeExpensePerUnit, OFFICE_EXPENSE_PER_UNIT)
+  assert.equal(sesameStrict.returnLogisticsPerUnit, RETURN_LOGISTICS_PER_UNIT)
+  assert.ok(sesameStrict.netUnitProfit < 0)
+  assert.equal(sesameStrict.priorityFlag, 'Action: Margin Loss')
+  assert.ok(sesameStrict.suggestedSellingPrice <= 299) // capped <= TATA ₹299
+  assert.equal(sesameStrict.suggestedSellingPrice, Math.round(sesameStrict.suggestedInvoiceCost * 1.12))
+  assert.ok(sesameStrict.costGapPerUnit > 0)
 
-  const amz = result.rows.find(r => r.skuCode === 'B0F4DXDXPR')
-  assert.equal(amz.channelMode, 'amazon')
-  assert.ok(Math.abs(amz.currentRealizationPerUnit - (249 * 0.72 - 5)) < 0.01)
-  assert.ok(amz.netUnitProfit < 0)
-  assert.ok(amz.suggestedAsp > 249)
-  assert.ok(amz.projectedUnitProfit > 0)
-  assert.ok(amz.suggestedMrp > amz.suggestedAsp)
+  const pouchStrict = strict.rows.find(r => r.skuCode === '385204')
+  assert.equal(pouchStrict.salesScope, 'tn')
+  assert.ok(pouchStrict.suggestedSellingPrice <= 195) // capped <= Fortune ₹195
+  assert.equal(pouchStrict.suggestedSellingPrice, Math.round(pouchStrict.suggestedNlc * 1.12))
+  assert.ok(pouchStrict.compCeilingAlert)
+
+  const amzStrict = strict.rows.find(r => r.skuCode === 'B0F4DXDXPR')
+  assert.equal(amzStrict.channelMode, 'amazon')
+  assert.ok(Math.abs(amzStrict.currentRealizationPerUnit - (249 * 0.72 - 5)) < 0.01)
+  assert.ok(amzStrict.suggestedAsp <= 229) // capped <= Jivo ₹229
+
+  const sku500Res = strict.rows.find(r => r.skuCode === '748784')
+  assert.ok(sku500Res.suggestedSellingPrice < 212) // stays strictly less than Gramiyaa ₹212
+  assert.ok(sku500Res.projectedUnitProfit > 0) // AND profitable!
+
+  // 2) Market Median cap mode: caps <= compMedianPrice, allowing full profit recovery when median supports it
+  const medianMode = buildPricingAnalytics({ pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, compCapMode: 'median' })
+  const sesameMed = medianMode.rows.find(r => r.skuCode === '10304307')
+  assert.ok(sesameMed.suggestedSellingPrice <= 527)
+  assert.ok(sesameMed.projectedUnitProfit > 0)
+  assert.ok(sesameMed.suggestedMrp > sesameMed.suggestedSellingPrice)
+  const amzMed = medianMode.rows.find(r => r.skuCode === 'B0F4DXDXPR')
+  assert.ok(amzMed.suggestedAsp <= 402 && amzMed.projectedUnitProfit > 0)
 })

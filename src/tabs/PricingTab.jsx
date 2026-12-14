@@ -55,6 +55,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
   const [selectedOil, setSelectedOil] = useState('All')
   const [searchQuery, setSearchQuery] = useState('')
   const [targetMarginPct, setTargetMarginPct] = useState(10)
+  const [compCapMode, setCompCapMode] = useState('lowest')
 
   useEffect(() => {
     if (!globalPlatform || globalPlatform === 'All') {
@@ -95,7 +96,8 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     masterPoRows,
     aliases,
     targetMarginPct,
-  }), [pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, aliases, targetMarginPct])
+    compCapMode,
+  }), [pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, aliases, targetMarginPct, compCapMode])
 
   const platformOptions = useMemo(() => {
     const raw = [...new Set(analytics.rows.map(r => r.displayPlatform).filter(Boolean))]
@@ -388,16 +390,24 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
         const val = r.channelMode === 'amazon' ? r.suggestedAsp : r.suggestedSellingPrice
         const diff = val != null && r.sellingPrice != null ? val - r.sellingPrice : 0
         const ruleTag = r.channelMode === 'amazon' ? 'ASP' : '+12% Sell'
-        const vsComp = r.compMedianPrice != null && val != null
-          ? `${val <= r.compMedianPrice ? '≤' : '>'} Med ${currency(r.compMedianPrice)}`
-          : (Math.abs(diff) > 2 ? `${diff > 0 ? '+' : ''}₹${Math.round(diff)}` : 'Aligned')
+        let subText = Math.abs(diff) > 2 ? `${diff > 0 ? '+' : ''}₹${Math.round(diff)}` : 'Aligned'
+        let subColor = '#94a3b8'
+        if (r.compAnchorPrice != null && val != null) {
+          if (r.compCapped) {
+            subText = `≤ Comp ₹${Math.round(r.compAnchorPrice)}`
+            subColor = r.costGapPerUnit > 0 ? '#fbbf24' : '#4ade80'
+          } else {
+            subText = `${val < r.compAnchorPrice ? '<' : '≤'} Comp ₹${Math.round(r.compAnchorPrice)}`
+            subColor = '#4ade80'
+          }
+        }
         return (
           <div>
             <div style={{ fontWeight: 800, color: '#38bdf8' }}>
               {ruleTag} {currency(val)}
             </div>
-            <div style={{ fontSize: 10, color: r.compMedianPrice && val > r.compHighestPrice ? '#fb923c' : '#94a3b8' }}>
-              {vsComp}
+            <div style={{ fontSize: 10, color: subColor }}>
+              {subText}
             </div>
           </div>
         )
@@ -593,6 +603,15 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
               <option value={10}>Target Margin: 10% (Balanced)</option>
               <option value={12}>Target Margin: 12% (Healthy)</option>
               <option value={15}>Target Margin: 15% (Premium)</option>
+            </select>
+            <select
+              aria-label="Competitor Price Ceiling"
+              value={compCapMode}
+              onChange={e => setCompCapMode(e.target.value)}
+              style={controlStyle}
+            >
+              <option value="lowest">Comp Cap: ≤ Lowest Rival</option>
+              <option value="median">Comp Cap: ≤ Market Median</option>
             </select>
           </div>
         </div>
