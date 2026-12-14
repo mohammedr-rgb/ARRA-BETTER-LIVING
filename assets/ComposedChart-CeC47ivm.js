@@ -1,0 +1,1 @@
+import{at as e,nt as t}from"./index-435ECreh.js";import{n,tt as r}from"./BarChart-DViwo-U_.js";var i=e(t()),a=[`axis`],o=(0,i.forwardRef)((e,t)=>i.createElement(n,{chartName:`ComposedChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:r,categoricalChartProps:e,ref:t}));export{o as t};
