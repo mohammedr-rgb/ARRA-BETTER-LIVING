@@ -9,6 +9,7 @@ export const PRICING_SPREADSHEET_ID = '14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRow
 export const PRICING_DETAILS_GID = '1200702496'
 export const PRICING_DETAILS_TAB = 'Pricing Details '
 
+export const ADS_COST_PER_UNIT = 10
 export const OFFICE_EXPENSE_PER_UNIT = 5
 export const RETURN_LOGISTICS_PER_UNIT = 5
 export const INSTAMART_MARKUP_RATE = 0.12
@@ -390,7 +391,7 @@ export function buildPricingAnalytics({
       ? stockHoldQty * item.productionCost
       : null
 
-    // Ads Spend per unit (split Blinkit Seller N.t.h vs Blinkit Vendor)
+    // Ads Spend per unit: flat ₹10 across all platforms (keep 3M observed ads/u as reference)
     const adsChannel = platKey === 'Blinkit'
       ? (/^n\.t\.h\b/i.test(item.productName) ? 'Blinkit Seller' : 'Blinkit Vendor')
       : platKey
@@ -398,9 +399,10 @@ export function buildPricingAnalytics({
     const chTotals = channelTotals.get(platKey) || { units90d: 0, net90d: 0, gross90d: 0 }
     const adsRatio = chTotals.net90d > 0 ? channelAds3m / chTotals.net90d : 0
     const refSelling = item.sellingPrice ?? avgSellingObserved ?? item.invoiceCost ?? 0
-    const adsCostPerUnit = chTotals.units90d > 0
+    const observedAdsPerUnit = chTotals.units90d > 0
       ? (refSelling > 0 && adsRatio > 0 ? Math.min(refSelling * 0.25, refSelling * adsRatio) : channelAds3m / chTotals.units90d)
       : 0
+    const adsCostPerUnit = ADS_COST_PER_UNIT
 
     // Logistics Cost working per unit
     const kgPerUnit = poKgPerUnitBySig.get(resolvedSig) ?? PACK_KG_BY_ML[item.volumeMl] ?? 0.91
@@ -697,6 +699,7 @@ export function buildPricingAnalytics({
       logisticsCostPerUnit,
       adsChannel,
       adsCostPerUnit,
+      observedAdsPerUnit,
       officeExpensePerUnit,
       returnLogisticsPerUnit,
       totalCostPerUnit,

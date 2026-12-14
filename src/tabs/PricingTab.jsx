@@ -265,12 +265,14 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       key: 'adsCostPerUnit',
       label: 'Ads / u',
       align: 'right',
-      accessor: r => Math.round(r.adsCostPerUnit * 100) / 100,
-      exportAccessor: r => Number(r.adsCostPerUnit.toFixed(2)),
+      accessor: r => r.adsCostPerUnit,
+      exportAccessor: r => r.adsCostPerUnit,
       render: r => (
         <div>
-          <div style={{ color: '#fbbf24', fontWeight: 600 }}>₹{r.adsCostPerUnit.toFixed(1)}</div>
-          <div style={{ fontSize: 9, color: '#64748b' }}>{r.adsChannel}</div>
+          <div style={{ color: '#fbbf24', fontWeight: 600 }}>₹{r.adsCostPerUnit}</div>
+          <div style={{ fontSize: 9, color: '#64748b' }}>
+            {r.observedAdsPerUnit > 0 ? `Obs ₹${r.observedAdsPerUnit.toFixed(0)}/u` : 'Flat'}
+          </div>
         </div>
       ),
     },
@@ -620,7 +622,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10, marginTop: 14, paddingTop: 12, borderTop: '1px solid #334155', fontSize: 11 }}>
           <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
             <strong style={{ color: '#f8fafc' }}>Cost Stack / Unit</strong>
-            <div style={{ color: '#94a3b8', marginTop: 2 }}>Prod + 3M Ads/u + Master PO Logs/u + <strong style={{ color: '#cbd5e1' }}>₹5 Office</strong> + <strong style={{ color: '#cbd5e1' }}>₹5 Return Log</strong></div>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Prod + <strong style={{ color: '#fbbf24' }}>₹10 Flat Ads</strong> + Master PO Logs/u + <strong style={{ color: '#cbd5e1' }}>₹5 Office</strong> + <strong style={{ color: '#cbd5e1' }}>₹5 Return Log</strong></div>
           </div>
           <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
             <strong style={{ color: '#fb923c' }}>Swiggy Instamart (NLC Rule)</strong>
@@ -645,7 +647,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
           color="#3b82f6"
           value={filteredSummary.avgMargin != null ? `${filteredSummary.avgMargin.toFixed(1)}% → ${filteredSummary.avgProjMargin?.toFixed(1) ?? '—'}%` : '—'}
           valueColor={filteredSummary.avgMargin != null && filteredSummary.avgMargin < 0 ? '#f87171' : '#4ade80'}
-          change={`${filteredSummary.lossSkus} loss SKUs (< ₹0 after Prod+Ads+Log+₹10 fixed) across ${filteredRows.length} rows`}
+          change={`${filteredSummary.lossSkus} loss SKUs (< ₹0 after Prod+Log+₹10 Ads+₹5 Off+₹5 Ret) across ${filteredRows.length} rows`}
         />
         <StatCard
           label="NLC, ASP & MRP Revisions"
@@ -659,7 +661,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
           icon="🧾"
           color="#f97316"
           value={currency(filteredSummary.avgTotalCost)}
-          change={`Logs ₹${filteredSummary.avgLogPerUnit.toFixed(1)}/u + Ads ₹${filteredSummary.avgAdsPerUnit.toFixed(1)}/u + ₹5 Office + ₹5 Return Log`}
+          change={`Logs ₹${filteredSummary.avgLogPerUnit.toFixed(1)}/u + ₹10 Ads + ₹5 Office + ₹5 Return Log`}
         />
         <StatCard
           label="3-Month Q-Commerce Sales"
@@ -742,7 +744,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
               SKU-Wise Pricing, Unit P&amp;L, MRP Revision &amp; Q-Commerce Offer Matrix ({filteredRows.length} rows)
             </h2>
             <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>
-              Total Cost / u = Production Cost + 3M Ads/u + Master PO Logs/u + ₹5 Office Exp + ₹5 Return Logs · Platform rules: Instamart (NLC + 12%), Blinkit (Inv + 12%), Amazon (ASP − 28% − ₹5)
+              Total Cost / u = Production Cost + ₹10 Flat Ads/u + Master PO Logs/u + ₹5 Office Exp + ₹5 Return Logs · Rules: Instamart (NLC + 12%), Blinkit (Inv + 12%), Amazon (ASP − 28% − ₹5)
             </div>
           </div>
         </div>

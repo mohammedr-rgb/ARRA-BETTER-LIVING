@@ -5,6 +5,7 @@ import {
   parsePricingDetailsRows,
   deriveSellingFromBilling,
   deriveBillingFromSelling,
+  ADS_COST_PER_UNIT,
   OFFICE_EXPENSE_PER_UNIT,
   RETURN_LOGISTICS_PER_UNIT,
 } from '../src/lib/pricingAnalytics.js'
@@ -113,6 +114,7 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
   assert.equal(strict.rows.length, 4)
 
   const sesameStrict = strict.rows.find(r => r.skuCode === '10304307')
+  assert.equal(sesameStrict.adsCostPerUnit, ADS_COST_PER_UNIT)
   assert.equal(sesameStrict.officeExpensePerUnit, OFFICE_EXPENSE_PER_UNIT)
   assert.equal(sesameStrict.returnLogisticsPerUnit, RETURN_LOGISTICS_PER_UNIT)
   assert.ok(sesameStrict.netUnitProfit < 0)
@@ -122,12 +124,14 @@ test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, over
   assert.ok(sesameStrict.costGapPerUnit > 0)
 
   const pouchStrict = strict.rows.find(r => r.skuCode === '385204')
+  assert.equal(pouchStrict.adsCostPerUnit, 10)
   assert.equal(pouchStrict.salesScope, 'tn')
   assert.ok(pouchStrict.suggestedSellingPrice <= 195) // capped <= Fortune ₹195
   assert.equal(pouchStrict.suggestedSellingPrice, Math.round(pouchStrict.suggestedNlc * 1.12))
   assert.ok(pouchStrict.compCeilingAlert)
 
   const amzStrict = strict.rows.find(r => r.skuCode === 'B0F4DXDXPR')
+  assert.equal(amzStrict.adsCostPerUnit, 10)
   assert.equal(amzStrict.channelMode, 'amazon')
   assert.ok(Math.abs(amzStrict.currentRealizationPerUnit - (249 * 0.72 - 5)) < 0.01)
   assert.ok(amzStrict.suggestedAsp <= 229) // capped <= Jivo ₹229

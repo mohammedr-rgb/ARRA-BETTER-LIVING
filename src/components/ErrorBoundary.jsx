@@ -38,6 +38,11 @@ export class ErrorBoundary extends Component {
           </div>
           <button
             onClick={() => {
+              const msg = String(this.state.error?.message || '')
+              if (/dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+                window.location.reload()
+                return
+              }
               this.setState({ hasError: false, error: null })
               if (this.props.onReset) this.props.onReset()
             }}

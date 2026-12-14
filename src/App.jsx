@@ -12,19 +12,42 @@ import { AuthGate, UserBadge } from './components/AuthGate'
 import { CommandPalette } from './components/CommandPalette'
 import aaraLogo from './assets/aara_logo_clean.png'
 
-const DashboardTab = lazy(() => import('./tabs/DashboardTab'))
-const OrdersTab = lazy(() => import('./tabs/OrdersTab'))
-const InventoryTab = lazy(() => import('./tabs/InventoryTab'))
-const StockTab = lazy(() => import('./tabs/StockTab'))
-const LogisticsTab = lazy(() => import('./tabs/LogisticsTab'))
-const DispatchTab = lazy(() => import('./tabs/DispatchTab'))
-const ReportsTab = lazy(() => import('./tabs/ReportsTab'))
-const FinanceTab = lazy(() => import('./tabs/FinanceTab'))
-const JioMartTab = lazy(() => import('./tabs/JioMartTab'))
-const PerformanceTab = lazy(() => import('./tabs/PerformanceTab'))
-const SettingsTab = lazy(() => import('./tabs/SettingsTab'))
-const SalesTab = lazy(() => import('./tabs/SalesTab'))
-const PricingTab = lazy(() => import('./tabs/PricingTab'))
+// Auto-reload once when a stale cached index.html tries to fetch a deleted chunk after a fresh deploy
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      const msg = String(err?.message || err || '')
+      if (/dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+        try {
+          const key = 'arra_chunk_reload_at'
+          const last = Number(sessionStorage.getItem(key) || 0)
+          if (Date.now() - last > 15000) {
+            sessionStorage.setItem(key, String(Date.now()))
+            window.location.reload()
+            return new Promise(() => {})
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+      throw err
+    }),
+  )
+}
+
+const DashboardTab = lazyWithRetry(() => import('./tabs/DashboardTab'))
+const OrdersTab = lazyWithRetry(() => import('./tabs/OrdersTab'))
+const InventoryTab = lazyWithRetry(() => import('./tabs/InventoryTab'))
+const StockTab = lazyWithRetry(() => import('./tabs/StockTab'))
+const LogisticsTab = lazyWithRetry(() => import('./tabs/LogisticsTab'))
+const DispatchTab = lazyWithRetry(() => import('./tabs/DispatchTab'))
+const ReportsTab = lazyWithRetry(() => import('./tabs/ReportsTab'))
+const FinanceTab = lazyWithRetry(() => import('./tabs/FinanceTab'))
+const JioMartTab = lazyWithRetry(() => import('./tabs/JioMartTab'))
+const PerformanceTab = lazyWithRetry(() => import('./tabs/PerformanceTab'))
+const SettingsTab = lazyWithRetry(() => import('./tabs/SettingsTab'))
+const SalesTab = lazyWithRetry(() => import('./tabs/SalesTab'))
+const PricingTab = lazyWithRetry(() => import('./tabs/PricingTab'))
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyTPATdTTq6ZOUHDyG37foHyVZgTfIfCBxjTSxs3vbbECkeAHUTTUrrOttSpKKCOVqMjA/exec'
 const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/export?format=csv&gid=1664329820'
