@@ -242,4 +242,52 @@ test('deriveKeywordRecommendations builds ROAS improvement actions and filterAds
   assert.deepEqual(computeQuickDateRange(dateRows, 'mtd'), { dateFrom: '2026-12-01', dateTo: '2026-12-11' })
   assert.deepEqual(computeQuickDateRange(dateRows, '30d'), { dateFrom: '2026-11-12', dateTo: '2026-12-11' })
   assert.deepEqual(computeQuickDateRange(dateRows, 'all'), { dateFrom: '', dateTo: '' })
+
+  const amazonRows = [
+    {
+      source_sheet: 'Ads - Amazon Vendor',
+      granularity: 'month',
+      month: '2026-12',
+      period: '2026-12',
+      platform: 'Amazon',
+      account_type: 'Vendor',
+      channel_label: 'Amazon Vendor',
+      ad_type_detail: 'SP',
+      campaign_name: 'Amz C1',
+      impressions: null,
+      clicks: 800,
+      spend: 1000,
+      ad_revenue: 16000,
+      sheet_ctr: 0.008, // 0.80%
+      orders: null,
+      units: null,
+    },
+    {
+      source_sheet: 'Ads - Amazon Vendor',
+      granularity: 'month',
+      month: '2026-12',
+      period: '2026-12',
+      platform: 'Amazon',
+      account_type: 'Vendor',
+      channel_label: 'Amazon Vendor',
+      ad_type_detail: 'SP',
+      campaign_name: 'Amz C2',
+      impressions: null,
+      clicks: 200,
+      spend: 500,
+      ad_revenue: 4000,
+      sheet_ctr: 0.002, // 0.20%
+      orders: null,
+      units: null,
+    },
+  ]
+  const amzKpis = computeComparisonKPIs(amazonRows, { accountType: 'All', platform: 'Amazon Vendor' })
+  assert.equal(amzKpis.active.orders, null)
+  assert.equal(amzKpis.active.units, null)
+  assert.equal(amzKpis.active.clicks, 1000)
+  assert.equal(amzKpis.active.cpc, 1.5)
+  assert.equal(amzKpis.active.revPerClick, 20)
+  assert.equal(amzKpis.active.ctrFromSheet, true)
+  // Harmonic-weighted CTR: (800 + 200) / (800/0.008 + 200/0.002) = 1000 / 200000 = 0.50%
+  assert.ok(Math.abs(amzKpis.active.ctr - 0.5) < 1e-6)
 })

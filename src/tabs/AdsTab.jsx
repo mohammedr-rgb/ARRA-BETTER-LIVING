@@ -189,6 +189,10 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const m = kpis.active
   const d = kpis.deltas
   const roasColor = roasTone(m.roas, cfg).color
+  const activeCampaignCount = useMemo(
+    () => activeCampaigns.filter(c => (c.spend ?? 0) > 0 || (c.clicks ?? 0) > 0 || (c.adRevenue ?? 0) > 0).length,
+    [activeCampaigns],
+  )
 
   const criticalAlerts = alerts.filter(a => a.severity === 'critical')
   const warningAlerts = alerts.filter(a => a.severity === 'warning')
@@ -427,39 +431,93 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   change={formatDeltaText(d.acos, 'vs prior period', true)}
                 />
                 <StatCard
-                  label={m.orders != null && m.units != null ? 'Orders + Units Sold' : m.orders != null ? 'Orders (Instamart)' : 'Units Sold (Blinkit)'}
+                  label={
+                    m.orders != null && m.units != null
+                      ? 'Orders + Units Sold'
+                      : m.orders != null
+                        ? 'Orders (Instamart)'
+                        : m.units != null
+                          ? 'Units Sold (Blinkit)'
+                          : m.clicks != null
+                            ? 'Total Clicks'
+                            : 'Orders / Units'
+                  }
                   icon="🛒"
                   color="#8b5cf6"
-                  value={formatNum((m.orders ?? 0) + (m.units ?? 0))}
-                  change={`${m.orders != null ? `Ord: ${formatNum(m.orders)}` : ''}${m.orders != null && m.units != null ? ' · ' : ''}${m.units != null ? `Units: ${formatNum(m.units)}` : ''} · ${formatDeltaText(d.orders, 'prev')}`}
+                  value={
+                    (m.orders != null || m.units != null)
+                      ? formatNum((m.orders ?? 0) + (m.units ?? 0))
+                      : (m.clicks != null ? formatNum(m.clicks) : 'N/A')
+                  }
+                  change={
+                    (m.orders != null || m.units != null)
+                      ? `${m.orders != null ? `Ord: ${formatNum(m.orders)}` : ''}${m.orders != null && m.units != null ? ' · ' : ''}${m.units != null ? `Units: ${formatNum(m.units)}` : ''} · ${formatDeltaText(d.orders, 'prev')}`
+                      : (m.clicks != null ? `Orders/Units N/A in sheet · ${formatDeltaText(d.clicks, 'prev')}` : 'No volume metrics in selected sheet')
+                  }
                 />
                 <StatCard
-                  label={m.ctr != null ? 'CTR (Clicks / Impr)' : 'ATC Rate (Blinkit)'}
+                  label={m.ctr != null ? `CTR (${m.ctrFromSheet ? 'Sheet Avg' : 'Clicks / Impr'})` : m.atcRate != null ? 'ATC Rate (Blinkit)' : 'CTR / ATC Rate'}
                   icon="👆"
                   color="#06b6d4"
                   value={m.ctr != null ? `${m.ctr.toFixed(2)}%` : (m.atcRate != null ? `${m.atcRate.toFixed(2)}%` : 'N/A')}
-                  change={m.ctr != null ? `Clicks: ${formatNum(m.clicks)} · ${formatDeltaText(d.ctr, 'prev')}` : `ATC: ${formatNum(m.addToCarts)} (Clicks N/A on Blinkit)`}
+                  change={
+                    m.ctr != null
+                      ? `Clicks: ${formatNum(m.clicks)} · ${formatDeltaText(d.ctr, 'prev')}`
+                      : m.atcRate != null
+                        ? `ATC: ${formatNum(m.addToCarts)} (Clicks N/A on Blinkit)`
+                        : 'CTR & ATC absent in selected rows'
+                  }
                 />
                 <StatCard
-                  label={m.cpc != null ? 'CPC' : 'CPM (Blinkit)'}
+                  label={m.cpc != null ? 'CPC' : m.cpm != null ? 'CPM (Blinkit)' : 'CPC / CPM'}
                   icon="⚡"
                   color="#f97316"
                   value={m.cpc != null ? `₹${m.cpc.toFixed(2)}` : (m.cpm != null ? `₹${Math.round(m.cpm)}` : 'N/A')}
-                  change={m.cpc != null ? `${formatDeltaText(d.cpc, 'prev', true)} · Impr: ${formatNum(m.impressions)}` : `Impr: ${formatNum(m.impressions)}`}
+                  change={
+                    m.cpc != null
+                      ? `${formatDeltaText(d.cpc, 'prev', true)} · ${m.impressions != null ? `Impr: ${formatNum(m.impressions)}` : `Clicks: ${formatNum(m.clicks)}`}`
+                      : `Impr: ${formatNum(m.impressions)}`
+                  }
                 />
                 <StatCard
-                  label={m.cvr != null ? 'Conversion Rate' : 'Unit / Impr Rate'}
+                  label={m.cvr != null ? 'Conversion Rate' : m.unitPerImprPct != null ? 'Unit / Impr Rate' : m.revPerClick != null ? 'Revenue / Click (EPC)' : 'Conversion Rate'}
                   icon="🔄"
                   color="#ec4899"
-                  value={m.cvr != null ? `${m.cvr.toFixed(2)}%` : (m.unitPerImprPct != null ? `${m.unitPerImprPct.toFixed(2)}%` : 'N/A')}
-                  change={m.cvr != null ? `Orders / Clicks · ${formatDeltaText(d.cvr, 'prev')}` : `Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`}
+                  value={
+                    m.cvr != null
+                      ? `${m.cvr.toFixed(2)}%`
+                      : m.unitPerImprPct != null
+                        ? `${m.unitPerImprPct.toFixed(2)}%`
+                        : m.revPerClick != null
+                          ? formatINR(m.revPerClick)
+                          : 'N/A'
+                  }
+                  change={
+                    m.cvr != null
+                      ? `Orders / Clicks · ${formatDeltaText(d.cvr, 'prev')}`
+                      : m.unitPerImprPct != null
+                        ? `Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`
+                        : m.revPerClick != null
+                          ? `Ad Rev ÷ Clicks (Orders N/A) · ${formatDeltaText(d.revPerClick, 'prev')}`
+                          : 'Orders/Units N/A in selected sheet'
+                  }
                 />
                 <StatCard
-                  label={m.cpa != null ? 'CPA (Spend / Order)' : 'Cost / Unit Sold'}
+                  label={m.cpa != null ? 'CPA (Spend / Order)' : m.costPerUnit != null ? 'Cost / Unit Sold' : 'Active Campaigns'}
                   icon="🧾"
                   color="#14b8a6"
-                  value={m.cpa != null ? formatINR(m.cpa) : formatINR(m.costPerUnit)}
-                  change={m.aov != null ? `AOV (${m.aovBasis}): ${formatINR(m.aov)} · ${formatDeltaText(d.cpa, 'prev', true)}` : formatDeltaText(d.cpa, 'prev', true)}
+                  value={
+                    m.cpa != null
+                      ? formatINR(m.cpa)
+                      : m.costPerUnit != null
+                        ? formatINR(m.costPerUnit)
+                        : `${activeCampaignCount} / ${activeCampaigns.length}`
+                  }
+                  change={
+                    (m.cpa != null || m.costPerUnit != null)
+                      ? (m.aov != null ? `AOV (${m.aovBasis}): ${formatINR(m.aov)} · ${formatDeltaText(d.cpa, 'prev', true)}` : formatDeltaText(d.cpa, 'prev', true))
+                      : 'With spend/clicks · Orders/Units N/A in sheet'
+                  }
                 />
               </div>
 

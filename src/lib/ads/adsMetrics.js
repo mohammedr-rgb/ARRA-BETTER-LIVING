@@ -58,6 +58,8 @@ export function createEmptyAgg() {
     budgetPeriodPool: 0,
     budgetSpendPool: 0,
     hasBudget: false,
+    sheetCtrClicks: 0,
+    sheetCtrDenom: 0,
   }
 }
 
@@ -86,6 +88,12 @@ export function addRowToAgg(agg, r) {
     if (r.impressions != null && r.impressions > 0) {
       agg.clicksWithImpr += r.clicks
       agg.clickImpressions += r.impressions
+    } else if (r.clicks > 0 && r.sheet_ctr != null && r.sheet_ctr > 0) {
+      const ratio = r.sheet_ctr <= 0.15 ? r.sheet_ctr : r.sheet_ctr / 100
+      if (ratio > 0) {
+        agg.sheetCtrClicks += r.clicks
+        agg.sheetCtrDenom += r.clicks / ratio
+      }
     }
   }
   if (r.add_to_carts != null) {
@@ -145,8 +153,13 @@ export function computeMetricsFromTotals(agg, totalSpendScope = null) {
   const adRevenue = agg.hasRevenue ? agg.adRevenue : null
 
   const cpm = (agg.hasImpressions && agg.impressions > 0) ? (agg.imprSpend / agg.impressions) * 1000 : null
-  const ctr = (agg.hasClicks && agg.clickImpressions > 0) ? (agg.clicksWithImpr / agg.clickImpressions) * 100 : null
+  const hasImprCtr = agg.hasClicks && agg.clickImpressions > 0
+  const ctr = hasImprCtr
+    ? (agg.clicksWithImpr / agg.clickImpressions) * 100
+    : (agg.sheetCtrDenom > 0 ? (agg.sheetCtrClicks / agg.sheetCtrDenom) * 100 : null)
+  const ctrFromSheet = !hasImprCtr && agg.sheetCtrDenom > 0
   const cpc = (agg.hasClicks && agg.clicks > 0) ? agg.clickSpend / agg.clicks : null
+  const revPerClick = (agg.hasRevenue && agg.hasClicks && agg.clicks > 0) ? agg.adRevenue / agg.clicks : null
   const atcRate = (agg.hasAtc && agg.atcImpressions > 0) ? (agg.addToCarts / agg.atcImpressions) * 100 : null
 
   const cvr = (agg.hasOrders && agg.orderClicks > 0) ? (agg.orders / agg.orderClicks) * 100 : null
@@ -186,7 +199,9 @@ export function computeMetricsFromTotals(agg, totalSpendScope = null) {
     cpm,
     clicks,
     ctr,
+    ctrFromSheet,
     cpc,
+    revPerClick,
     addToCarts,
     atcRate,
     orders,
@@ -366,8 +381,10 @@ export function computeComparisonKPIs(allRows = [], filters = {}) {
     roas: pctDelta(cmpCurrent.roas, cmpPrev.roas),
     acos: pctDelta(cmpCurrent.acos, cmpPrev.acos),
     orders: pctDelta(cmpCurrent.orders ?? cmpCurrent.units, cmpPrev.orders ?? cmpPrev.units),
+    clicks: pctDelta(cmpCurrent.clicks, cmpPrev.clicks),
     ctr: pctDelta(cmpCurrent.ctr, cmpPrev.ctr),
     cpc: pctDelta(cmpCurrent.cpc, cmpPrev.cpc),
+    revPerClick: pctDelta(cmpCurrent.revPerClick, cmpPrev.revPerClick),
     cvr: pctDelta(cmpCurrent.cvr ?? cmpCurrent.atcRate, cmpPrev.cvr ?? cmpPrev.atcRate),
     cpa: pctDelta(cmpCurrent.cpa ?? cmpCurrent.costPerUnit, cmpPrev.cpa ?? cmpPrev.costPerUnit),
   }
