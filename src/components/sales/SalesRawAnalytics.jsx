@@ -841,9 +841,52 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           icon="📦"
           color="#a855f7"
           value={number(kpis.totalOrders)}
-          change={`${number(kpis.orderLines)} store/city line records`}
+          change={`${number(kpis.orderLines)} store/city line records${kpis.invCostPerSoldUnit != null || kpis.prodCostPerSoldUnit != null ? ' · Hover for Inv & Prod cost/u' : ''}`}
           delta={kpis.deltas.totalOrders}
           deltaTitle="vs preceding period"
+          tooltipStyle={{ minWidth: 310, maxWidth: 420 }}
+          tooltip={(kpis.invoiceCostTotal != null || kpis.purchaseCostTotal != null) ? (
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>
+                Invoice &amp; Production Cost vs Sold Qty
+              </div>
+              <TooltipRow label="Total Sold Qty" value={`${number(kpis.totalUnits)} units`} />
+              {kpis.invoiceCostTotal != null && (
+                <TooltipRow
+                  label="Invoice Cost vs Sold Qty"
+                  value={`${currency(kpis.invoiceCostTotal)} (${currency(kpis.invCostPerSoldUnit)}/u · ${number(kpis.invoiceCostUnits)} u)`}
+                  valueColor="#38bdf8"
+                />
+              )}
+              {kpis.purchaseCostTotal != null && (
+                <TooltipRow
+                  label="Production Cost vs Sold Qty"
+                  value={`${currency(kpis.purchaseCostTotal)} (${currency(kpis.prodCostPerSoldUnit)}/u · ${number(kpis.purchaseCostUnits)} u)`}
+                  valueColor="#c084fc"
+                />
+              )}
+              {kpis.netVsPurchase != null && (
+                <TooltipRow
+                  label="Net Margin vs Prod Cost"
+                  value={`${kpis.netVsPurchase >= 0 ? '+' : ''}${currency(kpis.netVsPurchase)}${kpis.netVsProductionPct != null ? ` (${kpis.netVsProductionPct >= 0 ? '+' : ''}${kpis.netVsProductionPct.toFixed(1)}%)` : ''}`}
+                  valueColor={kpis.netVsPurchase >= 0 ? '#4ade80' : '#f87171'}
+                />
+              )}
+              {dashboard.platformComparison.length > 0 && (
+                <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #334155' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1', marginBottom: 4 }}>Platform-Wise Cost / Sold Unit</div>
+                  {dashboard.platformComparison.map(p => (
+                    <TooltipRow
+                      key={p.platform}
+                      label={`${p.platform} (${number(p.unitsSold)}u)`}
+                      value={`Inv ${p.hasInvoiceCost ? `${currency(p.invoiceCostTotal)} (${currency(p.invCostPerSoldUnit)}/u)` : '—'} · Prod ${p.purchaseCostTotal != null ? `${currency(p.purchaseCostTotal)} (${currency(p.prodCostPerSoldUnit)}/u)` : '—'}`}
+                      valueColor="#e2e8f0"
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : undefined}
         />
         <StatCard
           label="Avg GMV / Unit"
@@ -890,19 +933,51 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           value={netAfterAds != null ? `${netAfterAds >= 0 ? '+' : ''}${currency(netAfterAds)}` : '—'}
           valueColor={netPnlColor}
           change={kpis.invoiceCostTotal != null
-            ? `Inv: ${currency(kpis.invoiceCostTotal)} · Ads: ${currency(kpis.adsSpendTotal)} (${netAfterAdsPct >= 0 ? '+' : ''}${netAfterAdsPct?.toFixed(1)}%)`
+            ? `Inv: ${currency(kpis.invoiceCostTotal)}${kpis.purchaseCostTotal != null ? ` · Prod: ${currency(kpis.purchaseCostTotal)}` : ''} · Ads: ${currency(kpis.adsSpendTotal)} (${netAfterAdsPct >= 0 ? '+' : ''}${netAfterAdsPct?.toFixed(1)}%)`
             : 'Loading sheet invoice cost…'}
           changeColor="#94a3b8"
+          tooltipStyle={{ minWidth: 310, maxWidth: 420 }}
           tooltip={kpis.invoiceCostTotal != null ? (
-            <div style={{ minWidth: 250 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Net Profit &amp; Loss Breakdown</div>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Net P&amp;L, Invoice &amp; Production Cost vs Sold Qty</div>
               <TooltipRow label="GMV" value={currency(kpis.grossSales)} />
               <TooltipRow label="Net Revenue" value={currency(kpis.netRevenue)} valueColor="#38bdf8" />
-              <TooltipRow label="Sheet Invoice Cost" value={currency(kpis.invoiceCostTotal)} />
-              {kpis.purchaseCostTotal != null && <TooltipRow label="GEM / Purchase Cost" value={currency(kpis.purchaseCostTotal)} />}
+              <TooltipRow label="Total Sold Qty" value={`${number(kpis.totalUnits)} units`} />
+              <TooltipRow
+                label="Invoice Cost vs Sold Qty"
+                value={`${currency(kpis.invoiceCostTotal)} (${currency(kpis.invCostPerSoldUnit)}/u)`}
+                valueColor="#38bdf8"
+              />
+              {kpis.purchaseCostTotal != null && (
+                <TooltipRow
+                  label="Production Cost vs Sold Qty"
+                  value={`${currency(kpis.purchaseCostTotal)} (${currency(kpis.prodCostPerSoldUnit)}/u)`}
+                  valueColor="#c084fc"
+                />
+              )}
+              {kpis.netVsPurchase != null && (
+                <TooltipRow
+                  label="Net Margin vs Prod Cost"
+                  value={`${kpis.netVsPurchase >= 0 ? '+' : ''}${currency(kpis.netVsPurchase)}`}
+                  valueColor={kpis.netVsPurchase >= 0 ? '#4ade80' : '#f87171'}
+                />
+              )}
               <TooltipRow label="Pre-Ads P&L vs Inv" value={currency(kpis.netVsInvoice)} valueColor={kpis.netVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
               <TooltipRow label="Total Ads Cost" value={`-${currency(kpis.adsSpendTotal)}`} valueColor="#f59e0b" />
               <TooltipRow label="Net P&L After Ads" value={currency(netAfterAds)} valueColor={netPnlColor} />
+              {dashboard.platformComparison.length > 0 && (
+                <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #334155' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1', marginBottom: 4 }}>Platform Breakdown (Cost vs Sold Qty)</div>
+                  {dashboard.platformComparison.map(p => (
+                    <TooltipRow
+                      key={p.platform}
+                      label={`${p.platform} (${number(p.unitsSold)}u)`}
+                      value={`Inv ${p.hasInvoiceCost ? `${currency(p.invoiceCostTotal)} (${currency(p.invCostPerSoldUnit)}/u)` : '—'} · Prod ${p.purchaseCostTotal != null ? `${currency(p.purchaseCostTotal)} (${currency(p.prodCostPerSoldUnit)}/u)` : '—'}`}
+                      valueColor="#e2e8f0"
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           ) : undefined}
         />

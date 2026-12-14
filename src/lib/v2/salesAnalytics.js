@@ -751,7 +751,10 @@ export function calculateQCommerceDashboard({
         netRevenue: 0,
         invoiceCostTotal: 0,
         hasInvoiceCost: false,
+        invoiceCostUnits: 0,
         purchaseCostTotal: 0,
+        hasPurchaseCost: false,
+        purchaseCostUnits: 0,
         unitsSold: 0,
         orders: 0,
         tonnageKg: 0,
@@ -766,8 +769,13 @@ export function calculateQCommerceDashboard({
     if (econ.invoiceCostTotal != null) {
       pAgg.invoiceCostTotal += rowInvCost
       pAgg.hasInvoiceCost = true
+      pAgg.invoiceCostUnits += units
     }
-    if (econ.purchaseCostTotal != null) pAgg.purchaseCostTotal += rowPurchCost
+    if (econ.purchaseCostTotal != null) {
+      pAgg.purchaseCostTotal += rowPurchCost
+      pAgg.hasPurchaseCost = true
+      pAgg.purchaseCostUnits += units
+    }
     if (econ.gemCostTotal != null) pAgg.gemCostTotal = (pAgg.gemCostTotal || 0) + rowGemCost
     pAgg.unitsSold += units
     pAgg.orders += orders
@@ -1157,6 +1165,10 @@ export function calculateQCommerceDashboard({
       netVsInvoicePct,
       netProfitAfterAds,
       netProfitAfterAdsPct,
+      purchaseCostTotal: p.hasPurchaseCost ? p.purchaseCostTotal : null,
+      invCostPerSoldUnit: p.invoiceCostUnits > 0 ? p.invoiceCostTotal / p.invoiceCostUnits : null,
+      prodCostPerSoldUnit: p.purchaseCostUnits > 0 ? p.purchaseCostTotal / p.purchaseCostUnits : null,
+      netVsProduction: p.hasPurchaseCost ? p.netRevenue - p.purchaseCostTotal : null,
       currentInvCostPerUnit: p.hasInvoiceCost && p.unitsSold > 0 ? p.invoiceCostTotal / p.unitsSold : null,
       suggestedMaxInvoiceCost: diag.suggestedMaxInvoiceCost,
       avgMrp,
@@ -1355,8 +1367,13 @@ export function calculateQCommerceDashboard({
     totalStockUnits,
     amazonSourceableOosPct,
     invoiceCostTotal: invoiceCostUnits > 0 ? totalInvoiceCost : null,
+    invoiceCostUnits,
+    invCostPerSoldUnit: invoiceCostUnits > 0 ? totalInvoiceCost / invoiceCostUnits : null,
     purchaseCostTotal: purchaseCostUnits > 0 ? totalPurchaseCost : null,
+    purchaseCostUnits,
+    prodCostPerSoldUnit: purchaseCostUnits > 0 ? totalPurchaseCost / purchaseCostUnits : null,
     gemCostTotal: gemCostUnits > 0 ? totalGemCost : null,
+    gemCostUnits,
     adsSpendTotal,
     adsAttributedSales,
     adsRoas: adsSpendTotal > 0 ? (adsAttributedSales > 0 ? adsAttributedSales / adsSpendTotal : currentSummary.netRevenue / adsSpendTotal) : null,
@@ -1368,6 +1385,7 @@ export function calculateQCommerceDashboard({
     netVsInvoiceAfterAds,
     netVsInvoiceAfterAdsPct,
     netVsPurchase: purchaseCostUnits > 0 ? currentSummary.netRevenue - totalPurchaseCost : null,
+    netVsProductionPct: totalPurchaseCost > 0 ? ((currentSummary.netRevenue - totalPurchaseCost) / totalPurchaseCost) * 100 : null,
     gmvVsInvoice: invoiceCostUnits > 0 ? currentSummary.grossSales - totalInvoiceCost : null,
     totalTonnageKg,
     totalBoxes,

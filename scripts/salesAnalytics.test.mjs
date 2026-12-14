@@ -254,13 +254,22 @@ test('normalizes monthly & daily Ads sheets, splits Blinkit Seller (N.t.h) vs Ve
       // Blinkit Vendor (Gem's): Net 4200, Inv 2800 -> Pre-Ads +1400, minus Vendor Ads 800 -> Post-Ads +600 Profitable
       { platform: 'Blinkit', sku: 'Blinkit:GEM1', itemCode: 'GEM1', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Chennai', date: '2026-01-10', units: 15, grossValue: 4500, netSales: 4200, invoiceCost: 2800, offerValue: 0 },
       // Swiggy Instamart: full Jan 2026 overlaps -> 6200 Ads spend
-      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:101', itemCode: '101', productName: "GEM'S GOLD Groundnut Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-01-10', units: 40, grossValue: 11000, netSales: 9600, invoiceCost: 7000, offerValue: 0 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:101', itemCode: '101', productName: "GEM'S GOLD Groundnut Pouch", variant: '1 ltr', city: 'Chennai', date: '2026-01-10', units: 40, grossValue: 11000, netSales: 9600, invoiceCost: 7000, purchaseCost: 5600, offerValue: 0 },
     ],
   })
 
   assert.equal(dashboard.kpis.adsSpendTotal, 8200)
   assert.equal(dashboard.kpis.blinkitSellerAds, 1200)
   assert.equal(dashboard.kpis.blinkitVendorAds, 800)
+  assert.equal(dashboard.kpis.invoiceCostTotal, 12300)
+  assert.equal(dashboard.kpis.invoiceCostUnits, 65)
+  assert.equal(Math.round(dashboard.kpis.invCostPerSoldUnit), 189)
+  assert.equal(dashboard.kpis.purchaseCostTotal, 5600)
+  assert.equal(dashboard.kpis.purchaseCostUnits, 40)
+  assert.equal(dashboard.kpis.prodCostPerSoldUnit, 140)
+  const swiggyPlat = dashboard.platformComparison.find(p => p.platform === 'Swiggy Instamart')
+  assert.equal(swiggyPlat.invCostPerSoldUnit, 175)
+  assert.equal(swiggyPlat.prodCostPerSoldUnit, 140)
 
   const sellerChan = dashboard.channelEconomics.find(c => c.channel === 'Blinkit Seller')
   assert.ok(sellerChan)
