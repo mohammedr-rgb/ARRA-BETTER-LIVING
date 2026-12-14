@@ -49,11 +49,12 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
   const [syncError, setSyncError] = useState('')
   const [lastSynced, setLastSynced] = useState('')
 
-  // Filters
+  // Filters & Simulator Target Margin
   const [selectedPlatform, setSelectedPlatform] = useState('All')
   const [selectedAction, setSelectedAction] = useState('All')
   const [selectedOil, setSelectedOil] = useState('All')
   const [searchQuery, setSearchQuery] = useState('')
+  const [targetMarginPct, setTargetMarginPct] = useState(10)
 
   useEffect(() => {
     if (!globalPlatform || globalPlatform === 'All') {
@@ -93,7 +94,8 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     inventoryRows,
     masterPoRows,
     aliases,
-  }), [pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, aliases])
+    targetMarginPct,
+  }), [pricingRows, salesRows, adsRows, inventoryRows, masterPoRows, aliases, targetMarginPct])
 
   const platformOptions = useMemo(() => {
     const raw = [...new Set(analytics.rows.map(r => r.displayPlatform).filter(Boolean))]
@@ -141,27 +143,31 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     for (const r of filteredRows) {
       if (r.productionCost == null || r.sellingPrice == null) continue
       const k = r.displayPlatform
-      const cur = byPlat.get(k) || { platform: k, count: 0, prod: 0, logAds: 0, inv: 0, sell: 0 }
+      const cur = byPlat.get(k) || { platform: k, count: 0, prod: 0, overheads: 0, totalCost: 0, real: 0, sell: 0 }
       cur.count++
       cur.prod += r.productionCost
-      cur.logAds += r.logisticsCostPerUnit + r.adsCostPerUnit
-      cur.inv += r.invoiceCost ?? r.sellingPrice
+      cur.overheads += r.logisticsCostPerUnit + r.adsCostPerUnit + r.officeExpensePerUnit + r.returnLogisticsPerUnit
+      cur.totalCost += r.totalCostPerUnit
+      cur.real += r.currentRealizationPerUnit
       cur.sell += r.sellingPrice
       byPlat.set(k, cur)
     }
     return [...byPlat.values()].map(x => ({
       platform: x.platform.replace('OutSide TN', 'Outside TN'),
       'Prod Cost': Math.round(x.prod / x.count),
-      'Freight + Ads': Math.round(x.logAds / x.count),
-      'Invoice Cost': Math.round(x.inv / x.count),
-      'Selling Price': Math.round(x.sell / x.count),
+      'Ads+Log+₹10 Fixed': Math.round(x.overheads / x.count),
+      'Net Realization': Math.round(x.real / x.count),
+      'Suggested Sell/ASP': Math.round(
+        filteredRows.filter(r => r.displayPlatform === x.platform).reduce((a, r) => a + (r.suggestedSellingPrice ?? r.sellingPrice ?? 0), 0) / x.count,
+      ),
     }))
   }, [filteredRows])
 
   const filteredSummary = useMemo(() => {
     const rows = filteredRows
     const lossSkus = rows.filter(r => r.netUnitProfit < 0).length
-    const sellRevs = rows.filter(r => r.suggestedSellingPrice != null && r.sellingPrice != null && r.suggestedSellingPrice !== r.sellingPrice).length
+    const nlcOrInvRevs = rows.filter(r => r.channelMode !== 'amazon' && r.suggestedInvoiceCost != null && r.invoiceCost != null && Math.abs(r.suggestedInvoiceCost - r.invoiceCost) > 1).length
+    const aspRevs = rows.filter(r => r.channelMode === 'amazon' && r.suggestedAsp != null && r.sellingPrice != null && Math.abs(r.suggestedAsp - r.sellingPrice) > 2).length
     const mrpRevs = rows.filter(r => r.suggestedMrp != null && r.mrp != null && r.suggestedMrp !== r.mrp).length
     const total3mNet = rows.reduce((a, r) => a + r.net90d, 0)
     const total3mUnits = rows.reduce((a, r) => a + r.units90d, 0)
@@ -170,10 +176,13 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     const overstocked = rows.filter(r => r.doiDays != null && r.doiDays > 45).length
     const avgLogPerUnit = rows.length ? rows.reduce((a, r) => a + r.logisticsCostPerUnit, 0) / rows.length : 0
     const avgAdsPerUnit = rows.length ? rows.reduce((a, r) => a + r.adsCostPerUnit, 0) / rows.length : 0
+    const avgTotalCost = rows.length ? rows.reduce((a, r) => a + r.totalCostPerUnit, 0) / rows.length : 0
     const marginPcts = rows.map(r => r.netMarginPct).filter(v => v != null)
     const avgMargin = marginPcts.length ? marginPcts.reduce((a, b) => a + b, 0) / marginPcts.length : null
+    const projPcts = rows.map(r => r.projectedMarginPct).filter(v => v != null)
+    const avgProjMargin = projPcts.length ? projPcts.reduce((a, b) => a + b, 0) / projPcts.length : null
     return {
-      lossSkus, sellRevs, mrpRevs, total3mNet, total3mUnits, totalHoldQty, totalHoldVal, overstocked, avgLogPerUnit, avgAdsPerUnit, avgMargin,
+      lossSkus, nlcOrInvRevs, aspRevs, mrpRevs, total3mNet, total3mUnits, totalHoldQty, totalHoldVal, overstocked, avgLogPerUnit, avgAdsPerUnit, avgTotalCost, avgMargin, avgProjMargin,
     }
   }, [filteredRows])
 
@@ -181,9 +190,10 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     {
       key: 'productName',
       label: 'SKU & Platform',
+      maxWidth: 230,
       accessor: r => r.productName,
       render: r => (
-        <div style={{ maxWidth: 235 }}>
+        <div style={{ whiteSpace: 'normal', minWidth: 195, maxWidth: 230 }}>
           <div style={{ fontWeight: 700, color: '#f1f5f9', fontSize: 12, lineHeight: 1.3 }}>{r.productName}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 3, alignItems: 'center' }}>
             <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 6, background: 'rgba(56,189,248,0.16)', color: '#38bdf8', fontWeight: 700 }}>
@@ -195,88 +205,129 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       ),
     },
     {
-      key: 'landedCostPerUnit',
-      label: 'Cost Stack (Prod + Log + Ads)',
+      key: 'mrp',
+      label: 'Current MRP',
       align: 'right',
-      accessor: r => r.landedCostPerUnit,
-      exportAccessor: r => `${Math.round(r.landedCostPerUnit)} (Prod ${r.productionCost ?? 0} + Log ${r.logisticsCostPerUnit.toFixed(1)} + Ads ${r.adsCostPerUnit.toFixed(1)})`,
+      accessor: r => r.mrp ?? 0,
+      exportAccessor: r => r.mrp ?? '',
       render: r => (
-        <div style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-          <div style={{ fontWeight: 700, color: '#f1f5f9' }}>Landed {currency(r.landedCostPerUnit)}</div>
+        <div>
+          <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{currency(r.mrp)}</div>
           <div style={{ fontSize: 10, color: '#94a3b8' }}>
-            Prod {currency(r.productionCost)} · Log ₹{r.logisticsCostPerUnit.toFixed(0)} · Ads ₹{r.adsCostPerUnit.toFixed(0)}
+            {r.currentMrpDiscountPct != null ? `${r.currentMrpDiscountPct.toFixed(0)}% off` : '—'}
           </div>
         </div>
       ),
     },
     {
-      key: 'currentPricing',
-      label: 'Current Inv / Sell / MRP',
+      key: 'invoiceCost',
+      label: 'Invoice / NLC',
+      align: 'right',
+      accessor: r => r.invoiceCost ?? 0,
+      exportAccessor: r => r.invoiceCost ?? '',
+      render: r => (
+        <div>
+          <div style={{ fontWeight: 700, color: '#cbd5e1' }}>{currency(r.invoiceCost)}</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            {r.channelMode === 'amazon' ? `Payout ${currency(r.currentRealizationPerUnit)}` : (r.channelMode === 'instamart' ? 'Current NLC' : 'B2B Invoice')}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'sellingPrice',
+      label: 'Current Sell (ASP)',
       align: 'right',
       accessor: r => r.sellingPrice ?? 0,
-      exportAccessor: r => `Inv ${r.invoiceCost ?? ''} | Sell ${r.sellingPrice ?? ''} | MRP ${r.mrp ?? ''}`,
+      exportAccessor: r => r.sellingPrice ?? '',
       render: r => (
-        <div style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-          <div>Inv <strong style={{ color: '#cbd5e1' }}>{currency(r.invoiceCost)}</strong> · Sell <strong style={{ color: '#38bdf8' }}>{currency(r.sellingPrice)}</strong></div>
+        <div>
+          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{currency(r.sellingPrice)}</div>
           <div style={{ fontSize: 10, color: '#94a3b8' }}>
-            MRP {currency(r.mrp)}
-            {r.currentMrpDiscountPct != null ? ` (${r.currentMrpDiscountPct.toFixed(0)}% off)` : ''}
+            {r.channelMode === 'amazon'
+              ? '28% + ₹5 ded'
+              : (r.invoiceCost ? `+12% = ${currency(r.currentExpectedSelling)}` : 'Portal Sell')}
           </div>
+        </div>
+      ),
+    },
+    {
+      key: 'productionCost',
+      label: 'Prod Cost',
+      align: 'right',
+      accessor: r => r.productionCost ?? 0,
+      exportAccessor: r => r.productionCost ?? '',
+      render: r => <span style={{ fontWeight: 700, color: '#f1f5f9' }}>{currency(r.productionCost)}</span>,
+    },
+    {
+      key: 'adsCostPerUnit',
+      label: 'Ads / u',
+      align: 'right',
+      accessor: r => Math.round(r.adsCostPerUnit * 100) / 100,
+      exportAccessor: r => Number(r.adsCostPerUnit.toFixed(2)),
+      render: r => (
+        <div>
+          <div style={{ color: '#fbbf24', fontWeight: 600 }}>₹{r.adsCostPerUnit.toFixed(1)}</div>
+          <div style={{ fontSize: 9, color: '#64748b' }}>{r.adsChannel}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'logisticsCostPerUnit',
+      label: 'Logs / u',
+      align: 'right',
+      accessor: r => r.logisticsCostPerUnit,
+      exportAccessor: r => Number(r.logisticsCostPerUnit.toFixed(2)),
+      render: r => (
+        <div>
+          <div style={{ color: '#fb923c', fontWeight: 600 }}>₹{r.logisticsCostPerUnit.toFixed(1)}</div>
+          <div style={{ fontSize: 9, color: '#64748b' }}>{r.kgPerUnit.toFixed(2)}kg</div>
+        </div>
+      ),
+    },
+    {
+      key: 'officeExpensePerUnit',
+      label: 'Office / u',
+      align: 'right',
+      accessor: r => r.officeExpensePerUnit,
+      exportAccessor: r => r.officeExpensePerUnit,
+      render: r => <span style={{ color: '#94a3b8' }}>₹{r.officeExpensePerUnit}</span>,
+    },
+    {
+      key: 'returnLogisticsPerUnit',
+      label: 'Return Log / u',
+      align: 'right',
+      accessor: r => r.returnLogisticsPerUnit,
+      exportAccessor: r => r.returnLogisticsPerUnit,
+      render: r => <span style={{ color: '#94a3b8' }}>₹{r.returnLogisticsPerUnit}</span>,
+    },
+    {
+      key: 'totalCostPerUnit',
+      label: 'Total Cost / u',
+      align: 'right',
+      accessor: r => Math.round(r.totalCostPerUnit),
+      exportAccessor: r => Math.round(r.totalCostPerUnit),
+      render: r => (
+        <div>
+          <div style={{ fontWeight: 800, color: '#f8fafc' }}>{currency(r.totalCostPerUnit)}</div>
+          <div style={{ fontSize: 9, color: '#64748b' }}>Break-even</div>
         </div>
       ),
     },
     {
       key: 'netUnitProfit',
-      label: 'Net Unit Profit',
+      label: 'Current P&L / u',
       align: 'right',
-      accessor: r => r.netUnitProfit,
+      accessor: r => Math.round(r.netUnitProfit),
+      exportAccessor: r => Math.round(r.netUnitProfit),
       render: r => {
         const pos = r.netUnitProfit >= 0
         const color = pos ? '#4ade80' : '#f87171'
         return (
-          <div style={{ whiteSpace: 'nowrap' }}>
+          <div>
             <div style={{ fontWeight: 800, color }}>{pos ? '+' : ''}{currency(r.netUnitProfit)}/u</div>
-            <div style={{ fontSize: 10, color: r.portalSpread != null && r.portalSpread < 0 ? '#f87171' : '#94a3b8' }}>
+            <div style={{ fontSize: 10, color: pos ? '#94a3b8' : '#fca5a5' }}>
               {r.netMarginPct != null ? `${r.netMarginPct.toFixed(1)}% net` : '—'}
-              {r.portalSpread != null && r.portalSpread < 0 ? ` · Sell < Inv` : ''}
-            </div>
-          </div>
-        )
-      },
-    },
-    {
-      key: 'units90d',
-      label: '3M Sales & Q-Com Trend',
-      align: 'right',
-      accessor: r => r.units90d,
-      render: r => {
-        const t = r.trendPct
-        const tColor = t == null ? '#64748b' : t >= 15 ? '#4ade80' : t <= -15 ? '#f87171' : '#facc15'
-        return (
-          <div style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-            <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{Math.round(r.avgMonthlyUnits).toLocaleString()} u/mo</div>
-            <div style={{ fontSize: 10, color: tColor }}>
-              30d: {Math.round(r.w3Units).toLocaleString()}u {t != null ? `(${t > 0 ? '+' : ''}${t.toFixed(0)}%)` : `· ${r.trendStatus}`}
-            </div>
-          </div>
-        )
-      },
-    },
-    {
-      key: 'stockHoldQty',
-      label: 'Inv Hold & DOI',
-      align: 'right',
-      accessor: r => r.doiDays ?? -1,
-      render: r => {
-        if (r.stockHoldQty == null) return <span style={{ color: '#64748b', fontSize: 11 }}>No Inv feed</span>
-        const doiColor = r.doiDays == null ? '#94a3b8' : r.doiDays > 45 ? '#c084fc' : r.doiDays < 10 ? '#f87171' : '#4ade80'
-        return (
-          <div style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-            <div style={{ fontWeight: 700, color: doiColor }}>
-              {Math.round(r.stockHoldQty).toLocaleString()}u {r.doiDays != null ? `· ${r.doiDays.toFixed(0)}d DOI` : ''}
-            </div>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>
-              Hold {currency(r.stockHoldValue)}{r.openPoQty > 0 ? ` · +${Math.round(r.openPoQty)} PO` : ''}
             </div>
           </div>
         )
@@ -284,42 +335,112 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     },
     {
       key: 'compLowestPrice',
-      label: 'Competitor Benchmark',
+      label: 'Comp Current Sell',
+      maxWidth: 205,
       accessor: r => r.compLowestPrice ?? 99999,
-      exportAccessor: r => r.competitors.map(c => `${c.brand}:${c.price}`).join('; '),
+      exportAccessor: r => r.compLowestPrice ?? '',
       render: r => {
         if (!r.compCount) return <span style={{ color: '#64748b', fontSize: 11 }}>No comp mapped</span>
         const undercut = r.sellingPrice != null && r.compLowestPrice < r.sellingPrice
         return (
-          <div style={{ maxWidth: 210, fontSize: 11 }}>
+          <div style={{ whiteSpace: 'normal', maxWidth: 195, fontSize: 11 }}>
             <div style={{ fontWeight: 700, color: undercut ? '#fb923c' : '#4ade80' }}>
               Min: {r.compLowestBrand} {currency(r.compLowestPrice)}
             </div>
-            <div style={{ fontSize: 10, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.competitors.map(c => `${c.brand}: ₹${c.price}`).join(', ')}>
-              Med {currency(r.compMedianPrice)} · {r.compCount} brand{r.compCount !== 1 ? 's' : ''}
+            <div style={{ fontSize: 10, color: '#94a3b8' }} title={r.competitors.map(c => `${c.brand}: ₹${c.price}`).join(', ')}>
+              Med {currency(r.compMedianPrice)} · Max {currency(r.compHighestPrice)} ({r.compCount})
             </div>
           </div>
         )
       },
     },
     {
-      key: 'revisions',
-      label: 'Price, Invoice & MRP Revision',
-      accessor: r => r.suggestedSellingPrice ?? 0,
-      exportAccessor: r => `Inv:${r.suggestedInvoiceCost ?? ''} (${r.invoiceAction}) | Sell:${r.suggestedSellingPrice ?? ''} (${r.priceAction}) | MRP:${r.suggestedMrp ?? ''} (${r.mrpAction})`,
+      key: 'suggestedBillingCost',
+      label: 'Sugg NLC / Inv',
+      align: 'right',
+      accessor: r => (r.channelMode === 'instamart' ? r.suggestedNlc : r.suggestedInvoiceCost) ?? 0,
+      exportAccessor: r => (r.channelMode === 'instamart' ? r.suggestedNlc : r.channelMode === 'amazon' ? r.suggestedNlc : r.suggestedInvoiceCost) ?? '',
       render: r => {
-        const invDiff = r.suggestedInvoiceCost != null && r.invoiceCost != null && r.suggestedInvoiceCost !== r.invoiceCost
-        const sellDiff = r.suggestedSellingPrice != null && r.sellingPrice != null && r.suggestedSellingPrice !== r.sellingPrice
-        const mrpDiff = r.suggestedMrp != null && r.mrp != null && r.suggestedMrp !== r.mrp
+        const val = r.channelMode === 'amazon' ? r.suggestedNlc : (r.channelMode === 'instamart' ? r.suggestedNlc : r.suggestedInvoiceCost)
+        const base = r.channelMode === 'amazon' ? r.currentRealizationPerUnit : r.invoiceCost
+        const diff = val != null && base != null ? val - base : 0
+        const tag = r.channelMode === 'instamart' ? 'NLC' : r.channelMode === 'blinkit' ? 'Inv' : 'Payout'
+        const changed = Math.abs(diff) > 1
         return (
-          <div style={{ minWidth: 220, fontSize: 11, lineHeight: 1.4 }}>
-            <div>
-              Inv: <strong style={{ color: invDiff ? '#f87171' : '#94a3b8' }}>{currency(r.suggestedInvoiceCost)}</strong>
-              {' · '}Sell: <strong style={{ color: sellDiff ? '#facc15' : '#4ade80' }}>{currency(r.suggestedSellingPrice)}</strong>
-              {' · '}MRP: <strong style={{ color: mrpDiff ? '#38bdf8' : '#cbd5e1' }}>{currency(r.suggestedMrp)}</strong>
+          <div>
+            <div style={{ fontWeight: 800, color: changed ? '#facc15' : '#4ade80' }}>
+              {tag} {currency(val)}
             </div>
-            <div style={{ fontSize: 10, color: '#cbd5e1' }}>
-              {r.invoiceAction !== 'Hold Invoice Cost' ? r.invoiceAction : (r.priceAction !== 'Hold Selling Price' ? r.priceAction : r.mrpAction)}
+            <div style={{ fontSize: 10, color: diff > 1 ? '#fbbf24' : diff < -1 ? '#38bdf8' : '#64748b' }}>
+              {changed ? `${diff > 0 ? '+' : ''}₹${Math.round(diff)}/u` : 'Hold'}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'suggestedSellingPrice',
+      label: 'Sugg ASP / Sell',
+      align: 'right',
+      accessor: r => r.suggestedSellingPrice ?? 0,
+      exportAccessor: r => r.suggestedSellingPrice ?? '',
+      render: r => {
+        const val = r.channelMode === 'amazon' ? r.suggestedAsp : r.suggestedSellingPrice
+        const diff = val != null && r.sellingPrice != null ? val - r.sellingPrice : 0
+        const ruleTag = r.channelMode === 'amazon' ? 'ASP' : '+12% Sell'
+        const vsComp = r.compMedianPrice != null && val != null
+          ? `${val <= r.compMedianPrice ? '≤' : '>'} Med ${currency(r.compMedianPrice)}`
+          : (Math.abs(diff) > 2 ? `${diff > 0 ? '+' : ''}₹${Math.round(diff)}` : 'Aligned')
+        return (
+          <div>
+            <div style={{ fontWeight: 800, color: '#38bdf8' }}>
+              {ruleTag} {currency(val)}
+            </div>
+            <div style={{ fontSize: 10, color: r.compMedianPrice && val > r.compHighestPrice ? '#fb923c' : '#94a3b8' }}>
+              {vsComp}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'suggestedMrp',
+      label: 'Suggested MRP',
+      align: 'right',
+      accessor: r => r.suggestedMrp ?? 0,
+      exportAccessor: r => r.suggestedMrp ?? '',
+      render: r => {
+        const changed = r.suggestedMrp != null && r.mrp != null && r.suggestedMrp !== r.mrp
+        const newDisc = r.suggestedMrp > 0 && r.suggestedSellingPrice > 0
+          ? Math.round(((r.suggestedMrp - r.suggestedSellingPrice) / r.suggestedMrp) * 100)
+          : null
+        return (
+          <div>
+            <div style={{ fontWeight: 800, color: changed ? '#c084fc' : '#cbd5e1' }}>
+              {currency(r.suggestedMrp)}
+            </div>
+            <div style={{ fontSize: 10, color: changed ? '#e9d5ff' : '#64748b' }}>
+              {changed ? (r.suggestedMrp > (r.mrp || 0) ? 'Revise ↑' : 'Lower ↓') : 'Hold'}{newDisc != null ? ` (${newDisc}% off)` : ''}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'units90d',
+      label: '3M Sales & DOI',
+      align: 'right',
+      accessor: r => r.units90d,
+      exportAccessor: r => Math.round(r.avgMonthlyUnits),
+      render: r => {
+        const t = r.trendPct
+        const tColor = t == null ? '#64748b' : t >= 15 ? '#4ade80' : t <= -15 ? '#f87171' : '#facc15'
+        const doiText = r.doiDays != null ? `${r.doiDays.toFixed(0)}d DOI` : (r.stockHoldQty != null ? `${Math.round(r.stockHoldQty)}u` : 'No Inv')
+        return (
+          <div style={{ fontSize: 11 }}>
+            <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{Math.round(r.avgMonthlyUnits).toLocaleString()} u/mo</div>
+            <div style={{ fontSize: 10, color: tColor }}>
+              {t != null ? `${t > 0 ? '+' : ''}${t.toFixed(0)}%` : r.trendStatus} · {doiText}
             </div>
           </div>
         )
@@ -327,15 +448,23 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
     },
     {
       key: 'offerAction',
-      label: 'Q-Com Offer Suggestion',
-      accessor: r => r.suggestedOfferPct,
+      label: 'Post-Fix P&L & Offer',
+      maxWidth: 255,
+      accessor: r => r.projectedUnitProfit,
+      exportAccessor: r => `Post-Fix +${Math.round(r.projectedUnitProfit)}/u (${r.projectedMarginPct?.toFixed(1) ?? 0}%) | ${r.priorityFlag} | ${r.suggestedOfferPct}% Cap | ${r.offerAction}`,
       render: r => {
         const c = PRIORITY_COLORS[r.priorityFlag] || '#38bdf8'
+        const projPos = r.projectedUnitProfit >= 0
         return (
-          <div style={{ maxWidth: 235, fontSize: 11, lineHeight: 1.35 }}>
-            <span style={{ display: 'inline-block', padding: '1px 7px', borderRadius: 10, fontSize: 10, fontWeight: 700, background: `${c}1f`, color: c, border: `1px solid ${c}44`, marginBottom: 2 }}>
-              {r.priorityFlag} · {r.suggestedOfferPct}% Offer Cap
-            </span>
+          <div style={{ whiteSpace: 'normal', minWidth: 210, maxWidth: 255, fontSize: 11, lineHeight: 1.35 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 2 }}>
+              <span style={{ display: 'inline-block', padding: '1px 7px', borderRadius: 10, fontSize: 10, fontWeight: 700, background: `${c}1f`, color: c, border: `1px solid ${c}44` }}>
+                {r.priorityFlag}
+              </span>
+              <span style={{ fontSize: 10, fontWeight: 700, color: projPos ? '#4ade80' : '#f87171' }}>
+                Post-Fix: {projPos ? '+' : ''}{currency(r.projectedUnitProfit)}/u ({r.projectedMarginPct?.toFixed(0) ?? 0}%)
+              </span>
+            </div>
             <div style={{ fontSize: 10, color: '#cbd5e1' }}>{r.offerAction}</div>
           </div>
         )
@@ -454,6 +583,37 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
             <select aria-label="Oil category filter" value={selectedOil} onChange={e => setSelectedOil(e.target.value)} style={controlStyle}>
               {oilOptions.map(o => <option key={o} value={o}>{o === 'All' ? 'All Oil Families' : o}</option>)}
             </select>
+            <select
+              aria-label="Target Net Margin"
+              value={targetMarginPct}
+              onChange={e => setTargetMarginPct(Number(e.target.value))}
+              style={controlStyle}
+            >
+              <option value={5}>Target Margin: 5% (Competitive)</option>
+              <option value={10}>Target Margin: 10% (Balanced)</option>
+              <option value={12}>Target Margin: 12% (Healthy)</option>
+              <option value={15}>Target Margin: 15% (Premium)</option>
+            </select>
+          </div>
+        </div>
+
+        {/* PLATFORM PRICING FORMULAS & COST RULES STRIP */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10, marginTop: 14, paddingTop: 12, borderTop: '1px solid #334155', fontSize: 11 }}>
+          <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
+            <strong style={{ color: '#f8fafc' }}>Cost Stack / Unit</strong>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Prod + 3M Ads/u + Master PO Logs/u + <strong style={{ color: '#cbd5e1' }}>₹5 Office</strong> + <strong style={{ color: '#cbd5e1' }}>₹5 Return Log</strong></div>
+          </div>
+          <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
+            <strong style={{ color: '#fb923c' }}>Swiggy Instamart (NLC Rule)</strong>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Selling Price = <strong style={{ color: '#cbd5e1' }}>NLC + 12%</strong> · Suggests NLC to overcome loss &amp; match rivals</div>
+          </div>
+          <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
+            <strong style={{ color: '#38bdf8' }}>Amazon Vendor / Seller (ASP Rule)</strong>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Payout = <strong style={{ color: '#cbd5e1' }}>ASP − 28% − ₹5</strong> · Suggests ASP = (Target + ₹5) ÷ 0.72</div>
+          </div>
+          <div style={{ background: '#0f172a', padding: '8px 12px', borderRadius: 8, border: '1px solid #1e293b' }}>
+            <strong style={{ color: '#facc15' }}>Blinkit (Invoice Rule)</strong>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>Selling Price = <strong style={{ color: '#cbd5e1' }}>Invoice Cost + 12%</strong> · MRP sized for 22–30% promo room</div>
           </div>
         </div>
       </div>
@@ -461,33 +621,33 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       {/* KPI STRIP */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
         <StatCard
-          label="Avg True Net Margin"
+          label="Current → Post-Fix Margin"
           icon="🏷️"
           color="#3b82f6"
-          value={filteredSummary.avgMargin != null ? `${filteredSummary.avgMargin.toFixed(1)}%` : '—'}
-          valueColor={filteredSummary.avgMargin != null && filteredSummary.avgMargin < 10 ? '#facc15' : '#4ade80'}
-          change={`${filteredSummary.lossSkus} loss SKUs (< ₹0 after Prod + Log + Ads) across ${filteredRows.length} rows`}
+          value={filteredSummary.avgMargin != null ? `${filteredSummary.avgMargin.toFixed(1)}% → ${filteredSummary.avgProjMargin?.toFixed(1) ?? '—'}%` : '—'}
+          valueColor={filteredSummary.avgMargin != null && filteredSummary.avgMargin < 0 ? '#f87171' : '#4ade80'}
+          change={`${filteredSummary.lossSkus} loss SKUs (< ₹0 after Prod+Ads+Log+₹10 fixed) across ${filteredRows.length} rows`}
         />
         <StatCard
-          label="Price & MRP Revisions"
+          label="NLC, ASP & MRP Revisions"
           icon="✏️"
           color="#eab308"
-          value={`${filteredSummary.sellRevs} Price · ${filteredSummary.mrpRevs} MRP`}
-          change="Revisions suggested to fix negative spreads, unlock promo room, or match rivals"
+          value={`${filteredSummary.nlcOrInvRevs} NLC/Inv · ${filteredSummary.aspRevs} ASP · ${filteredSummary.mrpRevs} MRP`}
+          change="Revisions calculated to eliminate loss & benchmarked against Competitor Selling Price"
+        />
+        <StatCard
+          label="Avg Total Cost / Unit"
+          icon="🧾"
+          color="#f97316"
+          value={currency(filteredSummary.avgTotalCost)}
+          change={`Logs ₹${filteredSummary.avgLogPerUnit.toFixed(1)}/u + Ads ₹${filteredSummary.avgAdsPerUnit.toFixed(1)}/u + ₹5 Office + ₹5 Return Log`}
         />
         <StatCard
           label="3-Month Q-Commerce Sales"
           icon="📈"
           color="#10b981"
           value={currency(filteredSummary.total3mNet)}
-          change={`${Math.round(filteredSummary.total3mUnits).toLocaleString()} units sold across matched SKUs`}
-        />
-        <StatCard
-          label="Avg Freight + Ads / Unit"
-          icon="🚚"
-          color="#f97316"
-          value={`₹${(filteredSummary.avgLogPerUnit + filteredSummary.avgAdsPerUnit).toFixed(1)} / u`}
-          change={`Logistics ₹${filteredSummary.avgLogPerUnit.toFixed(1)}/u + Ads ₹${filteredSummary.avgAdsPerUnit.toFixed(1)}/u (3M Ads: ${currency(analytics.summary.total3mAdsSpend)})`}
+          change={`${Math.round(filteredSummary.total3mUnits).toLocaleString()} units sold (3M Ads: ${currency(analytics.summary.total3mAdsSpend)})`}
         />
         <StatCard
           label="Inventory Hold Capital"
@@ -502,7 +662,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 16 }}>
         <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
           <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 12px', color: '#f1f5f9' }}>
-            Avg Unit Economics by Channel (Prod + Freight/Ads vs Invoice &amp; Selling Price)
+            Avg Cost Stack (Prod + Ads + Log + ₹10) vs Realization &amp; Suggested Sell/ASP
           </h3>
           {platformEconomicsChart.length === 0 ? (
             <ChartEmpty icon="📊" message={isLoading ? 'Loading Pricing Details…' : 'No channel economics match filters'} />
@@ -516,9 +676,9 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
                   <ReTooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, fontSize: 12 }} formatter={v => currency(v)} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="Prod Cost" stackId="cost" fill="#64748b" />
-                  <Bar dataKey="Freight + Ads" stackId="cost" fill="#f97316" />
-                  <Bar dataKey="Invoice Cost" fill="#38bdf8" />
-                  <Bar dataKey="Selling Price" fill="#22c55e" />
+                  <Bar dataKey="Ads+Log+₹10 Fixed" stackId="cost" fill="#f97316" />
+                  <Bar dataKey="Net Realization" fill="#38bdf8" />
+                  <Bar dataKey="Suggested Sell/ASP" fill="#22c55e" />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -543,7 +703,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
                       {r.productName} <span style={{ color: '#38bdf8', fontWeight: 600 }}>· {r.displayPlatform}</span>
                     </div>
                     <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                      {r.invoiceAction !== 'Hold Invoice Cost' ? r.invoiceAction : (r.priceAction !== 'Hold Selling Price' ? r.priceAction : r.offerAction)}
+                      {!/^Hold /i.test(r.invoiceAction) ? r.invoiceAction : (r.priceAction !== 'Hold Selling Price' ? r.priceAction : r.offerAction)}
                     </div>
                   </div>
                   <span style={{ fontSize: 11, fontWeight: 800, color: r.netUnitProfit < 0 ? '#f87171' : '#facc15', whiteSpace: 'nowrap' }}>
@@ -563,7 +723,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
               SKU-Wise Pricing, Unit P&amp;L, MRP Revision &amp; Q-Commerce Offer Matrix ({filteredRows.length} rows)
             </h2>
             <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>
-              Landed Cost = Production Cost + Regional Platform Logistics + 3M Ads/u · Suggestions adapt to ongoing Q-Commerce 30d vs 60d trend, Inventory DOI &amp; Rival prices
+              Total Cost / u = Production Cost + 3M Ads/u + Master PO Logs/u + ₹5 Office Exp + ₹5 Return Logs · Platform rules: Instamart (NLC + 12%), Blinkit (Inv + 12%), Amazon (ASP − 28% − ₹5)
             </div>
           </div>
         </div>
@@ -589,7 +749,7 @@ export default function PricingTab({ data = [], allData = [], globalPlatform = '
                 <tr>
                   <th style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '1px solid #334155', position: 'sticky', left: 0, background: '#1e293b' }}>SKU · Channel</th>
                   <th style={{ textAlign: 'right', padding: '8px', borderBottom: '1px solid #334155', color: '#38bdf8' }}>Our Sell</th>
-                  <th style={{ textAlign: 'right', padding: '8px', borderBottom: '1px solid #334155', color: '#facc15' }}>Target</th>
+                  <th style={{ textAlign: 'right', padding: '8px', borderBottom: '1px solid #334155', color: '#facc15' }}>Sugg Sell/ASP</th>
                   {activeCompBrands.map(b => (
                     <th key={b} style={{ textAlign: 'right', padding: '8px', borderBottom: '1px solid #334155', color: '#94a3b8', whiteSpace: 'nowrap' }}>{b}</th>
                   ))}

@@ -9,6 +9,36 @@ export const PRICING_SPREADSHEET_ID = '14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRow
 export const PRICING_DETAILS_GID = '1200702496'
 export const PRICING_DETAILS_TAB = 'Pricing Details '
 
+export const OFFICE_EXPENSE_PER_UNIT = 5
+export const RETURN_LOGISTICS_PER_UNIT = 5
+export const INSTAMART_MARKUP_RATE = 0.12
+export const BLINKIT_MARKUP_RATE = 0.12
+export const AMAZON_COMMISSION_RATE = 0.28
+export const AMAZON_FIXED_FEE = 5
+
+export function calcChannelPricingMode(displayPlatform = '') {
+  const s = String(displayPlatform).toLowerCase()
+  if (s.includes('amazon')) return 'amazon'
+  if (s.includes('blinkit')) return 'blinkit'
+  return 'instamart'
+}
+
+export function deriveSellingFromBilling(channelMode, billingAmount) {
+  if (!(billingAmount > 0)) return 0
+  if (channelMode === 'amazon') {
+    return (billingAmount + AMAZON_FIXED_FEE) / (1 - AMAZON_COMMISSION_RATE)
+  }
+  return billingAmount * (1 + (channelMode === 'blinkit' ? BLINKIT_MARKUP_RATE : INSTAMART_MARKUP_RATE))
+}
+
+export function deriveBillingFromSelling(channelMode, sellingPrice) {
+  if (!(sellingPrice > 0)) return 0
+  if (channelMode === 'amazon') {
+    return sellingPrice * (1 - AMAZON_COMMISSION_RATE) - AMAZON_FIXED_FEE
+  }
+  return sellingPrice / (1 + (channelMode === 'blinkit' ? BLINKIT_MARKUP_RATE : INSTAMART_MARKUP_RATE))
+}
+
 const PACK_KG_BY_ML = {
   5000: 4.55,
   2000: 1.82,
@@ -196,6 +226,7 @@ export function buildPricingAnalytics({
   inventoryRows = [],
   masterPoRows = [],
   aliases = {},
+  targetMarginPct = 10,
 } = {}) {
   // 1. Last 3 months Sales window (90 days split into three 30d buckets w1/w2/w3)
   const maxSalesDate = (salesRows || []).reduce((m, r) => (!m || (r.date && r.date > m) ? r.date : m), '')
@@ -378,18 +409,28 @@ export function buildPricingAnalytics({
     const logisticsRatePerKg = regLog && regLog.weightKg > 0 ? regLog.cost / regLog.weightKg : 12
     const logisticsCostPerUnit = Math.round(kgPerUnit * logisticsRatePerKg * 100) / 100
 
-    // Unit Economics & Margins
+    // Unit Economics & Exact 5-Head Cost Stack (Prod + Ads + Logs + ₹5 Office + ₹5 Return Logs)
     const prodCost = item.productionCost ?? 0
-    const landedCostPerUnit = prodCost + logisticsCostPerUnit + adsCostPerUnit
-    const isMarketplaceSeller = item.displayPlatform === 'Amazon Seller'
-    // For Amazon Vendor / Swiggy / Blinkit B2B POs: Invoice Cost is our top-line billing price.
-    // For Amazon Seller D2C: Selling Price less marketplace referral+closing (~15% default or observed deduction%) is our billing realization.
-    const sellerTakePct = deductionPct3m > 0 ? deductionPct3m : 15
-    const ourRealizationPerUnit = isMarketplaceSeller && item.sellingPrice != null
-      ? item.sellingPrice * (1 - sellerTakePct / 100)
-      : (item.invoiceCost ?? 0)
-    const netUnitProfit = ourRealizationPerUnit - landedCostPerUnit
-    const netMarginPct = ourRealizationPerUnit > 0 ? (netUnitProfit / ourRealizationPerUnit) * 100 : null
+    const officeExpensePerUnit = OFFICE_EXPENSE_PER_UNIT
+    const returnLogisticsPerUnit = RETURN_LOGISTICS_PER_UNIT
+    const totalCostPerUnit = prodCost + logisticsCostPerUnit + adsCostPerUnit + officeExpensePerUnit + returnLogisticsPerUnit
+    const landedCostPerUnit = totalCostPerUnit
+
+    const channelMode = calcChannelPricingMode(item.displayPlatform)
+    // Channel realization rules:
+    // - Instamart: Selling = NLC * 1.12 => Realization = NLC (Invoice Cost)
+    // - Blinkit:   Selling = Invoice Cost * 1.12 => Realization = Invoice Cost
+    // - Amazon:    Realization = ASP * (1 - 28%) - ₹5 = 0.72 * ASP - 5
+    const currentRealizationPerUnit = channelMode === 'amazon'
+      ? (item.sellingPrice != null ? deriveBillingFromSelling('amazon', item.sellingPrice) : (item.invoiceCost ?? 0))
+      : (item.invoiceCost ?? (item.sellingPrice != null ? deriveBillingFromSelling(channelMode, item.sellingPrice) : 0))
+
+    const currentExpectedSelling = channelMode === 'amazon'
+      ? item.sellingPrice
+      : (item.invoiceCost != null ? Math.round(deriveSellingFromBilling(channelMode, item.invoiceCost)) : item.sellingPrice)
+
+    const netUnitProfit = currentRealizationPerUnit - totalCostPerUnit
+    const netMarginPct = currentRealizationPerUnit > 0 ? (netUnitProfit / currentRealizationPerUnit) * 100 : null
     const invSpreadVsProd = item.invoiceCost != null && item.productionCost != null
       ? item.invoiceCost - item.productionCost
       : null
@@ -400,104 +441,194 @@ export function buildPricingAnalytics({
       ? ((item.mrp - item.sellingPrice) / item.mrp) * 100
       : null
 
-    // Revisions: Invoice Cost, Selling Price, MRP, and Offer Strategy
-    const targetInvoiceCost = Math.ceil(landedCostPerUnit * 1.12)
+    // Break-even & Target Net Margin Floors
+    const clampedTargetMargin = Math.min(0.35, Math.max(0.02, (Number(targetMarginPct) || 10) / 100))
+    const breakEvenRealization = Math.ceil(totalCostPerUnit)
+    const safeFloorRealization = totalCostPerUnit * 1.05 // minimum +5% safety buffer above break-even
+    const idealTargetRealization = totalCostPerUnit / (1 - clampedTargetMargin)
+
+    const breakEvenSellingPrice = Math.ceil(deriveSellingFromBilling(channelMode, breakEvenRealization))
+    const safeFloorSell = Math.ceil(deriveSellingFromBilling(channelMode, safeFloorRealization))
+    const idealSell = Math.round(deriveSellingFromBilling(channelMode, idealTargetRealization))
+
+    const hasComp = item.compCount > 0 && item.compMedianPrice != null
+    const compLow = item.compLowestPrice
+    const compMed = item.compMedianPrice
+    const compHigh = item.compHighestPrice
+
+    // Competitor-Aware Target Realization & Selling Price Solver
+    let targetRealization = Math.max(currentRealizationPerUnit, Math.ceil(safeFloorRealization))
+    let priceReason = 'Optimal vs Cost & Competitors'
+    let compCeilingAlert = null
+
+    if (netUnitProfit < 0 || currentRealizationPerUnit < safeFloorRealization) {
+      // PRIORITY 1: Overcome current loss! Never recommend a price/NLC/ASP below safe floor.
+      if (hasComp) {
+        if (idealSell <= compMed * 0.98) {
+          // Plenty of competitor headroom: secure full target margin (and nudge modestly if deep under median)
+          const upsideCap = Math.min(totalCostPerUnit * 1.22, deriveBillingFromSelling(channelMode, compMed * 0.95))
+          targetRealization = Math.ceil(Math.max(idealTargetRealization, Math.min(idealTargetRealization * 1.04, upsideCap)))
+          priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss & stays below Comp Med ₹${Math.round(compMed)}`
+        } else if (safeFloorSell <= compHigh) {
+          // Tighter than median, but within top competitor band: take best margin possible while beating comp ceiling
+          const blendedRealization = deriveBillingFromSelling(channelMode, compMed)
+          targetRealization = Math.ceil(Math.max(safeFloorRealization, Math.min(idealTargetRealization, blendedRealization)))
+          priceReason = `Recovers loss within market band (vs Comp High ${item.compHighestBrand} ₹${Math.round(compHigh)})`
+        } else {
+          // Cost floor exceeds even highest competitor: recover loss at lean +5% floor & flag cost compression needed
+          targetRealization = Math.ceil(safeFloorRealization)
+          priceReason = `Fixes loss at +5% safe floor; cut Ads (₹${adsCostPerUnit.toFixed(0)}/u) / Prod to match Comp High ₹${Math.round(compHigh)}`
+          compCeilingAlert = `Post-fix ₹${safeFloorSell} is ₹${Math.round(safeFloorSell - compHigh)} above ${item.compHighestBrand} (₹${Math.round(compHigh)})`
+        }
+      } else {
+        targetRealization = Math.ceil(idealTargetRealization)
+        priceReason = `Fixes ₹${Math.abs(Math.round(netUnitProfit))}/u loss (${Math.round(clampedTargetMargin * 100)}% target margin)`
+      }
+    } else if (hasComp) {
+      // PRIORITY 2: Already profitable -> Optimize against Competitor Selling Price + DOI + Sales Trend
+      const refCurSell = item.sellingPrice ?? currentExpectedSelling ?? safeFloorSell
+      if (
+        ((doiDays != null && doiDays > 45) || (trendPct != null && trendPct <= -15))
+        && compLow != null
+        && refCurSell > compLow * 1.06
+        && currentRealizationPerUnit > safeFloorRealization * 1.03
+      ) {
+        const compBlendSell = (compLow + compMed) / 2
+        const trimmedRealization = Math.ceil(Math.max(safeFloorRealization, deriveBillingFromSelling(channelMode, compBlendSell)))
+        if (trimmedRealization < currentRealizationPerUnit - 2) {
+          targetRealization = trimmedRealization
+          priceReason = doiDays != null && doiDays > 45
+            ? `Trim safely toward Comp ₹${Math.round(compBlendSell)} to clear ${Math.round(doiDays)}d DOI stock`
+            : `Trim safely vs ${item.compLowestBrand} (₹${Math.round(compLow)}) to reverse ${trendPct.toFixed(0)}% drop`
+        }
+      } else if (
+        refCurSell < compMed * 0.88
+        && (doiDays == null || doiDays < 38)
+        && (trendPct == null || trendPct >= -10)
+      ) {
+        const marketLiftSell = Math.min(compMed * 0.94, refCurSell * 1.12)
+        const liftedRealization = Math.round(deriveBillingFromSelling(channelMode, marketLiftSell))
+        if (liftedRealization > currentRealizationPerUnit + 3) {
+          targetRealization = Math.max(Math.ceil(idealTargetRealization), liftedRealization)
+          priceReason = `Underpriced vs Comp Med ₹${Math.round(compMed)} — capture extra margin headroom`
+        }
+      }
+    }
+
+    // Channel-specific exact outputs:
+    // - Instamart -> Suggested NLC Cost & Selling Price = NLC * 1.12
+    // - Blinkit   -> Suggested Invoice Cost & Selling Price = Inv * 1.12
+    // - Amazon    -> Suggested ASP = (Target Realization + 5) / 0.72 & Payout = ASP * 0.72 - 5
+    let suggestedNlc = null
     let suggestedInvoiceCost = item.invoiceCost
-    let invoiceAction = 'Hold Invoice Cost'
-    if (item.invoiceCost != null) {
-      if (item.invoiceCost < landedCostPerUnit) {
-        suggestedInvoiceCost = targetInvoiceCost
-        invoiceAction = `Raise +₹${Math.ceil(targetInvoiceCost - item.invoiceCost)}/u (below landed cost)`
-      } else if (netMarginPct != null && netMarginPct < 8) {
-        suggestedInvoiceCost = targetInvoiceCost
-        invoiceAction = `Lift to ₹${targetInvoiceCost} (thin <8% margin)`
-      } else if (portalSpread != null && portalSpread < -5) {
-        invoiceAction = 'Portal selling below Invoice — fix Selling Price first'
+    let suggestedAsp = null
+    let suggestedSellingPrice = item.sellingPrice
+
+    if (channelMode === 'amazon') {
+      suggestedAsp = Math.ceil(deriveSellingFromBilling('amazon', targetRealization))
+      // Keep current ASP if already optimal and profitable
+      if (netUnitProfit >= 0 && currentRealizationPerUnit >= safeFloorRealization && priceReason === 'Optimal vs Cost & Competitors' && item.sellingPrice != null) {
+        suggestedAsp = item.sellingPrice
       }
+      suggestedSellingPrice = suggestedAsp
+      suggestedNlc = Math.round(deriveBillingFromSelling('amazon', suggestedAsp))
+      suggestedInvoiceCost = item.displayPlatform === 'Amazon Seller' ? suggestedAsp : suggestedNlc
+    } else {
+      const targetBill = (netUnitProfit >= 0 && currentRealizationPerUnit >= safeFloorRealization && priceReason === 'Optimal vs Cost & Competitors' && item.invoiceCost != null)
+        ? item.invoiceCost
+        : Math.max(Math.ceil(safeFloorRealization), Math.round(targetRealization))
+      suggestedInvoiceCost = targetBill
+      if (channelMode === 'instamart') suggestedNlc = targetBill
+      suggestedSellingPrice = Math.round(deriveSellingFromBilling(channelMode, targetBill))
     }
 
-    const baseInv = suggestedInvoiceCost ?? item.invoiceCost ?? landedCostPerUnit
-    const minViableSelling = Math.ceil((isMarketplaceSeller ? landedCostPerUnit / (1 - sellerTakePct / 100) : baseInv) * 1.08)
+    const projectedRealization = channelMode === 'amazon'
+      ? deriveBillingFromSelling('amazon', suggestedAsp ?? suggestedSellingPrice)
+      : suggestedInvoiceCost
+    const projectedUnitProfit = projectedRealization - totalCostPerUnit
+    const projectedMarginPct = projectedRealization > 0 ? (projectedUnitProfit / projectedRealization) * 100 : null
 
-    let suggestedSellingPrice = item.sellingPrice ?? minViableSelling
-    let priceAction = 'Hold Selling Price'
-
-    if (item.sellingPrice != null) {
-      if (item.sellingPrice < minViableSelling) {
-        // Selling below invoice/viable floor
-        suggestedSellingPrice = item.compMedianPrice && item.compMedianPrice > minViableSelling
-          ? Math.min(Math.ceil(minViableSelling * 1.04), Math.round(item.compMedianPrice))
-          : minViableSelling
-        priceAction = `Raise to ₹${suggestedSellingPrice} (+₹${Math.ceil(suggestedSellingPrice - item.sellingPrice)}/u fix)`
-      } else if (stockHoldQty != null && doiDays != null && doiDays > 45 && item.compLowestPrice && item.sellingPrice > item.compLowestPrice) {
-        suggestedSellingPrice = Math.max(minViableSelling, Math.round(item.compLowestPrice))
-        priceAction = suggestedSellingPrice < item.sellingPrice
-          ? `Trim to ₹${suggestedSellingPrice} (clear ${Math.round(doiDays)}d excess stock)`
-          : 'Hold & run promo for excess stock'
-      } else if (trendPct != null && trendPct <= -15 && item.compLowestPrice && item.sellingPrice > item.compLowestPrice * 1.05) {
-        const matchTarget = Math.max(minViableSelling, Math.round((item.compLowestPrice + (item.compMedianPrice || item.compLowestPrice)) / 2))
-        if (matchTarget < item.sellingPrice - 3) {
-          suggestedSellingPrice = matchTarget
-          priceAction = `Adjust to ₹${suggestedSellingPrice} (revive -${Math.abs(trendPct).toFixed(0)}% drop vs ${item.compLowestBrand})`
-        }
-      } else if (stockHoldQty != null && ((doiDays != null && doiDays < 12) || stockHoldQty === 0) && item.compMedianPrice && item.sellingPrice < item.compMedianPrice * 0.92) {
-        suggestedSellingPrice = Math.min(item.mrp || item.compMedianPrice, Math.round(item.sellingPrice * 1.05))
-        if (suggestedSellingPrice > item.sellingPrice + 2) {
-          priceAction = `Lift to ₹${suggestedSellingPrice} (low ${doiDays?.toFixed(0) ?? 0}d DOI · strong room vs comp)`
-        }
-      }
+    let invoiceAction = 'Hold Cost'
+    if (channelMode === 'instamart') {
+      const diff = suggestedNlc - (item.invoiceCost ?? suggestedNlc)
+      invoiceAction = Math.abs(diff) <= 1
+        ? `Hold NLC ₹${suggestedNlc}`
+        : `${diff > 0 ? 'Raise' : 'Adjust'} NLC ${diff > 0 ? `+₹${Math.round(diff)}` : `-₹${Math.abs(Math.round(diff))}`} → ₹${suggestedNlc}`
+    } else if (channelMode === 'blinkit') {
+      const diff = suggestedInvoiceCost - (item.invoiceCost ?? suggestedInvoiceCost)
+      invoiceAction = Math.abs(diff) <= 1
+        ? `Hold Inv ₹${suggestedInvoiceCost}`
+        : `${diff > 0 ? 'Raise' : 'Adjust'} Inv ${diff > 0 ? `+₹${Math.round(diff)}` : `-₹${Math.abs(Math.round(diff))}`} → ₹${suggestedInvoiceCost}`
+    } else {
+      const diff = suggestedAsp - (item.sellingPrice ?? suggestedAsp)
+      invoiceAction = Math.abs(diff) <= 2
+        ? `Hold ASP ₹${suggestedAsp}`
+        : `${diff > 0 ? 'Raise' : 'Adjust'} ASP ${diff > 0 ? `+₹${Math.round(diff)}` : `-₹${Math.abs(Math.round(diff))}`} → ₹${suggestedAsp}`
     }
 
-    // MRP Revision (sweet-spot Q-commerce discount 20%–35% off MRP)
+    const sellDelta = suggestedSellingPrice - (item.sellingPrice ?? suggestedSellingPrice)
+    const priceAction = Math.abs(sellDelta) <= 2 ? 'Hold Selling Price' : priceReason
+
+    // Suggested MRP: must stay above Suggested Selling Price with 18%–45% shelf discount room
     let suggestedMrp = item.mrp
     let mrpAction = 'MRP Optimal'
-    if (item.mrp > 0 && suggestedSellingPrice > 0) {
-      const effectiveDisc = ((item.mrp - suggestedSellingPrice) / item.mrp) * 100
-      if (effectiveDisc < 16 || suggestedSellingPrice >= item.mrp * 0.92) {
-        suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.72) // gives ~28% shelf discount room
-        mrpAction = `Revise MRP ↑ ₹${item.mrp} → ₹${suggestedMrp} (unlock ~28% promo headroom)`
-      } else if (effectiveDisc > 48 && item.compMedianPrice && item.mrp > item.compMedianPrice * 1.65) {
-        const tighter = psychologicalMrp(suggestedSellingPrice / 0.68)
-        if (tighter < item.mrp - 15) {
-          suggestedMrp = tighter
-          mrpAction = `Rationalize MRP ↓ ₹${item.mrp} → ₹${suggestedMrp} (align >48% gap)`
+    if (suggestedSellingPrice > 0) {
+      if (!(item.mrp > 0)) {
+        suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.74)
+        mrpAction = `Set MRP ₹${suggestedMrp} (~26% shelf disc)`
+      } else {
+        const effectiveDisc = ((item.mrp - suggestedSellingPrice) / item.mrp) * 100
+        if (suggestedSellingPrice >= item.mrp * 0.88 || effectiveDisc < 16) {
+          suggestedMrp = psychologicalMrp(suggestedSellingPrice / 0.74) // ~26% off MRP headroom
+          if (suggestedMrp <= suggestedSellingPrice) suggestedMrp = psychologicalMrp(suggestedSellingPrice * 1.25)
+          mrpAction = `Revise MRP ↑ ₹${item.mrp} → ₹${suggestedMrp} (${Math.round(((suggestedMrp - suggestedSellingPrice) / suggestedMrp) * 100)}% off)`
+        } else if (effectiveDisc > 48 && item.compMedianPrice && item.mrp > item.compMedianPrice * 1.65) {
+          const tighter = psychologicalMrp(suggestedSellingPrice / 0.70)
+          if (tighter < item.mrp - 15 && tighter > suggestedSellingPrice * 1.18) {
+            suggestedMrp = tighter
+            mrpAction = `Rationalize MRP ↓ ₹${item.mrp} → ₹${suggestedMrp}`
+          }
         }
       }
     }
 
-    // Offer Suggestion based on ongoing Q-Commerce Trend + DOI + Net Margin Headroom
-    const headroomPct = suggestedSellingPrice > minViableSelling
-      ? Math.min(22, ((suggestedSellingPrice - minViableSelling) / suggestedSellingPrice) * 100)
+    // Offer Suggestion based on ongoing Q-Commerce Trend + DOI + Post-Revision Headroom + Competitors
+    const minViableSelling = safeFloorSell
+    const headroomPct = projectedRealization > safeFloorRealization
+      ? Math.min(18, Math.max(0, ((projectedRealization - safeFloorRealization) / projectedRealization) * 100))
       : 0
-    let suggestedOfferPct = Math.round(Math.min(headroomPct, Math.max(5, offerPct3m)))
-    let offerAction = 'Hold Promo (5–8% event deal)'
+    let suggestedOfferPct = 0
+    let offerAction = 'Hold Promo (0–5%)'
 
-    if (netUnitProfit < 0 || (portalSpread != null && portalSpread < 0 && item.sellingPrice < minViableSelling)) {
+    if (netUnitProfit < 0) {
       suggestedOfferPct = 0
-      offerAction = 'STOP Extra Offers (0%) — fix negative Invoice/Selling spread first'
+      offerAction = `STOP Offers Now (0%) until ${channelMode === 'amazon' ? `ASP ₹${suggestedAsp}` : channelMode === 'instamart' ? `NLC ₹${suggestedNlc}` : `Inv ₹${suggestedInvoiceCost}`} goes live${compCeilingAlert ? ` · ${compCeilingAlert}` : ''}`
     } else if (doiDays != null && doiDays > 45 && s.units90d > 0) {
-      suggestedOfferPct = Math.max(8, Math.min(18, Math.round(headroomPct)))
-      offerAction = `Run Flash/Bundle Offer (${suggestedOfferPct}%) to clear ${Math.round(doiDays)}d DOI inventory`
+      suggestedOfferPct = Math.max(5, Math.min(15, Math.round(headroomPct || 6)))
+      offerAction = `Flash/Bundle Offer (${suggestedOfferPct}%) to clear ${Math.round(doiDays)}d DOI inventory`
     } else if ((doiDays != null && doiDays < 10) || stockHoldQty === 0) {
       suggestedOfferPct = 0
-      offerAction = 'Pause Offers (0–3%) — low stock / OOS risk, protect margin'
+      offerAction = 'Pause Offers (0%) — low stock / OOS risk, protect margin'
     } else if (trendPct != null && trendPct <= -15) {
-      suggestedOfferPct = Math.max(5, Math.min(14, Math.round(headroomPct)))
-      offerAction = `Coupon / Visibility Boost (${suggestedOfferPct}%) to arrest -${Math.abs(trendPct).toFixed(0)}% sales drop`
-    } else if (item.compLowestPrice != null && item.sellingPrice != null && item.sellingPrice > item.compLowestPrice * 1.10 && headroomPct >= 6) {
-      suggestedOfferPct = Math.max(5, Math.min(12, Math.round(headroomPct)))
-      offerAction = `Targeted ${suggestedOfferPct}% Cart Coupon vs ${item.compLowestBrand} (₹${Math.round(item.compLowestPrice)})`
+      suggestedOfferPct = Math.max(4, Math.min(12, Math.round(headroomPct || 5)))
+      offerAction = `Coupon / Search Boost (${suggestedOfferPct}%) to arrest -${Math.abs(trendPct).toFixed(0)}% drop`
+    } else if (compLow != null && suggestedSellingPrice > compLow * 1.10 && headroomPct >= 5) {
+      suggestedOfferPct = Math.max(4, Math.min(10, Math.round(headroomPct)))
+      offerAction = `Targeted ${suggestedOfferPct}% Cart Coupon vs ${item.compLowestBrand} (₹${Math.round(compLow)})`
     } else if (trendPct != null && trendPct >= 15) {
-      suggestedOfferPct = Math.min(6, Math.round(headroomPct))
+      suggestedOfferPct = Math.min(5, Math.round(headroomPct))
       offerAction = `Trim Offer to ${suggestedOfferPct}% — demand accelerating (+${trendPct.toFixed(0)}%)`
     } else {
-      suggestedOfferPct = Math.min(10, Math.round(headroomPct))
-      offerAction = `Maintain ${suggestedOfferPct}% Q-Com Super-Saver / Search Boost`
+      suggestedOfferPct = Math.min(8, Math.round(headroomPct))
+      offerAction = `Maintain ${suggestedOfferPct}% Q-Com Visibility Boost`
     }
 
     let priorityFlag = 'Healthy'
-    if (netUnitProfit < 0 || (portalSpread != null && portalSpread < -2)) priorityFlag = 'Action: Margin Loss'
-    else if (suggestedSellingPrice !== item.sellingPrice || suggestedMrp !== item.mrp) priorityFlag = 'Revise Price / MRP'
+    if (netUnitProfit < 0) priorityFlag = 'Action: Margin Loss'
+    else if (
+      (suggestedMrp != null && item.mrp != null && suggestedMrp !== item.mrp)
+      || priceReason !== 'Optimal vs Cost & Competitors'
+    ) priorityFlag = 'Revise Price / MRP'
     else if (doiDays != null && doiDays > 45) priorityFlag = 'Push Offers (Overstock)'
     else if (trendPct != null && trendPct <= -15) priorityFlag = 'Focus: Sales Drop'
 
@@ -505,6 +636,7 @@ export function buildPricingAnalytics({
       ...item,
       rowId: `${idx}_${item.skuCode}_${item.displayPlatform}`,
       resolvedSig,
+      channelMode,
       salesScope,
       units90d: s.units90d,
       w1Units: s.w1Units,
@@ -531,18 +663,31 @@ export function buildPricingAnalytics({
       logisticsCostPerUnit,
       adsChannel,
       adsCostPerUnit,
+      officeExpensePerUnit,
+      returnLogisticsPerUnit,
+      totalCostPerUnit,
       landedCostPerUnit,
+      currentRealizationPerUnit,
+      currentExpectedSelling,
       netUnitProfit,
       netMarginPct,
       invSpreadVsProd,
       portalSpread,
       currentMrpDiscountPct,
-      minViableInvoice: targetInvoiceCost,
+      breakEvenRealization,
+      breakEvenSellingPrice,
+      minViableInvoice: Math.ceil(safeFloorRealization),
+      suggestedNlc,
       suggestedInvoiceCost,
+      suggestedAsp,
       invoiceAction,
       minViableSelling,
       suggestedSellingPrice,
       priceAction,
+      projectedRealization,
+      projectedUnitProfit,
+      projectedMarginPct,
+      compCeilingAlert,
       suggestedMrp,
       mrpAction,
       suggestedOfferPct,

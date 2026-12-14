@@ -1,6 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPricingAnalytics, parsePricingDetailsRows } from '../src/lib/pricingAnalytics.js'
+import {
+  buildPricingAnalytics,
+  parsePricingDetailsRows,
+  deriveSellingFromBilling,
+  deriveBillingFromSelling,
+  OFFICE_EXPENSE_PER_UNIT,
+  RETURN_LOGISTICS_PER_UNIT,
+} from '../src/lib/pricingAnalytics.js'
+
+test('channel conversion helpers follow exact Instamart (+12%), Blinkit (+12%), and Amazon (28%, -5rs) rules', () => {
+  assert.equal(Math.round(deriveSellingFromBilling('instamart', 200)), 224)
+  assert.equal(Math.round(deriveSellingFromBilling('blinkit', 213)), 239)
+  assert.equal(Math.round(deriveBillingFromSelling('amazon', 249)), 174)
+  const neededAsp = Math.ceil(deriveSellingFromBilling('amazon', 250))
+  assert.ok(deriveBillingFromSelling('amazon', neededAsp) >= 250)
+})
 
 test('parsePricingDetailsRows handles 2-row merged header, messy quotes/spaces, and 24 competitor columns', () => {
   const grid = [
@@ -22,40 +37,49 @@ test('parsePricingDetailsRows handles 2-row merged header, messy quotes/spaces, 
   assert.equal(parsed[1].competitors.length, 1)
 })
 
-test('buildPricingAnalytics combines 3M Sales, Ads, Inventory DOI, Master PO Logistics, and generates Price/MRP/Offer actions', () => {
+test('buildPricingAnalytics applies Prod+Ads+Log+5rs Office+5rs Return Log, overcomes losses via Suggested NLC/Inv/ASP, and optimizes vs competitors', () => {
   const pricingRows = [
-    // Negative invoice spread case: Prod 339 + Log + Ads > Inv 321 -> must flag Margin Loss, raise Inv & Selling Price, STOP extra offers
+    // Blinkit Sesame 1L: Prod 339 + Log + Ads + 5 Office + 5 Return > Inv 321 -> loss, fix Inv & Sell = Inv * 1.12
     {
       sno: '36', skuCode: '10304307', productName: "GEM'S GOLD Cold Pressed Sesame Oil 1.0 ltr",
       rawPlatform: 'Blinkit', salesPlatform: 'Blinkit', regionScope: 'all', displayPlatform: 'Blinkit',
       signature: 'gem_sesame_1000ml', volumeMl: 1000,
       productionCost: 339, invoiceCost: 321, mrp: 449, sellingPrice: 359,
       competitors: [{ brand: 'TATA', price: 299 }, { brand: 'SAFFOLA', price: 533 }],
-      compCount: 2, compLowestBrand: 'TATA', compLowestPrice: 299, compMedianPrice: 416, compAvgPrice: 416,
+      compCount: 2, compLowestBrand: 'TATA', compLowestPrice: 299, compHighestBrand: 'SAFFOLA', compHighestPrice: 533, compMedianPrice: 416, compAvgPrice: 416,
     },
-    // Swiggy TN Groundnut 1L Pouch with low 0% MRP gap or overstocked DOI -> validates regional TN sales/logistics/inventory & offer boost
+    // Swiggy TN Groundnut 1L Pouch: Prod 187, NLC 195 -> loss after Ads + Log + ₹10 fixed, must suggest NLC >= Total Cost & Sell = NLC * 1.12
     {
       sno: '1', skuCode: '385204', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
       rawPlatform: 'Swiggy Tamil Nadu', salesPlatform: 'Swiggy Instamart', regionScope: 'tn', displayPlatform: 'Swiggy Tamil Nadu',
       signature: 'gem_groundnut_pouch_1000ml', volumeMl: 1000,
-      productionCost: 187, invoiceCost: 245, mrp: 260, sellingPrice: 255,
-      competitors: [{ brand: 'Mr.Gold', price: 206 }, { brand: 'Fortune', price: 195 }],
-      compCount: 2, compLowestBrand: 'Fortune', compLowestPrice: 195, compMedianPrice: 200.5, compAvgPrice: 200.5,
+      productionCost: 187, invoiceCost: 195, mrp: 260, sellingPrice: 213,
+      competitors: [{ brand: 'Fortune', price: 195 }, { brand: 'Mr.Gold', price: 206 }],
+      compCount: 2, compLowestBrand: 'Fortune', compLowestPrice: 195, compHighestBrand: 'Mr.Gold', compHighestPrice: 206, compMedianPrice: 200.5, compAvgPrice: 200.5,
+    },
+    // Amazon Seller Groundnut Bottle 1L: ASP 249 -> Payout 249*0.72-5 = 174.3 < Prod 201 + 10 = loss -> suggest higher ASP above TATA/2 Brothers range check
+    {
+      sno: '39', skuCode: 'B0F4DXDXPR', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr",
+      rawPlatform: 'Amazon Seller', salesPlatform: 'Amazon Seller', regionScope: 'all', displayPlatform: 'Amazon Seller',
+      signature: 'gem_groundnut_bottle_1000ml', volumeMl: 1000,
+      productionCost: 201, invoiceCost: 249, mrp: 399, sellingPrice: 249,
+      competitors: [{ brand: 'Jivo', price: 229 }, { brand: 'TATA', price: 402 }, { brand: '2 BROTHERS', price: 419 }],
+      compCount: 3, compLowestBrand: 'Jivo', compLowestPrice: 229, compHighestBrand: '2 BROTHERS', compHighestPrice: 419, compMedianPrice: 402, compAvgPrice: 350,
     },
   ]
 
   const salesRows = [
-    // Sesame on Blinkit steady 30u/mo
     { platform: 'Blinkit', city: 'Bangalore', date: '2026-10-15', productName: "GEM'S GOLD Cold Pressed Sesame Oil 1.0 ltr", itemCode: '10304307', units: 30, grossValue: 11000, netSales: 9600, offerValue: 600 },
     { platform: 'Blinkit', city: 'Bangalore', date: '2026-12-05', productName: "GEM'S GOLD Cold Pressed Sesame Oil 1.0 ltr", itemCode: '10304307', units: 30, grossValue: 11000, netSales: 9600, offerValue: 600 },
-    // Groundnut Pouch 1L in Chennai TN slowing with huge stock hold (1000u vs ~6.7u/day = ~150d DOI)
     { platform: 'Swiggy Instamart', city: 'Chennai', state: 'Tamil Nadu', date: '2026-10-15', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", itemCode: '385204', units: 200, grossValue: 45000, netSales: 40000, offerValue: 2000 },
     { platform: 'Swiggy Instamart', city: 'Chennai', state: 'Tamil Nadu', date: '2026-12-05', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", itemCode: '385204', units: 100, grossValue: 22500, netSales: 20000, offerValue: 1000 },
+    { platform: 'Amazon Seller', city: 'Mumbai', date: '2026-12-05', productName: "GEM'S GOLD Cold Pressed Groundnut oil Bottle 1.0 ltr", itemCode: 'B0F4DXDXPR', units: 40, grossValue: 9960, netSales: 7200, offerValue: 200 },
   ]
 
   const adsRows = [
     { platform: 'Blinkit', salesChannel: 'Blinkit Vendor', month: '2026-11', spend: 1000 },
     { platform: 'Swiggy Instamart', salesChannel: 'Swiggy Instamart', month: '2026-11', spend: 1500 },
+    { platform: 'Amazon Seller', salesChannel: 'Amazon Seller', month: '2026-11', spend: 600 },
   ]
 
   const inventoryRows = [
@@ -68,18 +92,33 @@ test('buildPricingAnalytics combines 3M Sales, Ads, Inventory DOI, Master PO Log
   ]
 
   const result = buildPricingAnalytics({ pricingRows, salesRows, adsRows, inventoryRows, masterPoRows })
-  assert.equal(result.rows.length, 2)
+  assert.equal(result.rows.length, 3)
 
   const sesame = result.rows.find(r => r.skuCode === '10304307')
+  assert.equal(sesame.officeExpensePerUnit, OFFICE_EXPENSE_PER_UNIT)
+  assert.equal(sesame.returnLogisticsPerUnit, RETURN_LOGISTICS_PER_UNIT)
   assert.ok(sesame.netUnitProfit < 0)
   assert.equal(sesame.priorityFlag, 'Action: Margin Loss')
-  assert.ok(sesame.suggestedInvoiceCost > 339)
-  assert.equal(sesame.suggestedOfferPct, 0) // stop burning promos on negative margin
+  assert.ok(sesame.suggestedInvoiceCost > sesame.totalCostPerUnit)
+  assert.equal(sesame.suggestedSellingPrice, Math.round(sesame.suggestedInvoiceCost * 1.12))
+  assert.ok(sesame.projectedUnitProfit > 0)
+  assert.ok(sesame.suggestedMrp > sesame.suggestedSellingPrice)
+  assert.equal(sesame.suggestedOfferPct, 0)
 
   const pouchTn = result.rows.find(r => r.skuCode === '385204')
   assert.equal(pouchTn.salesScope, 'tn')
-  assert.ok(pouchTn.logisticsRatePerKg > 9 && pouchTn.logisticsRatePerKg < 11)
-  assert.ok(pouchTn.doiDays > 45)
-  assert.ok(pouchTn.suggestedMrp > 260) // Sell 255 / MRP 260 has <2% off -> suggests raising MRP for promo headroom
-  assert.ok(pouchTn.suggestedOfferPct >= 8) // overstocked >45d DOI triggers promo clearance offer
+  assert.ok(pouchTn.netUnitProfit < 0)
+  assert.ok(pouchTn.suggestedNlc > pouchTn.totalCostPerUnit)
+  assert.equal(pouchTn.suggestedSellingPrice, Math.round(pouchTn.suggestedNlc * 1.12))
+  assert.ok(pouchTn.projectedUnitProfit > 0)
+  assert.ok(pouchTn.suggestedMrp > 260) // must raise MRP above 260 because NLC fix pushes Selling Price up
+  assert.ok(pouchTn.compCeilingAlert) // alerts that cost floor sits above Fortune/Mr.Gold ceiling
+
+  const amz = result.rows.find(r => r.skuCode === 'B0F4DXDXPR')
+  assert.equal(amz.channelMode, 'amazon')
+  assert.ok(Math.abs(amz.currentRealizationPerUnit - (249 * 0.72 - 5)) < 0.01)
+  assert.ok(amz.netUnitProfit < 0)
+  assert.ok(amz.suggestedAsp > 249)
+  assert.ok(amz.projectedUnitProfit > 0)
+  assert.ok(amz.suggestedMrp > amz.suggestedAsp)
 })
