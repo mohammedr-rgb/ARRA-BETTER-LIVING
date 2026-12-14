@@ -1,0 +1,85 @@
+{
+  "spreadsheetId": "14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI",
+  "targetRoas": 5,
+  "grossMarginPct": 25,
+  "breakEvenRoasOverride": null,
+  "zeroOrderSpendThreshold": 500,
+  "minClicksThreshold": 30,
+  "minImpressionsThreshold": 500,
+  "currency": "INR",
+  "defaultAccountType": "Seller",
+  "alerts": {
+    "roasBelow": 5,
+    "roasDropPct": 20,
+    "cpcRisePct": 25,
+    "cvrDropPct": 15,
+    "zeroOrderSpend": 500,
+    "pacingHighPct": 120,
+    "pacingLowPct": 60
+  },
+  "tabs": [
+    {
+      "id": "ads-instamart",
+      "tab": "Ads - Instamart",
+      "gid": "1778645071",
+      "platform": "Swiggy Instamart",
+      "account_type": "Seller",
+      "ad_type": "INSTAMART_CAMPAIGNS",
+      "granularity": "month"
+    },
+    {
+      "id": "ads-blinkit-seller-listing",
+      "tab": "Ads - Blinkit Seller PRODUCT_LISTING",
+      "gid": "1772848100",
+      "platform": "Blinkit",
+      "account_type": "Seller",
+      "ad_type": "PRODUCT_LISTING",
+      "granularity": "day"
+    },
+    {
+      "id": "ads-blinkit-seller-reco",
+      "tab": "Ads - Blinkit Seller PRODUCT_RECOMMENDATION",
+      "gid": "101860314",
+      "platform": "Blinkit",
+      "account_type": "Seller",
+      "ad_type": "PRODUCT_RECOMMENDATION",
+      "granularity": "day"
+    },
+    {
+      "id": "ads-blinkit-seller-booster",
+      "tab": "Ads - Blinkit Seller BRAND_BOOSTER",
+      "gid": "1880180610",
+      "platform": "Blinkit",
+      "account_type": "Seller",
+      "ad_type": "BRAND_BOOSTER",
+      "granularity": "day"
+    },
+    {
+      "id": "ads-amazon-vendor",
+      "tab": "Ads - Amazon Vendor",
+      "gid": "1330219528",
+      "platform": "Amazon",
+      "account_type": "Vendor",
+      "ad_type": "AMAZON_VENDOR_ADS",
+      "granularity": "month"
+    },
+    {
+      "id": "ads-blinkit-vendor-listing",
+      "tab": "Ads - Blinkit Vendor PRODUCT_LISTING",
+      "gid": "316457874",
+      "platform": "Blinkit",
+      "account_type": "Vendor",
+      "ad_type": "PRODUCT_LISTING",
+      "granularity": "day"
+    },
+    {
+      "id": "ads-blinkit-vendor-reco",
+      "tab": "Ads - Blinkit Vendor PRODUCT_RECOMMENDATION",
+      "gid": "1193611105",
+      "platform": "Blinkit",
+      "account_type": "Vendor",
+      "ad_type": "PRODUCT_RECOMMENDATION",
+      "granularity": "day"
+    }
+  ]
+}

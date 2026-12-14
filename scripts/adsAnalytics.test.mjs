@@ -1,0 +1,160 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cleanAdNumber, standardizeAdDate, normalizeAdsTabRows } from '../src/lib/ads/adsNormalize.js'
+import {
+  resolveAdsConfig,
+  filterAdsRows,
+  computeComparisonKPIs,
+  buildPlatformBreakdown,
+  buildCampaignBreakdown,
+  buildKeywordBreakdown,
+} from '../src/lib/ads/adsMetrics.js'
+import {
+  classifyCampaign,
+  classifyKeyword,
+  deriveKeywordRecommendations,
+  computeWastedSpendAndOpportunities,
+  evaluateAdsAlerts,
+} from '../src/lib/ads/adsInsights.js'
+
+test('cleanAdNumber and standardizeAdDate handle Indian commas, NA, <5%, DD-MM-YYYY days 13-31, and Month-YYYY', () => {
+  assert.equal(cleanAdNumber('1,31,033.83'), 131033.83)
+  assert.equal(cleanAdNumber('₹2,450.50'), 2450.5)
+  assert.equal(cleanAdNumber('32.82%'), 32.82)
+  assert.equal(cleanAdNumber('NA'), null)
+  assert.equal(cleanAdNumber('<5%'), null)
+  assert.equal(cleanAdNumber(''), null)
+
+  assert.equal(standardizeAdDate('13-05-2026', 'day').date, '2026-05-13')
+  assert.equal(standardizeAdDate('02-09-2026', 'day').date, '2026-09-02')
+  assert.equal(standardizeAdDate('Dec-2025', 'month').month, '2025-12')
+  assert.equal(standardizeAdDate('January-2026', 'month').month, '2026-01')
+  assert.equal(standardizeAdDate('', 'day').date, null)
+})
+
+test('normalizeAdsTabRows drops exact duplicates, maps schema + source_sheet, preserves unknown columns, never guesses SKU', () => {
+  const tabCfg = {
+    id: 'ads-blinkit-vendor-listing',
+    tab: 'Ads - Blinkit Vendor PRODUCT_LISTING',
+    platform: 'Blinkit',
+    account_type: 'Vendor',
+    ad_type: 'PRODUCT_LISTING',
+    granularity: 'day',
+  }
+  const grid = [
+    ['Date', 'Campaign ID', 'Campaign Name', 'Targeting Type', 'Targeting Value', 'Match Type', 'Most Viewed Position', 'Pacing Type', 'CPM', 'Impressions', 'Direct ATC', 'Indirect ATC', 'Direct Quantities Sold', 'Indirect Quantities Sold', 'Direct Sales', 'Indirect Sales', 'New Users Acquired', 'Estimated Budget Consumed', 'Direct RoAS', 'Total RoAS', 'Future Metric'],
+    ['13-09-2026', '618685', 'COLD PRESSED OIL', 'Keyword', 'groundnut oil', 'EXACT', '5', 'DAILY', '300', '1000', '4', '2', '2', '1', '500', '300', '2', '300', '1.66', '2.66', 'X1'],
+    // Exact duplicate pasted block row
+    ['13-09-2026', '618685', 'COLD PRESSED OIL', 'Keyword', 'groundnut oil', 'EXACT', '5', 'DAILY', '300', '1000', '4', '2', '2', '1', '500', '300', '2', '300', '1.66', '2.66', 'X1'],
+    // Non-duplicate keyword row on same day
+    ['13-09-2026', '618685', 'COLD PRESSED OIL', 'Keyword', 'sesame oil', 'EXACT', '9', 'DAILY', '250', '800', '1', '0', '0', '0', '0', '0', '0', '600', '0', '0', ''],
+  ]
+
+  const res = normalizeAdsTabRows(tabCfg, grid)
+  assert.equal(res.health.rawRows, 3)
+  assert.equal(res.health.duplicatesDropped, 1)
+  assert.equal(res.rows.length, 2)
+
+  const kw1 = res.rows[0]
+  assert.equal(kw1.source_sheet, 'Ads - Blinkit Vendor PRODUCT_LISTING')
+  assert.equal(kw1.account_type, 'Vendor')
+  assert.equal(kw1.date, '2026-09-13')
+  assert.equal(kw1.keyword_search_term, 'groundnut oil')
+  assert.equal(kw1.clicks, null) // Blinkit Listing has no clicks column — never guessed
+  assert.equal(kw1.orders, null) // Blinkit Listing has Units, not Orders
+  assert.equal(kw1.sku_product, null)
+  assert.equal(kw1.add_to_carts, 6)
+  assert.equal(kw1.units, 3)
+  assert.equal(kw1.ad_revenue, 800)
+  assert.equal(kw1.extra_fields['Future Metric'], 'X1')
+})
+
+test('adsMetrics enforces Seller vs Vendor default isolation, divide-by-zero safety, and accurate ROAS/period deltas', () => {
+  const sellerInstamart = normalizeAdsTabRows(
+    { id: 'ads-instamart', tab: 'Ads - Instamart', platform: 'Swiggy Instamart', account_type: 'Seller', ad_type: 'INSTAMART_CAMPAIGNS', granularity: 'month' },
+    [
+      ['Month', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_STATUS', 'BIDDING_TYPE', 'BUDGET_TYPE', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_A2C', 'TOTAL_GMV', 'TOTAL_CONVERSIONS', 'TOTAL_DIRECT_GMV_14_DAYS', 'TOTAL_ATTRIBUTED_USER_COUNT'],
+      ['October-2026', 'c1', 'Brand SOV', 'NA', 'PAUSED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', '10000', '1000', '2000', '200', '80', '8000', '25', '7000', 'NA'],
+      ['November-2026', 'c1', 'Brand SOV', 'NA', 'BOOKED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', '15000', '1500', '2500', '350', '120', '15000', '50', '13000', 'NA'],
+    ],
+  ).rows
+
+  const vendorAmazon = normalizeAdsTabRows(
+    { id: 'ads-amazon-vendor', tab: 'Ads - Amazon Vendor', platform: 'Amazon', account_type: 'Vendor', ad_type: 'AMAZON_VENDOR_ADS', granularity: 'month' },
+    [
+      ['Month-Year', 'State', 'Campaign name', 'Campaign ID', 'Status', 'Type', 'Targeting', 'Campaign budget amount', 'Clicks', 'CTR', 'Total cost', 'Top-of-search impression share'],
+      ['November-2026', 'ENABLED', 'Mustard 1L', 'a1', 'Delivering', 'SP', 'MANUAL', '1,000.00', '100', '0.005', '10,000.00', '<5%'],
+    ],
+  ).rows
+
+  const all = [...sellerInstamart, ...vendorAmazon]
+  const sellerOnly = filterAdsRows(all, { accountType: 'Seller' })
+  assert.equal(sellerOnly.length, 2)
+
+  // Seller Nov vs Oct period comparison
+  const cmp = computeComparisonKPIs(all, { accountType: 'Seller', dateFrom: '2026-11-01', dateTo: '2026-11-30' })
+  assert.equal(cmp.active.spend, 2500)
+  assert.equal(cmp.active.adRevenue, 15000)
+  assert.equal(cmp.active.roas, 6) // 15000 / 2500
+  assert.equal(cmp.cmpPrev.spend, 2000)
+  assert.equal(cmp.deltas.spend, 25) // +25% Nov vs Oct
+  assert.equal(cmp.deltas.roas, 50) // 4x -> 6x = +50%
+
+  // Amazon Vendor alone has Spend & Clicks, but null ROAS & null Impressions
+  const vendorBreakdown = buildPlatformBreakdown(filterAdsRows(all, { accountType: 'Vendor' }))
+  assert.equal(vendorBreakdown[0].spend, 10000)
+  assert.equal(vendorBreakdown[0].cpc, 100)
+  assert.equal(vendorBreakdown[0].roas, null)
+  assert.equal(vendorBreakdown[0].impressions, null)
+
+  // Combined "All" calculates measured ROAS over attributedSpend so Amazon spend does not silently zero out Instamart ROAS
+  const allCmp = computeComparisonKPIs(all, { accountType: 'All' })
+  assert.equal(allCmp.active.spend, 14500)
+  assert.equal(allCmp.active.attributedSpend, 4500)
+  assert.ok(Math.abs(allCmp.active.roas - 23000 / 4500) < 0.01)
+})
+
+test('adsInsights classifies campaigns, keywords, wasted spend projections, and alerts accurately', () => {
+  const cfg = resolveAdsConfig({ grossMarginPct: 25 }) // breakEvenRoas = 4.0, targetRoas = 5.0
+  assert.equal(cfg.breakEvenRoas, 4)
+
+  const blinkitRows = normalizeAdsTabRows(
+    { id: 'ads-blinkit-vendor-listing', tab: 'Ads - Blinkit Vendor PRODUCT_LISTING', platform: 'Blinkit', account_type: 'Vendor', ad_type: 'PRODUCT_LISTING', granularity: 'day' },
+    [
+      ['Date', 'Campaign ID', 'Campaign Name', 'Targeting Type', 'Targeting Value', 'Match Type', 'Most Viewed Position', 'Pacing Type', 'CPM', 'Impressions', 'Direct ATC', 'Indirect ATC', 'Direct Quantities Sold', 'Indirect Quantities Sold', 'Direct Sales', 'Indirect Sales', 'New Users Acquired', 'Estimated Budget Consumed'],
+      ['10-12-2026', '101', 'Winner Groundnut', 'Keyword', 'groundnut oil', 'EXACT', '2', 'DAILY', '250', '4000', '20', '5', '15', '5', '4000', '2000', '10', '1000'],
+      ['10-12-2026', '102', 'Waste Burner', 'Keyword', 'cooking oil generic', 'SMART', '15', 'DAILY', '400', '3000', '1', '0', '0', '0', '0', '0', '0', '1200'],
+    ],
+  ).rows
+
+  const campaigns = buildCampaignBreakdown(blinkitRows).map(c => ({ ...c, ...classifyCampaign(c, cfg) }))
+  const winner = campaigns.find(c => c.campaignId === '101')
+  const loser = campaigns.find(c => c.campaignId === '102')
+  assert.equal(winner.action, 'Scale') // 6.0x ROAS >= 5.75 (Wait: 1000/2200 = 45% share! Wait check share threshold!)
+  assert.equal(loser.action, 'Pause') // 0 units, spend 1200 >= 500, impr 3000 >= 500
+
+  const kws = buildKeywordBreakdown(blinkitRows).map(k => ({ ...k, ...classifyKeyword(k, cfg) }))
+  assert.equal(kws.find(k => k.keyword === 'cooking oil generic').status, 'Negative / Pause')
+  const kwRecs = deriveKeywordRecommendations(kws, cfg)
+  assert.ok(kwRecs.dataBacked.some(d => d.source === 'Data-backed' && d.keyword === 'groundnut oil'))
+  assert.ok(kwRecs.ideasToTest.every(d => d.source === 'Idea to test (not validated by data)'))
+  assert.equal(kwRecs.negatives.length, 1)
+
+  const platRows = buildPlatformBreakdown(blinkitRows)
+  const waste = computeWastedSpendAndOpportunities(campaigns, kws, platRows, cfg)
+  assert.equal(waste.zeroConvSpend, 1200)
+  assert.ok(waste.projectedRoas > waste.currentRoas)
+
+  const alerts = evaluateAdsAlerts(
+    { roas: 2.7, cpc: 50, spend: 2200, pacingPct: null },
+    { roas: 5.0, cpc: 30 },
+    campaigns,
+    kws,
+    {},
+    cfg,
+  )
+  assert.ok(alerts.some(a => a.id === 'roas-breakeven' && a.severity === 'critical'))
+  assert.ok(alerts.some(a => a.id === 'roas-drop' && a.severity === 'critical'))
+  assert.ok(alerts.some(a => a.id === 'cpc-rise' && a.severity === 'warning'))
+  assert.ok(alerts.some(a => a.id === 'zero-orders' && a.severity === 'critical'))
+})

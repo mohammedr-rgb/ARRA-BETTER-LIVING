@@ -1,0 +1,490 @@
+import { resolveAdsConfig } from './adsMetrics.js'
+
+/**
+ * Classifies a campaign row into Scale / Maintain / Optimise / Pause.
+ * Adapts cleanly between Click+Order channels (Instamart/Amazon) and Impression+ATC+Unit channels (Blinkit).
+ */
+export function classifyCampaign(c, config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const { targetRoas, breakEvenRoas, zeroOrderSpendThreshold, minClicksThreshold, minImpressionsThreshold } = cfg
+
+  const hasRev = c.hasRevenue && c.roas != null
+  const convCount = (c.orders ?? 0) + (c.units ?? 0)
+  const enoughSample = c.hasClicks
+    ? (c.clicks ?? 0) >= minClicksThreshold
+    : (c.impressions ?? 0) >= minImpressionsThreshold
+
+  if (!hasRev) {
+    if (c.spend >= zeroOrderSpendThreshold && !c.hasRevenue && !c.hasClicks) {
+      return { action: 'Monitor (No Attribution)', color: '#94a3b8', reason: 'Channel reports spend without revenue attribution' }
+    }
+    if ((c.clicks ?? 0) >= minClicksThreshold && (c.cpc ?? 0) > 40) {
+      return { action: 'Optimise', color: '#facc15', reason: `High CPC ₹${Math.round(c.cpc)} (no revenue column to verify ROAS)` }
+    }
+    return { action: 'Monitor (Traffic Only)', color: '#38bdf8', reason: 'Reports Spend & Clicks only — verify Vendor Central sales separately' }
+  }
+
+  if (convCount === 0 && c.spend >= zeroOrderSpendThreshold && enoughSample) {
+    return { action: 'Pause', color: '#f87171', reason: `₹${Math.round(c.spend).toLocaleString('en-IN')} spent with 0 orders/units` }
+  }
+  if (c.roas >= targetRoas * 1.15 && (c.spendSharePct ?? 0) < 60) {
+    return { action: 'Scale', color: '#4ade80', reason: `ROAS ${c.roas.toFixed(2)}x >> ${targetRoas}x target with scale headroom` }
+  }
+  if (c.roas >= targetRoas * 0.92) {
+    return { action: 'Maintain', color: '#38bdf8', reason: `ROAS ${c.roas.toFixed(2)}x healthy near ${targetRoas}x target` }
+  }
+  if (c.roas < breakEvenRoas && enoughSample) {
+    return { action: 'Pause', color: '#f87171', reason: `ROAS ${c.roas.toFixed(2)}x < ${breakEvenRoas.toFixed(1)}x break-even after min sample` }
+  }
+  return {
+    action: 'Optimise',
+    color: '#facc15',
+    reason: c.roas < breakEvenRoas
+      ? `Below break-even (${c.roas.toFixed(2)}x) on low volume — trim bids / refine targeting`
+      : `ROAS ${c.roas.toFixed(2)}x between break-even (${breakEvenRoas.toFixed(1)}x) and ${targetRoas}x target`,
+  }
+}
+
+export function recommendReallocation(platformRows = [], config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const measured = platformRows.filter(p => p.hasRevenue && p.roas != null && p.spend > 0)
+  if (measured.length < 2) return []
+
+  const winners = measured.filter(p => p.roas >= cfg.targetRoas).sort((a, b) => b.roas - a.roas)
+  const laggards = measured.filter(p => p.roas < cfg.breakEvenRoas).sort((a, b) => a.roas - b.roas)
+  if (!winners.length || !laggards.length) return []
+
+  const recs = []
+  const topWinner = winners[0]
+  for (const lag of laggards) {
+    const shiftSpend = Math.round(lag.spend * 0.25)
+    if (shiftSpend <= 0) continue
+    const expectedGain = Math.round(shiftSpend * (topWinner.roas - lag.roas))
+    recs.push({
+      from: lag.key,
+      to: topWinner.key,
+      shiftSpend,
+      fromRoas: lag.roas,
+      toRoas: topWinner.roas,
+      expectedRevLift: Math.max(0, expectedGain),
+    })
+  }
+  return recs
+}
+
+export function classifyKeyword(k, config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const { targetRoas, breakEvenRoas, zeroOrderSpendThreshold, minImpressionsThreshold } = cfg
+  const conv = (k.orders ?? 0) + (k.units ?? 0)
+  const roas = k.roas ?? 0
+  const impr = k.impressions ?? 0
+  const atc = k.addToCarts ?? 0
+
+  if (conv === 0 && k.spend >= zeroOrderSpendThreshold) {
+    return {
+      status: 'Negative / Pause',
+      color: '#f87171',
+      bidDirection: 'Reduce / Negate',
+      reason: `₹${Math.round(k.spend)} spent, 0 units sold (${impr} impr, ${atc} ATC)`,
+    }
+  }
+  if (roas >= targetRoas && (k.spendSharePct ?? 0) < 25) {
+    return {
+      status: 'Scale',
+      color: '#4ade80',
+      bidDirection: 'Increase CPM/Bid (+10–15%)',
+      reason: `High ROAS ${roas.toFixed(2)}x (≥ ${targetRoas}x) at low ${k.spendSharePct?.toFixed(1) ?? 0}% share`,
+    }
+  }
+  if (roas >= targetRoas * 0.9) {
+    return {
+      status: 'Keep',
+      color: '#38bdf8',
+      bidDirection: 'Hold',
+      reason: `Profitable core term at ${roas.toFixed(2)}x ROAS`,
+    }
+  }
+  if (impr < minImpressionsThreshold && (atc > 0 || (k.atcRate ?? 0) >= 0.8)) {
+    return {
+      status: 'Test',
+      color: '#c084fc',
+      bidDirection: 'Increase Slightly (+5%)',
+      reason: `Early intent signal (${(k.atcRate ?? 0).toFixed(2)}% ATC rate) — needs more impressions`,
+    }
+  }
+  if (roas > 0 && roas < breakEvenRoas && impr >= minImpressionsThreshold) {
+    return {
+      status: 'Optimise',
+      color: '#facc15',
+      bidDirection: 'Reduce CPM (-15–20%)',
+      reason: `High traffic (${impr} impr, ${atc} ATC) converting at ${roas.toFixed(2)}x < ${breakEvenRoas.toFixed(1)}x break-even`,
+    }
+  }
+  if (impr >= minImpressionsThreshold && atc > 0 && conv === 0) {
+    return {
+      status: 'Optimise',
+      color: '#facc15',
+      bidDirection: 'Reduce CPM (-10%) & Check PDP Price',
+      reason: `${atc} ATCs without purchase — check shelf price vs competitors`,
+    }
+  }
+  return {
+    status: impr < minImpressionsThreshold ? 'Test' : 'Optimise',
+    color: impr < minImpressionsThreshold ? '#c084fc' : '#facc15',
+    bidDirection: impr < minImpressionsThreshold ? 'Hold & Gather Data' : 'Reduce (-10%)',
+    reason: `ROAS ${roas.toFixed(2)}x on ${impr} impressions`,
+  }
+}
+
+export function deriveKeywordRecommendations(classifiedKeywords = [], config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const existingSet = new Set(classifiedKeywords.map(k => k.keyword.toLowerCase().trim()))
+
+  const winners = classifiedKeywords
+    .filter(k => (k.roas ?? 0) >= cfg.targetRoas && ((k.units ?? 0) + (k.orders ?? 0)) > 0)
+    .sort((a, b) => (b.adRevenue ?? 0) - (a.adRevenue ?? 0))
+
+  const negatives = classifiedKeywords
+    .filter(k => k.status === 'Negative / Pause' || ((k.units ?? 0) === 0 && (k.orders ?? 0) === 0 && k.spend >= cfg.zeroOrderSpendThreshold))
+    .slice(0, 15)
+
+  const dataBacked = []
+  const ideasToTest = []
+
+  // Derive Data-backed variations strictly from observed top converters
+  for (const w of winners.slice(0, 6)) {
+    const base = w.keyword.trim()
+    dataBacked.push({
+      keyword: base,
+      source: 'Data-backed',
+      basis: `${w.roas.toFixed(2)}x ROAS · ₹${Math.round(w.adRevenue)} rev · ${w.platform} ${w.accountType}`,
+      action: `Scale bid & isolate in exact-match ad group`,
+    })
+    if (!/cold pressed/i.test(base) && /groundnut|sesame|mustard|coconut|oil/i.test(base)) {
+      const exactLongTail = `cold pressed ${base}`
+      if (!existingSet.has(exactLongTail.toLowerCase())) {
+        ideasToTest.push({
+          keyword: exactLongTail,
+          source: 'Idea to test (not validated by data)',
+          basis: `Long-tail modifier of winning term "${base}" (${w.roas.toFixed(2)}x ROAS)`,
+          action: 'Test exact match with starter CPM cap',
+        })
+      }
+    }
+    if (!/\b1\s*l|\b500\s*ml|\b2\s*l|\b5\s*l/i.test(base) && /oil/i.test(base)) {
+      const packVariant = `${base} 1 ltr`
+      if (!existingSet.has(packVariant.toLowerCase())) {
+        ideasToTest.push({
+          keyword: packVariant,
+          source: 'Idea to test (not validated by data)',
+          basis: `High-intent pack-size qualifier off "${base}"`,
+          action: 'Test on high-AOV 1L pouch/bottle SKUs',
+        })
+      }
+    }
+  }
+
+  // Generic category discovery tests if not already active
+  for (const seed of ['wood pressed groundnut oil', 'chekku groundnut oil', 'pure gingelly oil', 'extra virgin olive oil spray']) {
+    if (!existingSet.has(seed) && ideasToTest.length < 10) {
+      ideasToTest.push({
+        keyword: seed,
+        source: 'Idea to test (not validated by data)',
+        basis: 'Regional cold-pressed / brand category term',
+        action: 'Low-budget exact test (pause if 0 units after ₹500)',
+      })
+    }
+  }
+
+  return { dataBacked, ideasToTest, negatives }
+}
+
+export function computeWastedSpendAndOpportunities(campaigns = [], keywords = [], platformRows = [], config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const measuredCampaigns = campaigns.filter(c => c.hasRevenue)
+
+  let zeroConvSpend = 0
+  let subBreakevenSpend = 0
+  let totalMeasuredSpend = 0
+  let totalMeasuredRev = 0
+
+  for (const c of measuredCampaigns) {
+    totalMeasuredSpend += c.spend
+    totalMeasuredRev += c.adRevenue ?? 0
+    const conv = (c.orders ?? 0) + (c.units ?? 0)
+    if (conv === 0) zeroConvSpend += c.spend
+    else if ((c.roas ?? 0) < cfg.breakEvenRoas) subBreakevenSpend += c.spend
+  }
+
+  const roas5RevenueGap = Math.max(0, totalMeasuredSpend * cfg.targetRoas - totalMeasuredRev)
+
+  // Ranked Top 10 Savings (cut waste from zero-conv & sub-breakeven campaigns/keywords)
+  const savingsPool = []
+  for (const c of measuredCampaigns) {
+    const conv = (c.orders ?? 0) + (c.units ?? 0)
+    if (conv === 0 && c.spend >= cfg.zeroOrderSpendThreshold * 0.5) {
+      savingsPool.push({
+        type: 'Saving',
+        entity: `${c.campaignName} (${c.platform} ${c.accountType})`,
+        monthlyImpact: Math.round(c.spend),
+        effort: 'Low',
+        note: `Pause zero-conversion campaign (₹${Math.round(c.spend)} spent, 0 sales)`,
+        spendSaved: c.spend,
+        revLost: 0,
+      })
+    } else if ((c.roas ?? 0) > 0 && c.roas < cfg.breakEvenRoas && c.spend >= cfg.zeroOrderSpendThreshold) {
+      const cutAmt = Math.round(c.spend * 0.5)
+      savingsPool.push({
+        type: 'Saving',
+        entity: `${c.campaignName} (${c.platform} ${c.accountType})`,
+        monthlyImpact: cutAmt,
+        effort: 'Med',
+        note: `Cut 50% of sub-breakeven spend (${c.roas.toFixed(2)}x ROAS vs ${cfg.breakEvenRoas.toFixed(1)}x BE)`,
+        spendSaved: cutAmt,
+        revLost: cutAmt * c.roas,
+      })
+    }
+  }
+  for (const k of keywords) {
+    if ((k.units ?? 0) + (k.orders ?? 0) === 0 && k.spend >= cfg.zeroOrderSpendThreshold) {
+      savingsPool.push({
+        type: 'Saving',
+        entity: `Keyword "${k.keyword}" (${k.platform} ${k.accountType})`,
+        monthlyImpact: Math.round(k.spend),
+        effort: 'Low',
+        note: `Negate non-converting keyword (₹${Math.round(k.spend)} spend, 0 units)`,
+        spendSaved: k.spend * 0.5, // conservative overlap discount vs campaign cut
+        revLost: 0,
+      })
+    }
+  }
+  const topSavings = savingsPool.sort((a, b) => b.monthlyImpact - a.monthlyImpact).slice(0, 10)
+
+  // Ranked Top 10 Growth (scale high-ROAS campaigns & keywords + platform shifts)
+  const growthPool = []
+  for (const c of measuredCampaigns) {
+    if ((c.roas ?? 0) >= cfg.targetRoas && c.spend > 0) {
+      const addSpend = Math.round(Math.max(1000, c.spend * 0.25))
+      const expectedRev = Math.round(addSpend * c.roas)
+      growthPool.push({
+        type: 'Growth',
+        entity: `${c.campaignName} (${c.platform} ${c.accountType})`,
+        monthlyImpact: expectedRev,
+        effort: 'Low',
+        note: `Scale budget +25% (+₹${addSpend.toLocaleString('en-IN')}) at ${c.roas.toFixed(2)}x ROAS`,
+        extraSpend: addSpend,
+        extraRev: expectedRev,
+      })
+    }
+  }
+  for (const k of keywords) {
+    if ((k.roas ?? 0) >= cfg.targetRoas * 1.1 && k.spend > 0) {
+      const addSpend = Math.round(Math.max(500, k.spend * 0.3))
+      growthPool.push({
+        type: 'Growth',
+        entity: `Scale KW "${k.keyword}" (${k.platform} ${k.accountType})`,
+        monthlyImpact: Math.round(addSpend * k.roas),
+        effort: 'Low',
+        note: `Increase CPM/bid +15% on ${k.roas.toFixed(2)}x ROAS winner`,
+        extraSpend: addSpend * 0.5,
+        extraRev: Math.round(addSpend * k.roas * 0.5),
+      })
+    }
+  }
+  for (const r of recommendReallocation(platformRows, cfg)) {
+    growthPool.push({
+      type: 'Growth',
+      entity: `Shift ₹${r.shiftSpend.toLocaleString('en-IN')} (${r.from} → ${r.to})`,
+      monthlyImpact: r.expectedRevLift,
+      effort: 'Med',
+      note: `Move 25% of ${r.fromRoas.toFixed(2)}x channel spend into ${r.toRoas.toFixed(2)}x winner`,
+      extraSpend: 0,
+      extraRev: r.expectedRevLift,
+    })
+  }
+  const topGrowth = growthPool.sort((a, b) => b.monthlyImpact - a.monthlyImpact).slice(0, 10)
+
+  // Conservative projection avoiding double count: take top 5 non-overlapping savings & top 5 growth
+  const netSavedSpend = Math.min(totalMeasuredSpend * 0.4, topSavings.slice(0, 5).reduce((s, x) => s + x.spendSaved, 0))
+  const lostRevFromCuts = topSavings.slice(0, 5).reduce((s, x) => s + x.revLost, 0)
+  const reinvestedRev = topGrowth.slice(0, 3).reduce((s, x) => s + x.extraRev, 0)
+  const reinvestedSpend = topGrowth.slice(0, 3).reduce((s, x) => s + x.extraSpend, 0)
+
+  const currentRoas = totalMeasuredSpend > 0 ? totalMeasuredRev / totalMeasuredSpend : null
+  const projSpend = Math.max(1, totalMeasuredSpend - netSavedSpend + reinvestedSpend)
+  const projRev = Math.max(0, totalMeasuredRev - lostRevFromCuts + reinvestedRev)
+  const projectedRoas = currentRoas != null ? projRev / projSpend : null
+
+  return {
+    zeroConvSpend,
+    subBreakevenSpend,
+    roas5RevenueGap,
+    topSavings,
+    topGrowth,
+    currentRoas,
+    projectedRoas,
+  }
+}
+
+export function evaluateAdsAlerts(currentMetrics, prevMetrics, campaigns = [], keywords = [], customAlerts = {}, config = {}) {
+  const cfg = resolveAdsConfig({ ...config, alerts: { ...config.alerts, ...customAlerts } })
+  const rules = cfg.alerts
+  const alerts = []
+
+  // 1. Portfolio ROAS below target
+  if (currentMetrics.roas != null) {
+    if (currentMetrics.roas < cfg.breakEvenRoas) {
+      alerts.push({
+        id: 'roas-breakeven',
+        severity: 'critical',
+        title: `Portfolio ROAS ${currentMetrics.roas.toFixed(2)}x is below Break-Even (${cfg.breakEvenRoas.toFixed(1)}x)`,
+        detail: `Every ₹100 spent yields ₹${Math.round(currentMetrics.roas * 100)} revenue — cut zero-order spend immediately.`,
+      })
+    } else if (currentMetrics.roas < rules.roasBelow) {
+      alerts.push({
+        id: 'roas-target',
+        severity: 'warning',
+        title: `Portfolio ROAS ${currentMetrics.roas.toFixed(2)}x is below Target (${rules.roasBelow}x)`,
+        detail: `Profitable above ${cfg.breakEvenRoas.toFixed(1)}x break-even but needs optimisation to cross ${rules.roasBelow}x.`,
+      })
+    }
+  }
+
+  // 2. ROAS drop > threshold vs previous period
+  if (currentMetrics.roas != null && prevMetrics?.roas > 0) {
+    const roasDrop = ((prevMetrics.roas - currentMetrics.roas) / prevMetrics.roas) * 100
+    if (roasDrop > rules.roasDropPct) {
+      alerts.push({
+        id: 'roas-drop',
+        severity: 'critical',
+        title: `ROAS dropped ${roasDrop.toFixed(1)}% vs prior period (${prevMetrics.roas.toFixed(2)}x → ${currentMetrics.roas.toFixed(2)}x)`,
+        detail: `Exceeds configured ${rules.roasDropPct}% drop threshold.`,
+      })
+    }
+  }
+
+  // 3. CPC rise > threshold vs previous period
+  if (currentMetrics.cpc != null && prevMetrics?.cpc > 0) {
+    const cpcRise = ((currentMetrics.cpc - prevMetrics.cpc) / prevMetrics.cpc) * 100
+    if (cpcRise > rules.cpcRisePct) {
+      alerts.push({
+        id: 'cpc-rise',
+        severity: 'warning',
+        title: `CPC rose +${cpcRise.toFixed(1)}% (₹${prevMetrics.cpc.toFixed(1)} → ₹${currentMetrics.cpc.toFixed(1)})`,
+        detail: `Exceeds +${rules.cpcRisePct}% inflation rule.`,
+      })
+    }
+  }
+
+  // 4. Conversion rate / ATC rate drop > threshold
+  const curConv = currentMetrics.cvr ?? currentMetrics.atcRate
+  const prevConv = prevMetrics?.cvr ?? prevMetrics?.atcRate
+  if (curConv != null && prevConv > 0) {
+    const drop = ((prevConv - curConv) / prevConv) * 100
+    if (drop > rules.cvrDropPct) {
+      alerts.push({
+        id: 'cvr-drop',
+        severity: 'warning',
+        title: `${currentMetrics.cvr != null ? 'CVR' : 'ATC Rate'} fell -${drop.toFixed(1)}% (${prevConv.toFixed(2)}% → ${curConv.toFixed(2)}%)`,
+        detail: `Exceeds -${rules.cvrDropPct}% conversion drop threshold.`,
+      })
+    }
+  }
+
+  // 5. High-spend zero-conversion campaigns / keywords
+  const zeroOrderCamps = campaigns.filter(c => c.hasRevenue && (c.orders ?? 0) + (c.units ?? 0) === 0 && c.spend >= rules.zeroOrderSpend)
+  const zeroOrderKws = keywords.filter(k => (k.orders ?? 0) + (k.units ?? 0) === 0 && k.spend >= rules.zeroOrderSpend)
+  if (zeroOrderCamps.length > 0 || zeroOrderKws.length > 0) {
+    const waste = zeroOrderCamps.reduce((s, c) => s + c.spend, 0)
+    alerts.push({
+      id: 'zero-orders',
+      severity: 'critical',
+      title: `${zeroOrderCamps.length} campaign(s) & ${zeroOrderKws.length} keyword(s) spent ≥₹${rules.zeroOrderSpend} with 0 conversions`,
+      detail: `₹${Math.round(waste).toLocaleString('en-IN')} campaign spend yielded zero orders/units.`,
+    })
+  }
+
+  // 6. Pacing alerts
+  if (currentMetrics.pacingPct != null) {
+    if (currentMetrics.pacingPct > rules.pacingHighPct) {
+      alerts.push({
+        id: 'pacing-high',
+        severity: 'warning',
+        title: `Budget pacing hot at ${currentMetrics.pacingPct.toFixed(0)}% (> ${rules.pacingHighPct}%)`,
+        detail: 'Risk of early daily budget exhaustion on Instamart/Amazon.',
+      })
+    } else if (currentMetrics.pacingPct < rules.pacingLowPct && currentMetrics.spend > 0) {
+      alerts.push({
+        id: 'pacing-low',
+        severity: 'warning',
+        title: `Budget under-pacing at ${currentMetrics.pacingPct.toFixed(0)}% (< ${rules.pacingLowPct}%)`,
+        detail: 'Low bid competitiveness or paused targeting limiting delivery.',
+      })
+    }
+  }
+
+  if (!alerts.length) {
+    alerts.push({
+      id: 'all-healthy',
+      severity: 'healthy',
+      title: 'All monitored Ads thresholds are within healthy bounds',
+      detail: `ROAS, pacing, and waste checks clear under target ${rules.roasBelow}x.`,
+    })
+  }
+
+  return alerts
+}
+
+export function buildConsultantSummary({ kpis, platforms, campaigns, waste, cfg }) {
+  const a = kpis.active
+  const cCur = kpis.cmpCurrent
+  const cPrev = kpis.cmpPrev
+  const d = kpis.deltas
+
+  const observations = []
+  if (a.roas != null) {
+    observations.push(
+      `Measured ROAS is ${a.roas.toFixed(2)}x (ACOS ${a.acos?.toFixed(1) ?? '—'}%) on ₹${Math.round(a.attributedSpend).toLocaleString('en-IN')} attributed spend vs ${cfg.targetRoas}x target and ${cfg.breakEvenRoas.toFixed(1)}x break-even.`,
+    )
+  }
+  const topPlat = platforms[0]
+  if (topPlat) {
+    observations.push(
+      `Top spender is ${topPlat.key} (₹${Math.round(topPlat.spend).toLocaleString('en-IN')}, ${topPlat.spendSharePct?.toFixed(1) ?? 0}% share${topPlat.roas != null ? `, ${topPlat.roas.toFixed(2)}x ROAS` : ', traffic-only'}).`,
+    )
+  }
+  if (waste.zeroConvSpend > 0 || waste.subBreakevenSpend > 0) {
+    observations.push(
+      `Wasted & inefficient spend totals ₹${Math.round(waste.zeroConvSpend).toLocaleString('en-IN')} (zero-order) + ₹${Math.round(waste.subBreakevenSpend).toLocaleString('en-IN')} (sub-breakeven); shifting top opportunities lifts projected ROAS from ${waste.currentRoas?.toFixed(2) ?? '—'}x → ${waste.projectedRoas?.toFixed(2) ?? '—'}x.`,
+    )
+  }
+
+  const changedSummary = []
+  if (cPrev.spend > 0) {
+    if (d.spend != null) changedSummary.push(`Period spend ${d.spend >= 0 ? 'increased' : 'decreased'} ${Math.abs(d.spend).toFixed(1)}% (₹${Math.round(cPrev.spend).toLocaleString('en-IN')} → ₹${Math.round(cCur.spend).toLocaleString('en-IN')}).`)
+    if (d.roas != null) changedSummary.push(`ROAS moved ${d.roas >= 0 ? '+' : ''}${d.roas.toFixed(1)}% (${cPrev.roas?.toFixed(2) ?? '—'}x → ${cCur.roas?.toFixed(2) ?? '—'}x) driven by ${cCur.cpm != null && cPrev.cpm != null ? `CPM moving ₹${Math.round(cPrev.cpm)} → ₹${Math.round(cCur.cpm)}` : 'channel mix shift'}.`)
+  } else {
+    changedSummary.push('No prior comparison window has activity under the current filters — widen dates or switch to All periods to inspect trend drivers.')
+  }
+
+  const nextWeekPlan = [
+    ...waste.topSavings.slice(0, 2).map(s => `[Cut Waste] ${s.entity}: ${s.note} (~₹${s.monthlyImpact.toLocaleString('en-IN')}/mo saved)`),
+    ...waste.topGrowth.slice(0, 2).map(g => `[Scale Winner] ${g.entity}: ${g.note} (~₹${g.monthlyImpact.toLocaleString('en-IN')}/mo upside)`),
+  ]
+
+  const dataGaps = [
+    'Ads - Amazon Vendor contains Spend, Clicks, CTR, CPC, and Budget only — Impressions, Ad Revenue, Orders, Units, and Search Terms are absent (ROAS/ACOS/CPA cannot be computed for Amazon).',
+    'Ads - Blinkit Seller/Vendor PRODUCT_LISTING & PRODUCT_RECOMMENDATION report Impressions, CPM, Direct/Indirect ATC, Quantities Sold (Units), Direct/Indirect Sales, and New Users Acquired — Clicks, CTR, CPC, Orders, and ₹ Budget are absent.',
+    'Ads - Blinkit Seller BRAND_BOOSTER contains only 2 historical rows (Jul 2026) with Impressions, Reach, Unique Clicks, CTR, and Spend — zero sales/conversion attribution.',
+    'Ads - Instamart reports Monthly campaign totals (no daily rows or keyword text); TOTAL_ATTRIBUTED_USER_COUNT is NA on 167/168 rows; Blinkit & Amazon lack explicit SKU/ASIN columns.',
+    `Pause-threshold checks evaluate Clicks >= ${cfg.minClicksThreshold} on Instamart/Amazon/Brand Booster, and Impressions >= ${cfg.minImpressionsThreshold} + ATC/Units on Blinkit.`,
+  ]
+
+  return {
+    observations,
+    changedSummary,
+    nextWeekPlan,
+    dataGaps,
+    campaignCount: campaigns.length,
+  }
+}

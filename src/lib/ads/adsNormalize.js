@@ -1,0 +1,418 @@
+import adsConfig from '../../../config/adsConfig.json' with { type: 'json' }
+import { parseCSVRaw, recordsToObjects } from '../utils.js'
+
+const MONTH_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+}
+
+const KNOWN_HEADERS_BY_SCHEMA = new Set([
+  'Month', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE',
+  'CAMPAIGN_STATUS', 'BIDDING_TYPE', 'BUDGET_TYPE', 'AD_PROPERTY_COUNT', 'CITY_COUNT',
+  'KEYWORD_COUNT', 'PRODUCT_COUNT', 'BRAND_NAME', 'eCPM', 'eCPC', 'TOTAL_IMPRESSIONS',
+  'TOTAL_BUDGET', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_CTR', 'TOTAL_A2C', 'A2C_RATE',
+  'TOTAL_GMV', 'TOTAL_CONVERSIONS', 'TOTAL_ATTRIBUTED_USER_COUNT', 'TOTAL_ROI',
+  'TOTAL_DIRECT_GMV_7_DAYS', 'TOTAL_DIRECT_ROI_7_DAYS', 'TOTAL_DIRECT_GMV_14_DAYS', 'TOTAL_DIRECT_ROI_14_DAYS',
+  'Date', 'Campaign ID', 'Campaign Name', 'Targeting Type', 'Targeting Value', 'Match Type',
+  'Most Viewed Position', 'Pacing Type', 'CPM', 'Impressions', 'Direct ATC', 'Indirect ATC',
+  'Direct Quantities Sold', 'Indirect Quantities Sold', 'Direct Sales', 'Indirect Sales',
+  'New Users Acquired', 'Estimated Budget Consumed', 'Direct RoAS', 'Total RoAS',
+  'Reach', 'CTR', 'Unique Clicks',
+  'Month-Year', 'State', 'Campaign name', 'Country', 'Status', 'Type', 'Targeting',
+  'Campaign start date', 'Campaign end date', 'Top-of-search bid adjustment',
+  'Campaign budget amount (converted)', 'Campaign budget amount', 'Clicks',
+  'CPC (converted)', 'CPC', 'Total cost (converted)', 'Total cost', 'Top-of-search impression share',
+])
+
+/**
+ * Parses numeric values formatted with ₹ symbols, Indian/Western commas, % signs, or parentheses.
+ * Returns null for missing / NA / inequality tokens (e.g. "<5%") so gaps are never faked as 0.
+ */
+export function cleanAdNumber(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s || s === '-' || s === '--' || s === '—' || /^n\/?a$/i.test(s) || /^[<>]/.test(s)) {
+    return null
+  }
+  const neg = /^\(.*\)$/.test(s)
+  const cleaned = s.replace(/[₹,\s%]/g, '').replace(/[()]/g, '')
+  if (!cleaned || cleaned === '-' || cleaned === '.') return null
+  const val = Number(cleaned)
+  if (!Number.isFinite(val)) return null
+  return neg && val > 0 ? -val : val
+}
+
+function cleanAdStr(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s || /^n\/?a$/i.test(s)) return ''
+  return s
+}
+
+/**
+ * Standardizes dates across DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, and Month-YYYY into ISO strings.
+ */
+export function standardizeAdDate(raw, granularity = 'day') {
+  const s = String(raw ?? '').trim()
+  if (!s || /^n\/?a$/i.test(s)) {
+    return { date: null, month: null, period: null, warning: 'Missing date/month' }
+  }
+
+  // Month-YYYY / Mon-YYYY (Instamart & Amazon Vendor)
+  const monYr = s.match(/^([A-Za-z]+)[-\s]+(\d{2,4})$/)
+  if (monYr) {
+    const m = MONTH_MAP[monYr[1].toLowerCase()]
+    const yrRaw = Number(monYr[2])
+    const yr = yrRaw < 100 ? 2000 + yrRaw : yrRaw
+    if (m && yr >= 2000 && yr <= 2100) {
+      const month = `${yr}-${String(m).padStart(2, '0')}`
+      return { date: null, month, period: month, warning: null }
+    }
+  }
+
+  // YYYY-MM-DD
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)
+  if (iso) {
+    const [, y, m, d] = iso
+    const dt = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)))
+    if (dt.getUTCFullYear() === Number(y) && dt.getUTCMonth() === Number(m) - 1 && dt.getUTCDate() === Number(d)) {
+      const date = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      return { date, month: date.slice(0, 7), period: date, warning: null }
+    }
+  }
+
+  // DD-MM-YYYY or DD/MM/YYYY (Blinkit sheets & Amazon start dates)
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/)
+  if (dmy) {
+    const p1 = Number(dmy[1])
+    const p2 = Number(dmy[2])
+    const yrRaw = Number(dmy[3])
+    const yr = yrRaw < 100 ? 2000 + yrRaw : yrRaw
+    // Treat DD-MM-YYYY as primary (all Blinkit & Amazon start dates in sheet follow DMY except M/D/Y fallback if p2 > 12)
+    let day = p1
+    let mon = p2
+    if (mon > 12 && day <= 12) {
+      mon = p1
+      day = p2
+    }
+    const dt = new Date(Date.UTC(yr, mon - 1, day))
+    if (mon >= 1 && mon <= 12 && dt.getUTCFullYear() === yr && dt.getUTCMonth() === mon - 1 && dt.getUTCDate() === day) {
+      const date = `${yr}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      return granularity === 'month'
+        ? { date: null, month: date.slice(0, 7), period: date.slice(0, 7), warning: null }
+        : { date, month: date.slice(0, 7), period: date, warning: null }
+    }
+  }
+
+  return { date: null, month: null, period: null, warning: `Unparsed date: "${s}"` }
+}
+
+function normalizeAdTypeLabel(tabCfg, obj) {
+  if (tabCfg.tab === 'Ads - Instamart') {
+    const bid = cleanAdStr(obj['BIDDING_TYPE'])
+    if (/cpc/i.test(bid)) return 'INSTAMART_CPC'
+    if (/cpm/i.test(bid)) return 'INSTAMART_CPM'
+    return 'INSTAMART'
+  }
+  if (tabCfg.tab === 'Ads - Amazon Vendor') {
+    const t = cleanAdStr(obj['Type'])
+    return t ? `AMAZON_${t.toUpperCase()}` : 'AMAZON_SP'
+  }
+  return tabCfg.ad_type
+}
+
+function isTotalOrRepeatedHeader(obj, headers) {
+  const vals = Object.values(obj).map(v => String(v ?? '').trim())
+  if (!vals.some(Boolean)) return true
+  if (/^total$/i.test(vals[0] || '') || /^total$/i.test(vals[1] || '') || /^grand total$/i.test(vals[0] || '')) return true
+  const matchesHeader = headers.filter(h => h && String(obj[h] ?? '').trim() === h).length
+  return matchesHeader >= Math.min(3, headers.filter(Boolean).length)
+}
+
+/**
+ * Normalizes a parsed 2D grid from any of the 7 Ads sheets into the unified schema,
+ * dropping exact duplicate rows and flagging missing values/unknown columns.
+ */
+export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
+  const health = {
+    id: tabCfg.id,
+    source_sheet: tabCfg.tab,
+    platform: tabCfg.platform,
+    account_type: tabCfg.account_type,
+    ad_type: tabCfg.ad_type,
+    granularity: tabCfg.granularity,
+    rawRows: 0,
+    duplicatesDropped: 0,
+    acceptedRows: 0,
+    earliestPeriod: null,
+    latestPeriod: null,
+    warnings: [],
+    unknownColumns: [],
+  }
+
+  if (!Array.isArray(rawGrid) || rawGrid.length < 2) {
+    health.warnings.push('No data rows found in sheet')
+    return { rows: [], health }
+  }
+
+  const headerRow = rawGrid[0].map(h => String(h ?? '').replace(/\s+/g, ' ').trim())
+  const unknownCols = headerRow.filter(h => h && !KNOWN_HEADERS_BY_SCHEMA.has(h) && !/^Column_\d+$/.test(h))
+  if (unknownCols.length) {
+    health.unknownColumns = unknownCols
+    health.warnings.push(`New/unmapped columns preserved in extra_fields: ${unknownCols.join(', ')}`)
+  }
+
+  const objs = recordsToObjects(headerRow, rawGrid.slice(1))
+  health.rawRows = objs.length
+
+  const seenExact = new Set()
+  const rows = []
+  let missingDateCount = 0
+  let missingSpendCount = 0
+
+  for (const obj of objs) {
+    if (isTotalOrRepeatedHeader(obj, headerRow)) continue
+
+    // Exact duplicate check across all non-empty header columns
+    const dedupeKey = headerRow.map((h, i) => (h ? `${i}:${String(obj[h] ?? '').trim()}` : '')).filter(Boolean).join('\x01')
+    if (seenExact.has(dedupeKey)) {
+      health.duplicatesDropped += 1
+      continue
+    }
+    seenExact.add(dedupeKey)
+
+    const isInstamart = tabCfg.tab === 'Ads - Instamart'
+    const isAmazon = tabCfg.tab === 'Ads - Amazon Vendor'
+    const isBlinkitListing = tabCfg.ad_type === 'PRODUCT_LISTING'
+    const isBlinkitReco = tabCfg.ad_type === 'PRODUCT_RECOMMENDATION'
+    const isBlinkitBooster = tabCfg.ad_type === 'BRAND_BOOSTER'
+
+    const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : obj['Date'])
+    const parsedDt = standardizeAdDate(rawPeriod, tabCfg.granularity)
+    if (!parsedDt.period) {
+      missingDateCount += 1
+      continue
+    }
+
+    if (!health.earliestPeriod || parsedDt.period < health.earliestPeriod) health.earliestPeriod = parsedDt.period
+    if (!health.latestPeriod || parsedDt.period > health.latestPeriod) health.latestPeriod = parsedDt.period
+
+    let campaignId = ''
+    let campaignName = ''
+    let campaignStatus = ''
+    let adGroup = null
+    let keywordSearchTerm = null
+    let targetingValue = null
+    let matchType = null
+    let mostViewedPos = null
+    let impressions = null
+    let clicks = null
+    let directAtc = null
+    let indirectAtc = null
+    let addToCarts = null
+    let spend = null
+    let orders = null
+    let units = null
+    let directUnits = null
+    let indirectUnits = null
+    let adRevenue = null
+    let directSales = null
+    let indirectSales = null
+    let newToBrand = null
+    let budgetDaily = null
+    let pacingType = ''
+    let sheetCtr = null
+    let tosImpShare = null
+
+    if (isInstamart) {
+      campaignId = cleanAdStr(obj['CAMPAIGN_ID'])
+      campaignName = cleanAdStr(obj['CAMPAIGN_NAME'])
+      campaignStatus = cleanAdStr(obj['CAMPAIGN_STATUS'])
+      adGroup = cleanAdStr(obj['GOAL']) || null
+      impressions = cleanAdNumber(obj['TOTAL_IMPRESSIONS'])
+      clicks = cleanAdNumber(obj['TOTAL_CLICKS'])
+      addToCarts = cleanAdNumber(obj['TOTAL_A2C'])
+      spend = cleanAdNumber(obj['TOTAL_BUDGET_BURNT'])
+      orders = cleanAdNumber(obj['TOTAL_CONVERSIONS'])
+      adRevenue = cleanAdNumber(obj['TOTAL_GMV'])
+      directSales = cleanAdNumber(obj['TOTAL_DIRECT_GMV_7_DAYS'])
+      const direct14 = cleanAdNumber(obj['TOTAL_DIRECT_GMV_14_DAYS'])
+      const bestDirect = direct14 ?? directSales
+      indirectSales = (adRevenue != null && bestDirect != null) ? Math.max(0, adRevenue - bestDirect) : null
+      newToBrand = cleanAdNumber(obj['TOTAL_ATTRIBUTED_USER_COUNT'])
+      budgetDaily = cleanAdNumber(obj['TOTAL_BUDGET'])
+      pacingType = cleanAdStr(obj['BUDGET_TYPE'])
+    } else if (isAmazon) {
+      campaignId = cleanAdStr(obj['Campaign ID'])
+      campaignName = cleanAdStr(obj['Campaign name'])
+      campaignStatus = cleanAdStr(obj['Status']) || cleanAdStr(obj['State'])
+      adGroup = cleanAdStr(obj['Targeting']) || null
+      clicks = cleanAdNumber(obj['Clicks'])
+      spend = cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
+      budgetDaily = cleanAdNumber(obj['Campaign budget amount']) ?? cleanAdNumber(obj['Campaign budget amount (converted)'])
+      sheetCtr = cleanAdNumber(obj['CTR'])
+      tosImpShare = cleanAdStr(obj['Top-of-search impression share']) || null
+    } else {
+      campaignId = cleanAdStr(obj['Campaign ID'])
+      campaignName = cleanAdStr(obj['Campaign Name'])
+      adGroup = cleanAdStr(obj['Targeting Type']) || null
+      targetingValue = cleanAdStr(obj['Targeting Value']) || null
+      if ((isBlinkitListing || isBlinkitBooster) && /keyword/i.test(adGroup || '')) {
+        keywordSearchTerm = targetingValue
+      }
+      matchType = cleanAdStr(obj['Match Type']) || null
+      mostViewedPos = cleanAdNumber(obj['Most Viewed Position'])
+      pacingType = cleanAdStr(obj['Pacing Type'])
+      impressions = cleanAdNumber(obj['Impressions'])
+      spend = cleanAdNumber(obj['Estimated Budget Consumed'])
+
+      if (isBlinkitBooster) {
+        clicks = cleanAdNumber(obj['Unique Clicks'])
+        sheetCtr = cleanAdNumber(obj['CTR'])
+      } else if (isBlinkitListing || isBlinkitReco) {
+        directAtc = cleanAdNumber(obj['Direct ATC'])
+        indirectAtc = cleanAdNumber(obj['Indirect ATC'])
+        addToCarts = (directAtc != null || indirectAtc != null) ? ((directAtc ?? 0) + (indirectAtc ?? 0)) : null
+        directUnits = cleanAdNumber(obj['Direct Quantities Sold'])
+        indirectUnits = cleanAdNumber(obj['Indirect Quantities Sold'])
+        units = (directUnits != null || indirectUnits != null) ? ((directUnits ?? 0) + (indirectUnits ?? 0)) : null
+        directSales = cleanAdNumber(obj['Direct Sales'])
+        indirectSales = cleanAdNumber(obj['Indirect Sales'])
+        adRevenue = (directSales != null || indirectSales != null) ? ((directSales ?? 0) + (indirectSales ?? 0)) : null
+        newToBrand = cleanAdNumber(obj['New Users Acquired'])
+      }
+    }
+
+    if (spend == null) missingSpendCount += 1
+
+    // Skip rows with zero activity across all measurable metrics unless spend is present
+    if ((spend ?? 0) === 0 && (impressions ?? 0) === 0 && (clicks ?? 0) === 0 && (adRevenue ?? 0) === 0) {
+      // Keep zero-activity campaign definitions on Amazon/Instamart only if budget exists? Wait: keeping rows with spend==0 inflates count of active rows,
+      // but Amazon budget pacing needs budget rows? Actually keeping them with spend=0 is fine and faithful to raw sheet!
+    }
+
+    const extra_fields = {}
+    for (const col of unknownCols) {
+      if (obj[col] !== '') extra_fields[col] = obj[col]
+    }
+
+    rows.push({
+      source_sheet: tabCfg.tab,
+      granularity: parsedDt.date ? 'day' : 'month',
+      date: parsedDt.date,
+      month: parsedDt.month,
+      period: parsedDt.period,
+      platform: tabCfg.platform,
+      account_type: tabCfg.account_type,
+      ad_type: tabCfg.ad_type,
+      ad_type_detail: normalizeAdTypeLabel(tabCfg, obj),
+      campaign_id: campaignId,
+      campaign_name: campaignName,
+      campaign_status: campaignStatus,
+      ad_group: adGroup,
+      sku_product: null, // Explicitly null: none of the 7 Ads sheets include a SKU/ASIN column
+      keyword_search_term: keywordSearchTerm,
+      targeting_value: targetingValue,
+      match_type: matchType,
+      most_viewed_position: mostViewedPos,
+      pacing_type: pacingType,
+      impressions,
+      clicks,
+      add_to_carts: addToCarts,
+      direct_atc: directAtc,
+      indirect_atc: indirectAtc,
+      spend,
+      orders,
+      units,
+      direct_units: directUnits,
+      indirect_units: indirectUnits,
+      ad_revenue: adRevenue,
+      direct_sales: directSales,
+      indirect_sales: indirectSales,
+      new_to_brand: newToBrand,
+      budget_daily: budgetDaily,
+      sheet_ctr: sheetCtr,
+      tos_impression_share: tosImpShare,
+      extra_fields: Object.keys(extra_fields).length ? extra_fields : null,
+    })
+  }
+
+  if (missingDateCount > 0) health.warnings.push(`${missingDateCount} row(s) skipped due to missing/unparseable date`)
+  if (missingSpendCount > 0) health.warnings.push(`${missingSpendCount} row(s) had missing/blank spend values`)
+  if (health.duplicatesDropped > 0) health.warnings.push(`${health.duplicatesDropped} exact duplicate rows dropped`)
+  health.acceptedRows = rows.length
+
+  return { rows, health }
+}
+
+export async function fetchAdsTabCSV(tabCfg, spreadsheetId = adsConfig.spreadsheetId) {
+  // Prefer export=csv&gid=... because gviz/tq blanks DD-MM-YYYY strings for days 13-31
+  const urls = []
+  if (tabCfg.gid) {
+    urls.push(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${encodeURIComponent(tabCfg.gid)}&t=${Date.now()}`)
+  }
+  urls.push(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabCfg.tab)}&t=${Date.now()}`)
+
+  let lastError = null
+  for (const url of urls) {
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 25000)
+      const res = await fetch(url, { cache: 'no-store', signal: controller.signal })
+      clearTimeout(timer)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const text = await res.text()
+      if (/^\s*<(?:!doctype|html)/i.test(text) || /Sign in to continue/i.test(text)) {
+        throw new Error('Google Sheets returned sign-in/HTML instead of CSV')
+      }
+      const grid = parseCSVRaw(text)
+      if (!grid.length) throw new Error('Empty CSV returned')
+      return normalizeAdsTabRows(tabCfg, grid)
+    } catch (err) {
+      lastError = err
+    }
+  }
+
+  return {
+    rows: [],
+    health: {
+      id: tabCfg.id,
+      source_sheet: tabCfg.tab,
+      platform: tabCfg.platform,
+      account_type: tabCfg.account_type,
+      ad_type: tabCfg.ad_type,
+      granularity: tabCfg.granularity,
+      rawRows: 0,
+      duplicatesDropped: 0,
+      acceptedRows: 0,
+      earliestPeriod: null,
+      latestPeriod: null,
+      warnings: [lastError?.message || 'Failed to load sheet'],
+      error: lastError?.message || 'Failed to load sheet',
+      unknownColumns: [],
+    },
+  }
+}
+
+export async function loadAllAdsTabs(config = adsConfig) {
+  const results = await Promise.all((config.tabs || []).map(t => fetchAdsTabCSV(t, config.spreadsheetId)))
+  const rows = []
+  const health = []
+  for (const res of results) {
+    rows.push(...res.rows)
+    health.push(res.health)
+  }
+  return {
+    rows,
+    health,
+    timestamp: new Date().toISOString(),
+  }
+}

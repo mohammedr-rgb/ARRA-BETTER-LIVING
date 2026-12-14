@@ -48,6 +48,7 @@ const PerformanceTab = lazyWithRetry(() => import('./tabs/PerformanceTab'))
 const SettingsTab = lazyWithRetry(() => import('./tabs/SettingsTab'))
 const SalesTab = lazyWithRetry(() => import('./tabs/SalesTab'))
 const PricingTab = lazyWithRetry(() => import('./tabs/PricingTab'))
+const AdsTab = lazyWithRetry(() => import('./tabs/AdsTab'))
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyTPATdTTq6ZOUHDyG37foHyVZgTfIfCBxjTSxs3vbbECkeAHUTTUrrOttSpKKCOVqMjA/exec'
 const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/export?format=csv&gid=1664329820'
@@ -520,6 +521,7 @@ function DashboardInner({ authUser, onLogout }) {
 
           <div className="sidebar-nav-group-label">Online Sales Channels</div>
           {navItem('sales', '📊', 'Q-Commerce Sales')}
+          {navItem('ads', '📣', 'Ads')}
           {navItem('pricing', '🏷️', 'Pricing & MRP')}
           {navItem('jiomart', '📱', 'Jio Mart')}
           {navItem('stock', '🗃️', 'Channel Stock')}
@@ -630,6 +632,9 @@ function DashboardInner({ authUser, onLogout }) {
                 </ErrorBoundary>
                 <ErrorBoundary key="pricing">
                   {tab === 'pricing' && <PricingTab data={filteredData} allData={data} globalPlatform={globalPlatform} onRefresh={() => { loadData(true); salesFeed?.refresh?.() }} isRefreshing={isRefreshing} />}
+                </ErrorBoundary>
+                <ErrorBoundary key="ads">
+                  {tab === 'ads' && <AdsTab globalPlatform={globalPlatform} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="jiomart">
                   {tab === 'jiomart' && <JioMartTab />}
