@@ -30,6 +30,22 @@ import {
   evaluateAdsAlerts,
 } from '../lib/ads/adsInsights'
 import { StatCard, ChartEmpty, ProfileSection } from '../components/ui'
+import AdsPlatformBudgetView from '../components/ads/AdsPlatformBudgetView'
+import { AdsCampaignsView, AdsAdTypesView } from '../components/ads/AdsCampaignAdTypeViews'
+import {
+  AdsKeywordsView,
+  AdsWastedSpendView,
+  AdsAlertsView,
+  AdsConsultantView,
+} from '../components/ads/AdsKeywordsWasteAlertsViews'
+import {
+  controlStyle,
+  cardStyle,
+  formatINR,
+  formatNum,
+  formatDeltaText,
+  roasTone,
+} from '../components/ads/adsUiUtils'
 
 const SUB_VIEWS = [
   { id: 'overview', label: '1. Overview' },
@@ -42,41 +58,10 @@ const SUB_VIEWS = [
   { id: 'consultant', label: '9. Consultant' },
 ]
 
-const controlStyle = {
-  background: '#0f172a',
-  border: '1px solid #334155',
-  borderRadius: 8,
-  padding: '7px 10px',
-  color: '#f1f5f9',
-  fontSize: 12,
-}
-
-export function formatINR(val, { compact = false } = {}) {
-  if (val == null || !Number.isFinite(val)) return '—'
-  const abs = Math.abs(val)
-  const sign = val < 0 ? '-' : ''
-  if (compact) {
-    if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`
-    if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`
-  }
-  return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`
-}
-
-function formatNum(val, decimals = 0) {
-  if (val == null || !Number.isFinite(val)) return '—'
-  if (decimals > 0) return Number(val).toFixed(decimals)
-  return Math.round(val).toLocaleString('en-IN')
-}
-
-function formatDeltaText(deltaPct, label = 'vs prev', invertGood = false) {
-  if (deltaPct == null || !Number.isFinite(deltaPct)) return `${label}: No prior data`
-  const sign = deltaPct > 0 ? '+' : ''
-  const good = invertGood ? deltaPct <= 0 : deltaPct >= 0
-  return `${good ? '▲' : '▼'} ${sign}${deltaPct.toFixed(1)}% ${label}`
-}
-
 export default function AdsTab({ globalPlatform = 'All' }) {
-  const cfg = useMemo(() => resolveAdsConfig(adsConfig), [])
+  const [alertRules, setAlertRules] = useState(() => ({ ...adsConfig.alerts }))
+  const cfg = useMemo(() => resolveAdsConfig({ ...adsConfig, alerts: alertRules }), [alertRules])
+
   const [rawRows, setRawRows] = useState([])
   const [health, setHealth] = useState([])
   const [isLoading, setIsLoading] = useState(true)
@@ -85,7 +70,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
 
   // Sub-view + Global filters
   const [activeView, setActiveView] = useState('overview')
-  const [accountType, setAccountType] = useState(cfg.defaultAccountType || 'Seller')
+  const [accountType, setAccountType] = useState(adsConfig.defaultAccountType || 'All')
   const [selectedPlatform, setSelectedPlatform] = useState('All')
   const [selectedAdType, setSelectedAdType] = useState('All')
   const [selectedCampaign, setSelectedCampaign] = useState('All')
@@ -100,8 +85,8 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     } else if (globalPlatform.toLowerCase().includes('swiggy')) {
       setSelectedPlatform('Swiggy Instamart')
     } else if (globalPlatform.toLowerCase().includes('amazon')) {
-      setSelectedPlatform('Amazon')
-      setAccountType('Vendor')
+      setSelectedPlatform('Amazon Vendor')
+      setAccountType('All')
     } else if (globalPlatform.toLowerCase().includes('blinkit')) {
       setSelectedPlatform('Blinkit')
     }
@@ -130,20 +115,22 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     syncSheets()
   }, [syncSheets])
 
-  // Dimension dropdown options scoped to selected Account Type
   const accountScopedRows = useMemo(
     () => (accountType === 'All' ? rawRows : rawRows.filter(r => r.account_type === accountType)),
     [rawRows, accountType],
   )
 
-  const platformOptions = useMemo(
-    () => ['All', ...[...new Set(accountScopedRows.map(r => r.platform))].sort()],
-    [accountScopedRows],
-  )
+  const platformOptions = useMemo(() => {
+    const channels = [...new Set(accountScopedRows.map(r => r.channel_label || r.platform).filter(Boolean))].sort()
+    const hasBothBlinkit = channels.includes('Blinkit Seller') && channels.includes('Blinkit Vendor')
+    return hasBothBlinkit ? ['All', 'Blinkit', ...channels] : ['All', ...channels]
+  }, [accountScopedRows])
+
   const adTypeOptions = useMemo(
     () => ['All', ...[...new Set(accountScopedRows.map(r => r.ad_type_detail))].sort()],
     [accountScopedRows],
   )
+
   const campaignOptions = useMemo(
     () => ['All', ...[...new Set(accountScopedRows.map(r => r.campaign_name).filter(Boolean))].sort()],
     [accountScopedRows],
@@ -162,7 +149,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const kpis = useMemo(() => computeComparisonKPIs(rawRows, filters), [rawRows, filters])
 
   const activePlatforms = useMemo(() => buildPlatformBreakdown(kpis.activeRows), [kpis.activeRows])
-  const _activeAdTypes = useMemo(() => buildAdTypeBreakdown(kpis.activeRows), [kpis.activeRows])
+  const activeAdTypes = useMemo(() => buildAdTypeBreakdown(kpis.activeRows), [kpis.activeRows])
   const activeCampaigns = useMemo(
     () => buildCampaignBreakdown(kpis.activeRows).map(c => ({ ...c, ...classifyCampaign(c, cfg) })),
     [kpis.activeRows, cfg],
@@ -171,11 +158,10 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     () => buildKeywordBreakdown(kpis.activeRows).map(k => ({ ...k, ...classifyKeyword(k, cfg) })),
     [kpis.activeRows, cfg],
   )
-  void _activeAdTypes
 
   const alerts = useMemo(
-    () => evaluateAdsAlerts(kpis.cmpCurrent, kpis.cmpPrev, activeCampaigns, activeKeywords, {}, cfg),
-    [kpis.cmpCurrent, kpis.cmpPrev, activeCampaigns, activeKeywords, cfg],
+    () => evaluateAdsAlerts(kpis.cmpCurrent, kpis.cmpPrev, activeCampaigns, activeKeywords, alertRules, cfg),
+    [kpis.cmpCurrent, kpis.cmpPrev, activeCampaigns, activeKeywords, alertRules, cfg],
   )
 
   const trendData = useMemo(
@@ -189,23 +175,17 @@ export default function AdsTab({ globalPlatform = 'All' }) {
       setDateTo('')
       return
     }
-    const maxIso = rawRows.reduce((m, r) => (r.date && r.date > m ? r.date : m), '')
+    const maxIso = rawRows.reduce((mx, r) => (r.date && r.date > mx ? r.date : mx), '')
     if (!maxIso) return
-    const [y, m, d] = maxIso.split('-').map(Number)
-    const start = new Date(Date.UTC(y, m - 1, d - (days - 1))).toISOString().slice(0, 10)
+    const [y, mn, dy] = maxIso.split('-').map(Number)
+    const start = new Date(Date.UTC(y, mn - 1, dy - (days - 1))).toISOString().slice(0, 10)
     setDateFrom(start)
     setDateTo(maxIso)
   }
 
   const m = kpis.active
   const d = kpis.deltas
-  const roasColor = m.roas == null
-    ? '#94a3b8'
-    : m.roas >= cfg.targetRoas
-      ? '#4ade80'
-      : m.roas >= cfg.breakEvenRoas
-        ? '#facc15'
-        : '#f87171'
+  const roasColor = roasTone(m.roas, cfg).color
 
   const criticalAlerts = alerts.filter(a => a.severity === 'critical')
   const warningAlerts = alerts.filter(a => a.severity === 'warning')
@@ -218,8 +198,8 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <ProfileSection />
 
-      {/* HEADER + SELLER/VENDOR SWITCH + GLOBAL FILTERS */}
-      <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
+      {/* HEADER + ATTRIBUTION SWITCH + GLOBAL FILTERS */}
+      <div style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -242,32 +222,35 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {/* Seller / Vendor / All Attribution Switch */}
             <div style={{ display: 'inline-flex', background: '#0f172a', borderRadius: 8, border: '1px solid #334155', padding: 3 }}>
-              {['Seller', 'Vendor', 'All'].map(opt => {
-                const active = accountType === opt
+              {[
+                { id: 'All', label: 'All Channels' },
+                { id: 'Seller', label: 'Seller (Instamart + Blinkit)' },
+                { id: 'Vendor', label: 'Vendor (Amazon + Blinkit)' },
+              ].map(opt => {
+                const active = accountType === opt.id
                 return (
                   <button
-                    key={opt}
+                    key={opt.id}
                     type="button"
                     onClick={() => {
-                      setAccountType(opt)
+                      setAccountType(opt.id)
                       setSelectedPlatform('All')
                       setSelectedAdType('All')
                       setSelectedCampaign('All')
                     }}
                     style={{
-                      padding: '5px 12px',
+                      padding: '5px 11px',
                       borderRadius: 6,
                       border: 'none',
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 700,
                       cursor: 'pointer',
                       background: active ? '#3b82f6' : 'transparent',
                       color: active ? '#fff' : '#94a3b8',
                     }}
                   >
-                    {opt === 'All' ? 'All Accounts' : `${opt} Side`}
+                    {opt.label}
                   </button>
                 )
               })}
@@ -286,8 +269,8 @@ export default function AdsTab({ globalPlatform = 'All' }) {
 
         {/* ATTRIBUTION NOTICE */}
         <div style={{ marginTop: 10, padding: '7px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
-          <strong>Attribution Note:</strong> Viewing <strong>{accountType === 'All' ? 'Seller + Vendor Combined' : `${accountType} Only`}</strong>.
-          Seller &amp; Vendor accounts are separated by default because attribution windows &amp; columns differ (Instamart reports Monthly 7d/14d Orders &amp; GMV; Blinkit reports Daily ATC, Quantities Sold &amp; Direct/Indirect Sales without Clicks; Amazon Vendor reports Monthly Spend &amp; Clicks without Revenue).
+          <strong>Attribution Note ({accountType}):</strong>
+          {' '}<strong>Swiggy Instamart</strong> reports Monthly 7d/14d Orders &amp; GMV · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold (no Clicks/Orders) · <strong>Amazon Vendor</strong> reports Monthly Spend, Clicks &amp; Budgets only (no attributed Ad Revenue — ROAS is calculated over revenue-reporting spend).
         </div>
 
         {loadError && (
@@ -306,7 +289,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             style={{ ...controlStyle, flex: 1, minWidth: 190 }}
           />
           <select aria-label="Ads platform filter" value={selectedPlatform} onChange={e => setSelectedPlatform(e.target.value)} style={controlStyle}>
-            {platformOptions.map(p => <option key={p} value={p}>{p === 'All' ? 'All Platforms' : p}</option>)}
+            {platformOptions.map(p => <option key={p} value={p}>{p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'All Blinkit (Seller + Vendor)' : p}</option>)}
           </select>
           <select aria-label="Ads type filter" value={selectedAdType} onChange={e => setSelectedAdType(e.target.value)} style={controlStyle}>
             {adTypeOptions.map(t => <option key={t} value={t}>{t === 'All' ? 'All Ad Types' : t}</option>)}
@@ -363,41 +346,45 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           <div style={{ fontSize: 12, color: '#f1f5f9' }}>
             <strong style={{ color: bannerColor }}>
               {criticalAlerts.length > 0
-                ? `🚨 ${criticalAlerts.length} Critical Alert(s)`
+                ? `🚨 ${criticalAlerts.length} Critical`
                 : warningAlerts.length > 0
-                  ? `⚠️ ${warningAlerts.length} Warning Alert(s)`
-                  : '✅ All Monitored Rules Healthy'}
+                  ? `⚠️ ${warningAlerts.length} Warning`
+                  : '✅ Healthy'}
             </strong>
             {' — '}
             <span style={{ color: '#cbd5e1' }}>{alerts[0]?.title}</span>
           </div>
-          <span style={{ fontSize: 11, color: '#94a3b8' }}>
-            Comparison period: {kpis.window.curStart || '—'} → {kpis.window.curEnd || '—'} vs {kpis.window.prevStart || '—'} → {kpis.window.prevEnd || '—'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+              Comparison: {kpis.window.curStart || '—'} → {kpis.window.curEnd || '—'}
+            </span>
+            <button type="button" onClick={() => setActiveView('alerts')} style={{ background: 'transparent', border: '1px solid #334155', color: '#38bdf8', borderRadius: 6, padding: '3px 9px', fontSize: 11, cursor: 'pointer' }}>
+              View Alerts ({alerts.length}) →
+            </button>
+          </div>
         </div>
       )}
 
-      {/* VIEW 1: OVERVIEW */}
-      {activeView === 'overview' && (
+      {isLoading ? (
+        <div style={{ ...cardStyle, padding: 36, textAlign: 'center', color: '#94a3b8' }}>
+          Loading &amp; normalizing all 7 Google Sheet Ads tabs…
+        </div>
+      ) : kpis.activeRows.length === 0 ? (
+        <div style={{ ...cardStyle, padding: 36, textAlign: 'center', color: '#94a3b8' }}>
+          No Ads records match your current filters. Click <strong>All</strong> in the date range or switch channels.
+        </div>
+      ) : (
         <>
-          {isLoading ? (
-            <div style={{ background: '#1e293b', borderRadius: 12, padding: 36, textAlign: 'center', color: '#94a3b8', border: '1px solid #334155' }}>
-              Loading &amp; normalizing all 7 Google Sheet Ads tabs…
-            </div>
-          ) : kpis.activeRows.length === 0 ? (
-            <div style={{ background: '#1e293b', borderRadius: 12, padding: 36, textAlign: 'center', color: '#94a3b8', border: '1px solid #334155' }}>
-              No Ads records match your current filters. Clear date range or switch to <strong>All Accounts</strong>.
-            </div>
-          ) : (
+          {/* VIEW 1: OVERVIEW */}
+          {activeView === 'overview' && (
             <>
-              {/* 9 OVERVIEW KPI CARDS */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
                 <StatCard
                   label="Total Ad Spend"
                   icon="💸"
                   color="#3b82f6"
                   value={formatINR(m.spend, { compact: true })}
-                  change={formatDeltaText(d.spend, 'vs prior period', true)}
+                  change={`Rev-tracked: ${formatINR(m.attributedSpend, { compact: true })} · ${formatDeltaText(d.spend, 'prev', true)}`}
                 />
                 <StatCard
                   label="Ad Revenue (Attributed)"
@@ -407,12 +394,12 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   change={formatDeltaText(d.adRevenue, 'vs prior period')}
                 />
                 <StatCard
-                  label={`ROAS (Target ${cfg.targetRoas}x)`}
+                  label={`Measured ROAS (Target ${cfg.targetRoas}x)`}
                   icon="🎯"
                   color={roasColor}
                   value={m.roas != null ? `${m.roas.toFixed(2)}x` : 'N/A'}
                   valueColor={roasColor}
-                  change={`${m.roas != null && m.roas >= cfg.targetRoas ? 'Above Target' : m.roas != null && m.roas >= cfg.breakEvenRoas ? 'Above Break-Even (<5x)' : m.roas != null ? 'Below Break-Even' : 'No Revenue Col'} · ${formatDeltaText(d.roas, 'prev')}`}
+                  change={`${m.roas != null && m.roas >= cfg.targetRoas ? 'Above Target' : m.roas != null && m.roas >= cfg.breakEvenRoas ? 'Above Break-Even' : m.roas != null ? 'Below Break-Even' : 'Spend/Clicks only'} · ${formatDeltaText(d.roas, 'prev')}`}
                 />
                 <StatCard
                   label="ACOS"
@@ -422,14 +409,14 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   change={formatDeltaText(d.acos, 'vs prior period', true)}
                 />
                 <StatCard
-                  label={m.orders != null && m.units != null ? 'Orders + Units Sold' : m.orders != null ? 'Orders' : 'Units Sold (Blinkit)'}
+                  label={m.orders != null && m.units != null ? 'Orders + Units Sold' : m.orders != null ? 'Orders (Instamart)' : 'Units Sold (Blinkit)'}
                   icon="🛒"
                   color="#8b5cf6"
                   value={formatNum((m.orders ?? 0) + (m.units ?? 0))}
                   change={`${m.orders != null ? `Ord: ${formatNum(m.orders)}` : ''}${m.orders != null && m.units != null ? ' · ' : ''}${m.units != null ? `Units: ${formatNum(m.units)}` : ''} · ${formatDeltaText(d.orders, 'prev')}`}
                 />
                 <StatCard
-                  label={m.ctr != null ? 'CTR' : 'ATC Rate (Blinkit)'}
+                  label={m.ctr != null ? 'CTR (Clicks / Impr)' : 'ATC Rate (Blinkit)'}
                   icon="👆"
                   color="#06b6d4"
                   value={m.ctr != null ? `${m.ctr.toFixed(2)}%` : (m.atcRate != null ? `${m.atcRate.toFixed(2)}%` : 'N/A')}
@@ -440,14 +427,14 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   icon="⚡"
                   color="#f97316"
                   value={m.cpc != null ? `₹${m.cpc.toFixed(2)}` : (m.cpm != null ? `₹${Math.round(m.cpm)}` : 'N/A')}
-                  change={m.cpc != null ? `${formatDeltaText(d.cpc, 'prev', true)} · Impr: ${formatNum(m.impressions)}` : `Impr: ${formatNum(m.impressions)} (CPC N/A on Blinkit)`}
+                  change={m.cpc != null ? `${formatDeltaText(d.cpc, 'prev', true)} · Impr: ${formatNum(m.impressions)}` : `Impr: ${formatNum(m.impressions)}`}
                 />
                 <StatCard
                   label={m.cvr != null ? 'Conversion Rate' : 'Unit / Impr Rate'}
                   icon="🔄"
                   color="#ec4899"
                   value={m.cvr != null ? `${m.cvr.toFixed(2)}%` : (m.unitPerImprPct != null ? `${m.unitPerImprPct.toFixed(2)}%` : 'N/A')}
-                  change={m.cvr != null ? `Orders / Clicks · ${formatDeltaText(d.cvr, 'prev')}` : `Direct/Indirect Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`}
+                  change={m.cvr != null ? `Orders / Clicks · ${formatDeltaText(d.cvr, 'prev')}` : `Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`}
                 />
                 <StatCard
                   label={m.cpa != null ? 'CPA (Spend / Order)' : 'Cost / Unit Sold'}
@@ -458,11 +445,10 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                 />
               </div>
 
-              {/* CHARTS */}
-              <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
+              <div style={cardStyle}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                   <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
-                    Spend vs Ad Revenue &amp; ROAS Trend (Target ROAS = {cfg.targetRoas}x · Break-Even = {cfg.breakEvenRoas.toFixed(1)}x)
+                    Spend vs Ad Revenue &amp; ROAS Trend (Target = {cfg.targetRoas}x · Break-Even = {cfg.breakEvenRoas.toFixed(1)}x)
                   </h3>
                   <div style={{ display: 'flex', gap: 4 }}>
                     {['auto', 'day', 'month'].map(g => (
@@ -511,9 +497,9 @@ export default function AdsTab({ globalPlatform = 'All' }) {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
-                <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
+                <div style={cardStyle}>
                   <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
-                    Spend Share &amp; Spend vs Revenue by Platform
+                    Spend vs Attributed Revenue Across Platforms
                   </h3>
                   {activePlatforms.length === 0 ? (
                     <ChartEmpty icon="📊" message="No platform spend data" />
@@ -526,7 +512,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                           <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={v => formatINR(v, { compact: true })} />
                           <ReTooltip
                             contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, fontSize: 12 }}
-                            formatter={(v, n) => [formatINR(v), n]}
+                            formatter={(v, n) => [v != null ? formatINR(v) : 'N/A', n]}
                           />
                           <Legend wrapperStyle={{ fontSize: 11 }} />
                           <Bar dataKey="spend" name="Spend (₹)" fill="#3b82f6" radius={[4, 4, 0, 0]} />
@@ -537,12 +523,12 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   )}
                 </div>
 
-                <div style={{ background: '#1e293b', borderRadius: 12, padding: 18, border: '1px solid #334155' }}>
+                <div style={cardStyle}>
                   <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
                     ROAS by Platform (Target = {cfg.targetRoas}x · Break-Even = {cfg.breakEvenRoas.toFixed(1)}x)
                   </h3>
                   {activePlatforms.every(p => p.roas == null) ? (
-                    <ChartEmpty icon="🎯" message="Selected platforms report Spend/Clicks only (no attributed Ad Revenue column)" />
+                    <ChartEmpty icon="🎯" message="Amazon Vendor reports Spend & Clicks only (no attributed Ad Revenue column)" />
                   ) : (
                     <div style={{ height: 250 }}>
                       <ResponsiveContainer width="100%" height="100%">
@@ -558,10 +544,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                           <ReferenceLine y={cfg.breakEvenRoas} stroke="#f87171" strokeDasharray="2 3" />
                           <Bar dataKey="roas" name="ROAS" radius={[4, 4, 0, 0]}>
                             {activePlatforms.filter(p => p.roas != null).map((p, idx) => (
-                              <Cell
-                                key={idx}
-                                fill={p.roas >= cfg.targetRoas ? '#4ade80' : p.roas >= cfg.breakEvenRoas ? '#facc15' : '#f87171'}
-                              />
+                              <Cell key={idx} fill={roasTone(p.roas, cfg).color} />
                             ))}
                           </Bar>
                         </BarChart>
@@ -572,23 +555,34 @@ export default function AdsTab({ globalPlatform = 'All' }) {
               </div>
             </>
           )}
+
+          {activeView === 'platform' && <AdsPlatformBudgetView platforms={activePlatforms} cfg={cfg} />}
+          {activeView === 'campaigns' && <AdsCampaignsView campaigns={activeCampaigns} filteredRawRows={kpis.activeRows} cfg={cfg} />}
+          {activeView === 'adtypes' && <AdsAdTypesView adTypes={activeAdTypes} cfg={cfg} />}
+          {activeView === 'keywords' && <AdsKeywordsView keywords={activeKeywords} cfg={cfg} />}
+          {activeView === 'waste' && <AdsWastedSpendView campaigns={activeCampaigns} keywords={activeKeywords} platforms={activePlatforms} cfg={cfg} />}
+          {activeView === 'alerts' && (
+            <AdsAlertsView
+              alerts={alerts}
+              alertRules={alertRules}
+              setAlertRules={setAlertRules}
+              onResetRules={() => setAlertRules({ ...adsConfig.alerts })}
+            />
+          )}
+          {activeView === 'consultant' && (
+            <AdsConsultantView
+              kpis={kpis}
+              platforms={activePlatforms}
+              campaigns={activeCampaigns}
+              keywords={activeKeywords}
+              cfg={cfg}
+            />
+          )}
         </>
       )}
 
-      {/* PLACEHOLDER FOR VIEWS 2-9 (BUILT INCREMENTALLY NEXT) */}
-      {activeView !== 'overview' && (
-        <div style={{ background: '#1e293b', borderRadius: 12, padding: 28, textAlign: 'center', border: '1px solid #334155' }}>
-          <div style={{ fontSize: 16, fontWeight: 700, color: '#38bdf8', marginBottom: 6 }}>
-            {SUB_VIEWS.find(v => v.id === activeView)?.label} — Scheduled Next
-          </div>
-          <div style={{ fontSize: 13, color: '#94a3b8' }}>
-            View 1 (Overview) is live now for testing. Reply with your go-ahead to build Views 2–9 incrementally in order.
-          </div>
-        </div>
-      )}
-
       {/* DATA HEALTH PANEL */}
-      <details style={{ background: '#1e293b', borderRadius: 12, padding: 16, border: '1px solid #334155' }}>
+      <details style={{ ...cardStyle, padding: 16 }}>
         <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14, color: '#38bdf8' }}>
           🩺 Ads Data Health Panel ({health.length} source tabs · {totalHealthRows.toLocaleString('en-IN')} accepted rows · {totalDuplicatesDropped} exact duplicates dropped)
         </summary>
@@ -597,7 +591,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', padding: 8, borderBottom: '1px solid #334155' }}>Source Sheet</th>
-                <th style={{ textAlign: 'left', padding: 8, borderBottom: '1px solid #334155' }}>Side · Platform</th>
+                <th style={{ textAlign: 'left', padding: 8, borderBottom: '1px solid #334155' }}>Channel · Side</th>
                 <th style={{ textAlign: 'right', padding: 8, borderBottom: '1px solid #334155' }}>Raw Rows</th>
                 <th style={{ textAlign: 'right', padding: 8, borderBottom: '1px solid #334155' }}>Exact Dups Dropped</th>
                 <th style={{ textAlign: 'right', padding: 8, borderBottom: '1px solid #334155' }}>Clean Rows</th>
@@ -609,7 +603,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
               {health.map(h => (
                 <tr key={h.id}>
                   <td style={{ padding: 8, borderBottom: '1px solid #1e293b', fontWeight: 600, color: '#f1f5f9' }}>{h.source_sheet}</td>
-                  <td style={{ padding: 8, borderBottom: '1px solid #1e293b', color: '#94a3b8' }}>{h.account_type} · {h.platform}</td>
+                  <td style={{ padding: 8, borderBottom: '1px solid #1e293b', color: '#94a3b8' }}>{h.platform} ({h.account_type})</td>
                   <td style={{ padding: 8, borderBottom: '1px solid #1e293b', textAlign: 'right' }}>{h.rawRows.toLocaleString('en-IN')}</td>
                   <td style={{ padding: 8, borderBottom: '1px solid #1e293b', textAlign: 'right', color: h.duplicatesDropped > 0 ? '#fbbf24' : '#64748b' }}>{h.duplicatesDropped}</td>
                   <td style={{ padding: 8, borderBottom: '1px solid #1e293b', textAlign: 'right', fontWeight: 700, color: '#4ade80' }}>{h.acceptedRows.toLocaleString('en-IN')}</td>

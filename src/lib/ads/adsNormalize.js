@@ -115,6 +115,11 @@ export function standardizeAdDate(raw, granularity = 'day') {
   return { date: null, month: null, period: null, warning: `Unparsed date: "${s}"` }
 }
 
+function resolveChannelLabel(tabCfg) {
+  if (tabCfg.platform === 'Swiggy Instamart') return 'Swiggy Instamart'
+  return `${tabCfg.platform} ${tabCfg.account_type}`
+}
+
 function normalizeAdTypeLabel(tabCfg, obj) {
   if (tabCfg.tab === 'Ads - Instamart') {
     const bid = cleanAdStr(obj['BIDDING_TYPE'])
@@ -312,6 +317,7 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       period: parsedDt.period,
       platform: tabCfg.platform,
       account_type: tabCfg.account_type,
+      channel_label: resolveChannelLabel(tabCfg),
       ad_type: tabCfg.ad_type,
       ad_type_detail: normalizeAdTypeLabel(tabCfg, obj),
       campaign_id: campaignId,

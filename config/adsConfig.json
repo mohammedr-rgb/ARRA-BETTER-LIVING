@@ -7,7 +7,7 @@
   "minClicksThreshold": 30,
   "minImpressionsThreshold": 500,
   "currency": "INR",
-  "defaultAccountType": "Seller",
+  "defaultAccountType": "All",
   "alerts": {
     "roasBelow": 5,
     "roasDropPct": 20,

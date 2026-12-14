@@ -234,7 +234,7 @@ export function filterAdsRows(rows = [], filters = {}) {
 
   return (rows || []).filter((r) => {
     if (accountType && accountType !== 'All' && r.account_type !== accountType) return false
-    if (platform && platform !== 'All' && r.platform !== platform) return false
+    if (platform && platform !== 'All' && r.platform !== platform && r.channel_label !== platform) return false
     if (adType && adType !== 'All' && r.ad_type !== adType && r.ad_type_detail !== adType) return false
     if (campaign && campaign !== 'All' && r.campaign_name !== campaign && r.campaign_id !== campaign) return false
     if (dateFrom || dateTo) {
@@ -419,15 +419,15 @@ export function buildPlatformBreakdown(rows = []) {
 
   const byPlat = new Map()
   for (const r of rows) {
-    const key = `${r.platform} (${r.account_type})`
-    const entry = byPlat.get(key) || {
-      key,
+    const label = r.channel_label || (r.platform === 'Swiggy Instamart' ? 'Swiggy Instamart' : `${r.platform} ${r.account_type}`)
+    const entry = byPlat.get(label) || {
+      key: label,
       platform: r.platform,
       accountType: r.account_type,
       agg: createEmptyAgg(),
     }
     addRowToAgg(entry.agg, r)
-    byPlat.set(key, entry)
+    byPlat.set(label, entry)
   }
 
   return [...byPlat.values()]
@@ -448,9 +448,11 @@ export function buildAdTypeBreakdown(rows = []) {
   const totalSpend = rows.reduce((s, r) => s + (r.spend ?? 0), 0)
   const map = new Map()
   for (const r of rows) {
-    const key = `${r.platform}|${r.account_type}|${r.ad_type_detail}`
+    const chLabel = r.channel_label || (r.platform === 'Swiggy Instamart' ? 'Swiggy Instamart' : `${r.platform} ${r.account_type}`)
+    const key = `${chLabel}|${r.ad_type_detail}`
     const entry = map.get(key) || {
       key,
+      channelLabel: chLabel,
       platform: r.platform,
       accountType: r.account_type,
       adType: r.ad_type_detail,
@@ -468,9 +470,11 @@ export function buildCampaignBreakdown(rows = []) {
   const totalSpend = rows.reduce((s, r) => s + (r.spend ?? 0), 0)
   const map = new Map()
   for (const r of rows) {
-    const key = `${r.platform}|${r.account_type}|${r.campaign_id || r.campaign_name}`
+    const chLabel = r.channel_label || (r.platform === 'Swiggy Instamart' ? 'Swiggy Instamart' : `${r.platform} ${r.account_type}`)
+    const key = `${chLabel}|${r.campaign_id || r.campaign_name}`
     const entry = map.get(key) || {
       key,
+      channelLabel: chLabel,
       campaignId: r.campaign_id,
       campaignName: r.campaign_name || r.campaign_id || 'Unnamed Campaign',
       platform: r.platform,
@@ -494,9 +498,11 @@ export function buildKeywordBreakdown(rows = []) {
   const map = new Map()
   for (const r of kwRows) {
     const kw = r.keyword_search_term.trim()
-    const key = `${r.platform}|${r.account_type}|${kw.toLowerCase()}`
+    const chLabel = r.channel_label || (r.platform === 'Swiggy Instamart' ? 'Swiggy Instamart' : `${r.platform} ${r.account_type}`)
+    const key = `${chLabel}|${kw.toLowerCase()}`
     const entry = map.get(key) || {
       key,
+      channelLabel: chLabel,
       keyword: kw,
       platform: r.platform,
       accountType: r.account_type,
@@ -519,6 +525,7 @@ export function buildKeywordBreakdown(rows = []) {
     .map(e => ({
       ...computeMetricsFromTotals(e.agg, totalSpend),
       key: e.key,
+      channelLabel: e.channelLabel,
       keyword: e.keyword,
       platform: e.platform,
       accountType: e.accountType,
