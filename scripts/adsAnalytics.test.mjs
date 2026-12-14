@@ -8,6 +8,7 @@ import {
   buildPlatformBreakdown,
   buildCampaignBreakdown,
   buildKeywordBreakdown,
+  computeQuickDateRange,
 } from '../src/lib/ads/adsMetrics.js'
 import {
   classifyCampaign,
@@ -235,4 +236,10 @@ test('deriveKeywordRecommendations builds ROAS improvement actions and filterAds
   assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit Vendor' }).length, 1)
   assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit Seller' }).length, 1)
   assert.equal(filterAdsRows(channelRows, { accountType: 'All', platform: 'Blinkit' }).length, 2)
+
+  const dateRows = [{ date: '2026-11-20' }, { date: '2026-12-11' }]
+  assert.deepEqual(computeQuickDateRange(dateRows, '7d'), { dateFrom: '2026-12-05', dateTo: '2026-12-11' })
+  assert.deepEqual(computeQuickDateRange(dateRows, 'mtd'), { dateFrom: '2026-12-01', dateTo: '2026-12-11' })
+  assert.deepEqual(computeQuickDateRange(dateRows, '30d'), { dateFrom: '2026-11-12', dateTo: '2026-12-11' })
+  assert.deepEqual(computeQuickDateRange(dateRows, 'all'), { dateFrom: '', dateTo: '' })
 })

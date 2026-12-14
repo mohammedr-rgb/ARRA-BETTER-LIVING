@@ -23,6 +23,7 @@ import {
   buildAdTypeBreakdown,
   buildCampaignBreakdown,
   buildKeywordBreakdown,
+  computeQuickDateRange,
 } from '../lib/ads/adsMetrics'
 import {
   classifyCampaign,
@@ -76,6 +77,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const [selectedCampaign, setSelectedCampaign] = useState('All')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [activeRange, setActiveRange] = useState('all')
   const [search, setSearch] = useState('')
   const [trendGranularity, setTrendGranularity] = useState('auto')
 
@@ -183,18 +185,11 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     [kpis.activeRows, trendGranularity],
   )
 
-  const applyQuickRange = (days) => {
-    if (!days) {
-      setDateFrom('')
-      setDateTo('')
-      return
-    }
-    const maxIso = rawRows.reduce((mx, r) => (r.date && r.date > mx ? r.date : mx), '')
-    if (!maxIso) return
-    const [y, mn, dy] = maxIso.split('-').map(Number)
-    const start = new Date(Date.UTC(y, mn - 1, dy - (days - 1))).toISOString().slice(0, 10)
-    setDateFrom(start)
-    setDateTo(maxIso)
+  const applyQuickRange = (preset) => {
+    const { dateFrom: nextFrom, dateTo: nextTo } = computeQuickDateRange(rawRows, preset)
+    setDateFrom(nextFrom)
+    setDateTo(nextTo)
+    setActiveRange(String(preset))
   }
 
   const m = kpis.active
@@ -311,19 +306,38 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           <select aria-label="Campaign filter" value={selectedCampaign} onChange={e => setSelectedCampaign(e.target.value)} style={{ ...controlStyle, maxWidth: 220 }}>
             {campaignOptions.map(c => <option key={c} value={c}>{c === 'All' ? 'All Campaigns' : c}</option>)}
           </select>
-          <input type="date" aria-label="Date from" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={controlStyle} />
-          <input type="date" aria-label="Date to" value={dateTo} onChange={e => setDateTo(e.target.value)} style={controlStyle} />
-          <div style={{ display: 'flex', gap: 4 }}>
-            {[{ l: '30d', d: 30 }, { l: '90d', d: 90 }, { l: 'All', d: 0 }].map(x => (
-              <button
-                key={x.l}
-                type="button"
-                onClick={() => applyQuickRange(x.d)}
-                style={{ ...controlStyle, cursor: 'pointer', padding: '6px 9px', fontSize: 11, fontWeight: 600 }}
-              >
-                {x.l}
-              </button>
-            ))}
+          <input type="date" aria-label="Date from" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setActiveRange('') }} style={controlStyle} />
+          <input type="date" aria-label="Date to" value={dateTo} onChange={e => { setDateTo(e.target.value); setActiveRange('') }} style={controlStyle} />
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {[
+              { l: '7d', p: '7d', title: 'Last 7 days' },
+              { l: 'MTD', p: 'mtd', title: 'Month to date' },
+              { l: '30d', p: '30d', title: 'Last 30 days' },
+              { l: '90d', p: '90d', title: 'Last 90 days' },
+              { l: 'All', p: 'all', title: 'All dates' },
+            ].map(x => {
+              const active = activeRange === x.p
+              return (
+                <button
+                  key={x.l}
+                  type="button"
+                  title={x.title}
+                  onClick={() => applyQuickRange(x.p)}
+                  style={{
+                    ...controlStyle,
+                    cursor: 'pointer',
+                    padding: '6px 9px',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    background: active ? 'rgba(59,130,246,0.22)' : controlStyle.background,
+                    border: `1px solid ${active ? '#60a5fa' : '#334155'}`,
+                    color: active ? '#93c5fd' : '#cbd5e1',
+                  }}
+                >
+                  {x.l}
+                </button>
+              )
+            })}
           </div>
         </div>
 

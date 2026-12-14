@@ -535,3 +535,33 @@ export function buildKeywordBreakdown(rows = []) {
     }))
     .sort((a, b) => b.spend - a.spend)
 }
+
+export function computeQuickDateRange(rows = [], preset = 'all') {
+  if (!preset || preset === 'all' || preset === 0) {
+    return { dateFrom: '', dateTo: '' }
+  }
+  let maxIso = ''
+  let maxMonth = ''
+  for (const r of rows || []) {
+    if (r.date && r.date > maxIso) maxIso = r.date
+    if (r.month && r.month > maxMonth) maxMonth = r.month
+  }
+  if (!maxIso && !maxMonth) return { dateFrom: '', dateTo: '' }
+  if (!maxIso && maxMonth) {
+    const [y, m] = maxMonth.split('-').map(Number)
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    maxIso = `${maxMonth}-${String(lastDay).padStart(2, '0')}`
+  }
+
+  if (preset === 'mtd') {
+    return { dateFrom: `${maxIso.slice(0, 7)}-01`, dateTo: maxIso }
+  }
+
+  const days = typeof preset === 'number' ? preset : parseInt(String(preset).replace(/\D/g, ''), 10)
+  if (!Number.isFinite(days) || days <= 0) {
+    return { dateFrom: '', dateTo: '' }
+  }
+  const [y, mn, dy] = maxIso.split('-').map(Number)
+  const start = new Date(Date.UTC(y, mn - 1, dy - (days - 1))).toISOString().slice(0, 10)
+  return { dateFrom: start, dateTo: maxIso }
+}
