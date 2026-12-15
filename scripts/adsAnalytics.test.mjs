@@ -18,6 +18,7 @@ import {
   evaluateAdsAlerts,
   buildPlatformOverviewWithRca,
   buildLastTwoPeriodsAdsComparison,
+  buildNovVsMtdOrganicWeekdaySummary,
 } from '../src/lib/ads/adsInsights.js'
 
 test('cleanAdNumber and standardizeAdDate handle Indian commas, NA, <5%, DD-MM-YYYY days 13-31, and Month-YYYY', () => {
@@ -527,4 +528,67 @@ test('buildKeywordBreakdown and deriveKeywordRecommendations preserve spend-sort
   assert.equal(recs.roasImprovement[0].suggestedKeyword, 'cold pressed groundnut oil')
   assert.equal(recs.roasImprovement[0].matchedWinnerCampaign, 'GN_Winner_Exact')
   assert.equal(recs.dataBacked[0].campaignName, 'GN_Winner_Exact')
+})
+
+test('buildNovVsMtdOrganicWeekdaySummary compares Nov vs Current MTD spend, Organic vs Inorganic GMV, ACOS/ROAS & Weekday vs Weekend', () => {
+  const adsRows = [
+    { platform: 'Swiggy Instamart', channel_label: 'Swiggy Instamart', month: '2026-11', granularity: 'month', spend: 100000, ad_revenue: 400000 },
+    { platform: 'Swiggy Instamart', channel_label: 'Swiggy Instamart', month: '2026-12', granularity: 'month', spend: 60000, ad_revenue: 240000 },
+    { platform: 'Amazon Vendor', channel_label: 'Amazon Vendor', month: '2026-11', granularity: 'month', spend: 40000, ad_revenue: 160000 },
+    { platform: 'Amazon Vendor', channel_label: 'Amazon Vendor', month: '2026-12', granularity: 'month', spend: 20000, ad_revenue: 80000 },
+    // Blinkit Vendor: Fri 2026-12-11 (weekday), Sat 2026-12-12 & Sun 2026-12-13 (weekend)
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', date: '2026-11-15', month: '2026-11', granularity: 'day', spend: 5000, ad_revenue: 15000 },
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', date: '2026-12-11', month: '2026-12', granularity: 'day', spend: 1000, ad_revenue: 2500 },
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', date: '2026-12-12', month: '2026-12', granularity: 'day', spend: 2000, ad_revenue: 10000 },
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', date: '2026-12-13', month: '2026-12', granularity: 'day', spend: 2000, ad_revenue: 10000 },
+    // Blinkit Seller (N.t.h)
+    { platform: 'Blinkit', account_type: 'Seller', channel_label: 'Blinkit Seller', date: '2026-11-10', month: '2026-11', granularity: 'day', spend: 3000, ad_revenue: 6000 },
+    { platform: 'Blinkit', account_type: 'Seller', channel_label: 'Blinkit Seller', date: '2026-12-11', month: '2026-12', granularity: 'day', spend: 500, ad_revenue: 1500 },
+  ]
+
+  const salesRows = [
+    // Instamart Fri vs Sat
+    { platform: 'Swiggy Instamart', date: '2026-12-11', month: '2026-12', productName: 'Gem Groundnut 1L', grossValue: 200000, netSales: 140000 },
+    { platform: 'Swiggy Instamart', date: '2026-12-12', month: '2026-12', productName: 'Gem Groundnut 1L', grossValue: 300000, netSales: 210000 },
+    // Amazon Vendor Fri vs Sun
+    { platform: 'Amazon Vendor', date: '2026-12-11', month: '2026-12', productName: 'Gem Groundnut 1L', grossValue: 100000, netSales: 70000 },
+    { platform: 'Amazon Vendor', date: '2026-12-13', month: '2026-12', productName: 'Gem Groundnut 1L', grossValue: 150000, netSales: 105000 },
+    // Blinkit Vendor (Gem) Fri vs Sat & Sun
+    { platform: 'Blinkit', date: '2026-12-11', month: '2026-12', productName: 'Gem Gold 1L', grossValue: 20000, netSales: 14000 },
+    { platform: 'Blinkit', date: '2026-12-12', month: '2026-12', productName: 'Gem Gold 1L', grossValue: 30000, netSales: 21000 },
+    { platform: 'Blinkit', date: '2026-12-13', month: '2026-12', productName: 'Gem Gold 1L', grossValue: 30000, netSales: 21000 },
+    // Blinkit Seller (N.t.h)
+    { platform: 'Blinkit', date: '2026-12-11', month: '2026-12', productName: 'N.t.h Cold Pressed 1L', grossValue: 10000, netSales: 6500 },
+  ]
+
+  const out = buildNovVsMtdOrganicWeekdaySummary({ adsRows, salesRows, windowScope: 'mtd' })
+  assert.equal(out.novMonth, '2026-11')
+  assert.equal(out.curMonth, '2026-12')
+  assert.equal(out.curMtdDays, 13)
+  assert.equal(out.rows.length, 4)
+
+  const im = out.rows.find(r => r.key === 'Swiggy Instamart')
+  assert.equal(im.novSpend, 100000)
+  assert.equal(im.curMtdSpend, 60000)
+  assert.equal(im.totalGmvSales, 500000)
+  assert.equal(im.inorganicSales, 240000)
+  assert.equal(im.organicSales, 260000)
+  assert.equal(im.roas, 4)
+  assert.equal(im.acosPct, 25)
+  assert.equal(im.wkSales.wkdyGmvAvg, 200000)
+  assert.equal(im.wkSales.wkndGmvAvg, 300000)
+  assert.equal(im.wkSales.liftPct, 50)
+  assert.equal(im.wkAds.hasDaily, false)
+
+  const bv = out.rows.find(r => r.key === 'Blinkit Vendor')
+  assert.equal(bv.novSpend, 5000)
+  assert.equal(bv.curMtdSpend, 5000)
+  assert.equal(bv.totalGmvSales, 80000)
+  assert.equal(bv.inorganicSales, 22500)
+  assert.equal(bv.organicSales, 57500)
+  assert.equal(bv.wkSales.wkdyGmvAvg, 20000)
+  assert.equal(bv.wkSales.wkndGmvAvg, 30000)
+  assert.equal(bv.wkAds.hasDaily, true)
+  assert.equal(bv.wkAds.wkdyRoas, 2.5)
+  assert.equal(bv.wkAds.wkndRoas, 5)
 })

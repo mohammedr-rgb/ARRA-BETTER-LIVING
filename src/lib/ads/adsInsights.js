@@ -6,6 +6,7 @@ import {
   filterAdsRows,
   pctDelta,
 } from './adsMetrics.js'
+import { classifySalesChannel } from '../v2/salesAnalytics.js'
 
 /**
  * Classifies a campaign row into Scale / Maintain / Optimise / Pause.
@@ -1038,4 +1039,380 @@ export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, con
   ].sort((a, b) => a.revDelta - b.revDelta)
 
   return { daily, monthly, combinedSegments, combinedDroppingCampaigns }
+}
+
+const NOV_MTD_CHANNEL_SPECS = [
+  {
+    key: 'Swiggy Instamart',
+    platform: 'Swiggy Instamart',
+    accountType: 'Seller',
+    matchAds: r => r.platform === 'Swiggy Instamart' || r.channel_label === 'Swiggy Instamart',
+    matchSales: s => s.platform === 'Swiggy Instamart',
+  },
+  {
+    key: 'Amazon Vendor',
+    platform: 'Amazon Vendor',
+    accountType: 'Vendor',
+    matchAds: r => r.platform === 'Amazon Vendor' || r.channel_label === 'Amazon Vendor',
+    matchSales: s => s.platform === 'Amazon Vendor',
+  },
+  {
+    key: 'Blinkit Vendor',
+    platform: 'Blinkit',
+    accountType: 'Vendor',
+    matchAds: r => r.channel_label === 'Blinkit Vendor',
+    matchSales: s => s.platform === 'Blinkit' && (s.salesChannel || classifySalesChannel(s.platform, s.productName)) === 'Blinkit Vendor',
+  },
+  {
+    key: 'Blinkit Seller',
+    platform: 'Blinkit',
+    accountType: 'Seller',
+    matchAds: r => r.channel_label === 'Blinkit Seller',
+    matchSales: s => s.platform === 'Blinkit' && (s.salesChannel || classifySalesChannel(s.platform, s.productName)) === 'Blinkit Seller',
+  },
+]
+
+function isWeekendIso(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
+  return dow === 0 || dow === 6
+}
+
+function daysInYm(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return 30
+  const [y, m] = ym.split('-').map(Number)
+  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+function shiftYm(ym, delta) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ''
+  const [y, m] = ym.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1 + delta, 1))
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+function formatMonthTag(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || '—'
+  const [y, m] = ym.split('-').map(Number)
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${names[m - 1]} ${y}`
+}
+
+function summarizeWeekdayWeekendSales(rows = []) {
+  const wkdyDates = new Set()
+  const wkndDates = new Set()
+  let wkdyGmv = 0
+  let wkdyNet = 0
+  let wkndGmv = 0
+  let wkndNet = 0
+  for (const r of rows) {
+    const wknd = isWeekendIso(r.date)
+    if (wknd == null) continue
+    const gmv = r.grossValue ?? r.netSales ?? 0
+    const net = r.netSales ?? 0
+    if (wknd) {
+      wkndDates.add(r.date)
+      wkndGmv += gmv
+      wkndNet += net
+    } else {
+      wkdyDates.add(r.date)
+      wkdyGmv += gmv
+      wkdyNet += net
+    }
+  }
+  const wkdyDays = wkdyDates.size
+  const wkndDays = wkndDates.size
+  const wkdyGmvAvg = wkdyDays > 0 ? wkdyGmv / wkdyDays : null
+  const wkndGmvAvg = wkndDays > 0 ? wkndGmv / wkndDays : null
+  const liftPct = (wkdyGmvAvg && wkdyGmvAvg > 0 && wkndGmvAvg != null)
+    ? ((wkndGmvAvg - wkdyGmvAvg) / wkdyGmvAvg) * 100
+    : null
+  return {
+    hasDaily: wkdyDays > 0 || wkndDays > 0,
+    wkdyDays,
+    wkndDays,
+    wkdyGmv,
+    wkndGmv,
+    wkdyNet,
+    wkndNet,
+    wkdyGmvAvg,
+    wkndGmvAvg,
+    liftPct,
+  }
+}
+
+function summarizeWeekdayWeekendAds(rows = []) {
+  const wkdyDates = new Set()
+  const wkndDates = new Set()
+  const wkdyAgg = createEmptyAgg()
+  const wkndAgg = createEmptyAgg()
+  for (const r of rows) {
+    const wknd = isWeekendIso(r.date)
+    if (wknd == null) continue
+    if (wknd) {
+      wkndDates.add(r.date)
+      addRowToAgg(wkndAgg, r)
+    } else {
+      wkdyDates.add(r.date)
+      addRowToAgg(wkdyAgg, r)
+    }
+  }
+  const wkdyDays = wkdyDates.size
+  const wkndDays = wkndDates.size
+  const wkdyM = computeMetricsFromTotals(wkdyAgg)
+  const wkndM = computeMetricsFromTotals(wkndAgg)
+  const wkdySpendAvg = wkdyDays > 0 ? wkdyM.spend / wkdyDays : null
+  const wkndSpendAvg = wkndDays > 0 ? wkndM.spend / wkndDays : null
+  const wkdyRevAvg = wkdyDays > 0 ? (wkdyM.adRevenue ?? 0) / wkdyDays : null
+  const wkndRevAvg = wkndDays > 0 ? (wkndM.adRevenue ?? 0) / wkndDays : null
+  const revLiftPct = (wkdyRevAvg && wkdyRevAvg > 0 && wkndRevAvg != null)
+    ? ((wkndRevAvg - wkdyRevAvg) / wkdyRevAvg) * 100
+    : null
+  return {
+    hasDaily: wkdyDays > 0 || wkndDays > 0,
+    wkdyDays,
+    wkndDays,
+    wkdySpendAvg,
+    wkndSpendAvg,
+    wkdyRevAvg,
+    wkndRevAvg,
+    wkdyRoas: wkdyM.roas,
+    wkndRoas: wkndM.roas,
+    wkdyAcos: wkdyM.acos,
+    wkndAcos: wkndM.acos,
+    revLiftPct,
+  }
+}
+
+/**
+ * Compares November vs Current Month Till Date (MTD) Ads spending, separates
+ * Ad Revenue (Inorganic Sales) vs GMV / Organic Sales, computes ACOS & ROAS,
+ * and measures Weekday (Mon-Fri) vs Weekend (Sat-Sun) performance across
+ * Swiggy Instamart, Amazon Vendor, Blinkit Vendor, and Blinkit Seller.
+ */
+export function buildNovVsMtdOrganicWeekdaySummary({
+  adsRows = [],
+  salesRows = [],
+  selectedPlatform = 'All',
+  windowScope = 'mtd',
+  config = {},
+} = {}) {
+  const cfg = resolveAdsConfig(config)
+  const months = [...new Set([
+    ...adsRows.map(r => r.month || (r.date ? r.date.slice(0, 7) : '')),
+    ...salesRows.map(r => r.month || (r.date ? r.date.slice(0, 7) : '')),
+  ].filter(m => /^\d{4}-\d{2}$/.test(m)))].sort()
+
+  const curMonth = months[months.length - 1] || ''
+  const explicitNov = [...months].reverse().find(m => m.endsWith('-11') && m < curMonth)
+  const novMonth = explicitNov || (curMonth ? shiftYm(curMonth, -1) : '')
+
+  const curDailyDates = [...new Set([
+    ...adsRows.filter(r => r.date && r.date.startsWith(curMonth)).map(r => r.date),
+    ...salesRows.filter(r => r.date && r.date.startsWith(curMonth)).map(r => r.date),
+  ])].sort()
+  const latestCurDate = curDailyDates[curDailyDates.length - 1] || ''
+  const curMtdDays = latestCurDate ? Math.max(1, Number(latestCurDate.slice(8, 10))) : daysInYm(curMonth)
+  const novTotalDays = daysInYm(novMonth)
+
+  const filterScopeRows = (rows, dateField = 'date', monthField = 'month') => {
+    if (windowScope === 'all') return rows
+    const targetYm = windowScope === 'nov' ? novMonth : curMonth
+    if (!targetYm) return rows
+    return rows.filter(r => {
+      const m = r[monthField] || (r[dateField] ? r[dateField].slice(0, 7) : '')
+      if (m !== targetYm) return false
+      if (windowScope === 'mtd' && r[dateField] && latestCurDate) {
+        return r[dateField] <= latestCurDate
+      }
+      return true
+    })
+  }
+
+  const activeSpecs = NOV_MTD_CHANNEL_SPECS.filter(spec => {
+    if (!selectedPlatform || selectedPlatform === 'All') return true
+    if (selectedPlatform === 'Blinkit') return spec.platform === 'Blinkit'
+    return spec.key === selectedPlatform || spec.platform === selectedPlatform
+  })
+
+  const rows = activeSpecs.map(spec => {
+    const chAds = adsRows.filter(spec.matchAds)
+    const chSales = salesRows.filter(spec.matchSales)
+
+    // Nov vs Current MTD Ads spend & revenue
+    const novAds = chAds.filter(r => (r.month || (r.date ? r.date.slice(0, 7) : '')) === novMonth)
+    const curMtdAds = chAds.filter(r => {
+      const m = r.month || (r.date ? r.date.slice(0, 7) : '')
+      if (m !== curMonth) return false
+      return !(r.date && latestCurDate && r.date > latestCurDate)
+    })
+
+    const novAgg = createEmptyAgg()
+    novAds.forEach(r => addRowToAgg(novAgg, r))
+    const curAgg = createEmptyAgg()
+    curMtdAds.forEach(r => addRowToAgg(curAgg, r))
+    const novM = computeMetricsFromTotals(novAgg)
+    const curM = computeMetricsFromTotals(curAgg)
+
+    const novDailyAvgSpend = novTotalDays > 0 ? novM.spend / novTotalDays : null
+    const curMtdDailyAvgSpend = curMtdDays > 0 ? curM.spend / curMtdDays : null
+    const spendRunRateDeltaPct = pctDelta(curMtdDailyAvgSpend, novDailyAvgSpend)
+    const spendTotalDeltaPct = pctDelta(curM.spend, novM.spend)
+
+    // Scoped Ads + Sales (Organic vs Inorganic)
+    const scopedAds = filterScopeRows(chAds)
+    const scopedSales = filterScopeRows(chSales)
+    const scopedAdsAgg = createEmptyAgg()
+    scopedAds.forEach(r => addRowToAgg(scopedAdsAgg, r))
+    const scopedAdsM = computeMetricsFromTotals(scopedAdsAgg)
+
+    const novSalesGmv = chSales
+      .filter(s => (s.month || (s.date ? s.date.slice(0, 7) : '')) === novMonth)
+      .reduce((acc, s) => acc + (s.grossValue ?? s.netSales ?? 0), 0)
+    const curMtdSalesGmv = chSales
+      .filter(s => {
+        const m = s.month || (s.date ? s.date.slice(0, 7) : '')
+        if (m !== curMonth) return false
+        return !(s.date && latestCurDate && s.date > latestCurDate)
+      })
+      .reduce((acc, s) => acc + (s.grossValue ?? s.netSales ?? 0), 0)
+
+    const totalGmvSales = scopedSales.reduce((acc, s) => acc + (s.grossValue ?? s.netSales ?? 0), 0)
+    const totalNetSales = scopedSales.reduce((acc, s) => acc + (s.netSales ?? 0), 0)
+    const inorganicSales = scopedAdsM.adRevenue ?? 0
+    const organicSales = totalGmvSales > 0 ? Math.max(0, totalGmvSales - inorganicSales) : null
+    const organicSharePct = totalGmvSales > 0 ? (organicSales / totalGmvSales) * 100 : null
+    const inorganicSharePct = totalGmvSales > 0 ? Math.min(100, (inorganicSales / totalGmvSales) * 100) : null
+    const attributionOverlapFlag = totalGmvSales > 0 && inorganicSales > totalGmvSales
+    const tacosPct = totalGmvSales > 0 ? (scopedAdsM.spend / totalGmvSales) * 100 : null
+
+    // Weekday vs Weekend breakdown (daily sales across all 4 + daily ads where Date exists)
+    const wkSales = summarizeWeekdayWeekendSales(scopedSales)
+    const wkAds = summarizeWeekdayWeekendAds(scopedAds)
+
+    let verdict = 'Balanced Week'
+    if (wkSales.liftPct != null) {
+      if (wkSales.liftPct >= 10) {
+        verdict = `Weekend Surge (+${wkSales.liftPct.toFixed(0)}% GMV/d)`
+      } else if (wkSales.liftPct <= -10) {
+        verdict = `Weekday Driven (${wkSales.liftPct.toFixed(0)}% Wknd GMV/d)`
+      } else {
+        verdict = `Steady Week (${wkSales.liftPct >= 0 ? '+' : ''}${wkSales.liftPct.toFixed(0)}% Wknd)`
+      }
+    } else if (wkAds.revLiftPct != null) {
+      verdict = wkAds.revLiftPct >= 0
+        ? `Weekend Ad Rev +${wkAds.revLiftPct.toFixed(0)}%/d`
+        : `Weekday Ad Rev (${wkAds.revLiftPct.toFixed(0)}% Wknd)`
+    } else {
+      verdict = 'Monthly Ads Only (Daily Sales pending)'
+    }
+
+    let actionTip = 'Hold current day-of-week budget split'
+    if (wkAds.hasDaily && wkAds.wkndRoas != null && wkAds.wkdyRoas != null) {
+      if (wkAds.wkndRoas >= cfg.targetRoas && wkAds.wkndRoas > wkAds.wkdyRoas + 0.4) {
+        actionTip = `Shift +20% Ads budget to Sat–Sun (${wkAds.wkndRoas.toFixed(2)}x wknd ROAS vs ${wkAds.wkdyRoas.toFixed(2)}x wkdy)`
+      } else if (wkAds.wkdyRoas >= wkAds.wkndRoas + 0.5) {
+        actionTip = `Focus bids Mon–Fri (${wkAds.wkdyRoas.toFixed(2)}x wkdy ROAS); cap Sat–Sun spend`
+      }
+    } else if (wkSales.liftPct != null) {
+      if (wkSales.liftPct >= 10) actionTip = `Boost Fri–Sun stock & ad budget (+${wkSales.liftPct.toFixed(0)}% weekend GMV/d)`
+      else if (wkSales.liftPct <= -10) actionTip = `Prioritize Mon–Fri visibility (${Math.abs(wkSales.liftPct).toFixed(0)}% stronger weekday GMV/d)`
+    }
+
+    return {
+      key: spec.key,
+      platform: spec.platform,
+      accountType: spec.accountType,
+      novMonth,
+      curMonth,
+      novSpend: novM.spend,
+      novDailyAvgSpend,
+      novAdRevenue: novM.adRevenue ?? 0,
+      novRoas: novM.roas,
+      novAcos: novM.acos,
+      novSalesGmv,
+      curMtdSpend: curM.spend,
+      curMtdDailyAvgSpend,
+      curMtdAdRevenue: curM.adRevenue ?? 0,
+      curMtdRoas: curM.roas,
+      curMtdAcos: curM.acos,
+      curMtdSalesGmv,
+      spendRunRateDeltaPct,
+      spendTotalDeltaPct,
+      adSpend: scopedAdsM.spend,
+      inorganicSales,
+      totalGmvSales,
+      totalNetSales,
+      organicSales,
+      organicSharePct,
+      inorganicSharePct,
+      attributionOverlapFlag,
+      roas: scopedAdsM.roas,
+      acosPct: scopedAdsM.acos,
+      tacosPct,
+      wkSales,
+      wkAds,
+      verdict,
+      actionTip,
+    }
+  })
+
+  const totals = rows.reduce((acc, r) => ({
+    novSpend: acc.novSpend + r.novSpend,
+    novAdRevenue: acc.novAdRevenue + r.novAdRevenue,
+    novSalesGmv: acc.novSalesGmv + r.novSalesGmv,
+    curMtdSpend: acc.curMtdSpend + r.curMtdSpend,
+    curMtdAdRevenue: acc.curMtdAdRevenue + r.curMtdAdRevenue,
+    curMtdSalesGmv: acc.curMtdSalesGmv + r.curMtdSalesGmv,
+    adSpend: acc.adSpend + r.adSpend,
+    inorganicSales: acc.inorganicSales + r.inorganicSales,
+    totalGmvSales: acc.totalGmvSales + r.totalGmvSales,
+    wkdyGmvTotal: acc.wkdyGmvTotal + r.wkSales.wkdyGmv,
+    wkndGmvTotal: acc.wkndGmvTotal + r.wkSales.wkndGmv,
+  }), {
+    novSpend: 0,
+    novAdRevenue: 0,
+    novSalesGmv: 0,
+    curMtdSpend: 0,
+    curMtdAdRevenue: 0,
+    curMtdSalesGmv: 0,
+    adSpend: 0,
+    inorganicSales: 0,
+    totalGmvSales: 0,
+    wkdyGmvTotal: 0,
+    wkndGmvTotal: 0,
+  })
+
+  const totalOrganicSales = totals.totalGmvSales > 0 ? Math.max(0, totals.totalGmvSales - totals.inorganicSales) : 0
+  const totalNovDaily = novTotalDays > 0 ? totals.novSpend / novTotalDays : 0
+  const totalCurMtdDaily = curMtdDays > 0 ? totals.curMtdSpend / curMtdDays : 0
+
+  return {
+    novMonth,
+    novLabel: formatMonthTag(novMonth),
+    novTotalDays,
+    curMonth,
+    curLabel: formatMonthTag(curMonth),
+    latestCurDate,
+    curMtdDays,
+    windowScope,
+    rows,
+    totals: {
+      ...totals,
+      totalOrganicSales,
+      organicSharePct: totals.totalGmvSales > 0 ? (totalOrganicSales / totals.totalGmvSales) * 100 : null,
+      inorganicSharePct: totals.totalGmvSales > 0 ? Math.min(100, (totals.inorganicSales / totals.totalGmvSales) * 100) : null,
+      roas: totals.adSpend > 0 ? totals.inorganicSales / totals.adSpend : null,
+      acosPct: totals.inorganicSales > 0 ? (totals.adSpend / totals.inorganicSales) * 100 : null,
+      tacosPct: totals.totalGmvSales > 0 ? (totals.adSpend / totals.totalGmvSales) * 100 : null,
+      novRoas: totals.novSpend > 0 ? totals.novAdRevenue / totals.novSpend : null,
+      novAcosPct: totals.novAdRevenue > 0 ? (totals.novSpend / totals.novAdRevenue) * 100 : null,
+      curMtdRoas: totals.curMtdSpend > 0 ? totals.curMtdAdRevenue / totals.curMtdSpend : null,
+      curMtdAcosPct: totals.curMtdAdRevenue > 0 ? (totals.curMtdSpend / totals.curMtdAdRevenue) * 100 : null,
+      novDailyAvgSpend: totalNovDaily,
+      curMtdDailyAvgSpend: totalCurMtdDaily,
+      spendRunRateDeltaPct: pctDelta(totalCurMtdDaily, totalNovDaily),
+    },
+  }
 }

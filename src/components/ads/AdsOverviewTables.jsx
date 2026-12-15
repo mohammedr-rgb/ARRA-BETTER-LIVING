@@ -4,6 +4,9 @@ import { cardStyle, formatINR, formatNum, roasTone } from './adsUiUtils'
 export function AdsOverviewTables({
   platformRcaRows = [],
   twoPeriods = { daily: null },
+  novVsMtdSummary = null,
+  novMtdScope = 'mtd',
+  onChangeNovMtdScope,
   selectedPlatform = 'All',
   cfg,
 }) {
@@ -267,6 +270,164 @@ export function AdsOverviewTables({
     },
   ]
 
+  const novMtdRows = novVsMtdSummary?.rows || []
+  const novMtdTotals = novVsMtdSummary?.totals || {}
+
+  const novMtdColumns = [
+    {
+      key: 'key',
+      label: 'Platform Channel',
+      accessor: r => r.key,
+      exportAccessor: r => r.key,
+      render: r => (
+        <div>
+          <div style={{ fontWeight: 700, color: '#f1f5f9' }}>{r.key}</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.accountType} Side</div>
+        </div>
+      ),
+    },
+    {
+      key: 'novSpend',
+      label: `${novVsMtdSummary?.novLabel || 'Nov'} Spend`,
+      align: 'right',
+      accessor: r => Math.round(r.novSpend),
+      exportAccessor: r => Math.round(r.novSpend),
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{formatINR(r.novSpend)}</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            {r.novDailyAvgSpend != null ? `${formatINR(r.novDailyAvgSpend)}/day` : '—'}
+            {r.novRoas != null ? ` · ${r.novRoas.toFixed(2)}x` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'curMtdSpend',
+      label: `${novVsMtdSummary?.curLabel || 'Current'} MTD Spend`,
+      align: 'right',
+      accessor: r => Math.round(r.curMtdSpend),
+      exportAccessor: r => Math.round(r.curMtdSpend),
+      render: r => {
+        const delta = r.spendRunRateDeltaPct
+        const tone = delta == null ? '#94a3b8' : delta > 10 ? '#facc15' : delta < -15 ? '#f87171' : '#38bdf8'
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: '#38bdf8' }}>{formatINR(r.curMtdSpend)}</div>
+            <div style={{ fontSize: 10, color: tone }}>
+              {r.curMtdDailyAvgSpend != null ? `${formatINR(r.curMtdDailyAvgSpend)}/day` : '—'}
+              {delta != null ? ` (${delta >= 0 ? '+' : ''}${delta.toFixed(1)}% pace)` : ''}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'inorganicVsOrganic',
+      label: 'Organic (GMV) vs Inorganic (Ads)',
+      align: 'right',
+      accessor: r => Math.round(r.totalGmvSales || r.inorganicSales || 0),
+      exportAccessor: r => `GMV ${Math.round(r.totalGmvSales || 0)} | Inorganic ${Math.round(r.inorganicSales || 0)} | Organic ${r.organicSales != null ? Math.round(r.organicSales) : 'N/A'}`,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', textAlign: 'right' }}>
+          <div style={{ fontWeight: 700, color: '#f1f5f9' }}>GMV {formatINR(r.totalGmvSales)}</div>
+          <div style={{ fontSize: 10, color: '#c084fc' }}>
+            Inorganic (Ads): <strong>{formatINR(r.inorganicSales)}</strong>
+            {r.inorganicSharePct != null ? ` (${r.inorganicSharePct.toFixed(1)}%)` : ''}
+          </div>
+          <div style={{ fontSize: 10, color: '#4ade80' }}>
+            Organic: <strong>{r.organicSales != null ? formatINR(r.organicSales) : 'N/A'}</strong>
+            {r.organicSharePct != null ? ` (${r.organicSharePct.toFixed(1)}%)` : ''}
+            {r.attributionOverlapFlag ? ' *' : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'acosRoas',
+      label: 'ROAS · ACOS · TACoS',
+      align: 'right',
+      accessor: r => r.roas ?? -1,
+      exportAccessor: r => `ROAS ${r.roas != null ? r.roas.toFixed(2) : 'N/A'}x | ACOS ${r.acosPct != null ? r.acosPct.toFixed(1) : 'N/A'}% | TACoS ${r.tacosPct != null ? r.tacosPct.toFixed(1) : 'N/A'}%`,
+      render: r => {
+        const tone = roasTone(r.roas, cfg)
+        return (
+          <div style={{ background: tone.bg, padding: '4px 8px', borderRadius: 6, display: 'inline-block', textAlign: 'right', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 800, color: tone.color }}>{r.roas != null ? `${r.roas.toFixed(2)}x ROAS` : 'N/A'}</div>
+            <div style={{ fontSize: 10, color: '#cbd5e1' }}>
+              {r.acosPct != null ? `ACOS ${r.acosPct.toFixed(1)}%` : 'ACOS —'}
+              {r.tacosPct != null ? ` · TACoS ${r.tacosPct.toFixed(1)}%` : ''}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'weekdayWeekend',
+      label: 'Weekdays (Mon–Fri) vs Weekends (Sat–Sun)',
+      accessor: r => r.wkSales?.liftPct ?? -999,
+      exportAccessor: r => {
+        const ws = r.wkSales || {}
+        const wa = r.wkAds || {}
+        const salesTxt = ws.hasDaily
+          ? `Sales GMV/d Wkdy ${Math.round(ws.wkdyGmvAvg || 0)} (${ws.wkdyDays}d) vs Wknd ${Math.round(ws.wkndGmvAvg || 0)} (${ws.wkndDays}d) [${ws.liftPct != null ? `${ws.liftPct >= 0 ? '+' : ''}${ws.liftPct.toFixed(1)}%` : '—'}]`
+          : 'Sales daily N/A'
+        const adsTxt = wa.hasDaily
+          ? `Ads/d Wkdy ${Math.round(wa.wkdySpendAvg || 0)} (${wa.wkdyRoas != null ? wa.wkdyRoas.toFixed(2) : '—'}x) vs Wknd ${Math.round(wa.wkndSpendAvg || 0)} (${wa.wkndRoas != null ? wa.wkndRoas.toFixed(2) : '—'}x)`
+          : 'Ads monthly only'
+        return `${salesTxt} | ${adsTxt}`
+      },
+      render: r => {
+        const ws = r.wkSales || {}
+        const wa = r.wkAds || {}
+        const liftColor = ws.liftPct == null ? '#94a3b8' : ws.liftPct >= 10 ? '#4ade80' : ws.liftPct <= -10 ? '#f87171' : '#facc15'
+        return (
+          <div style={{ fontSize: 11, whiteSpace: 'nowrap', lineHeight: 1.45 }}>
+            {ws.hasDaily ? (
+              <div>
+                <span style={{ color: '#94a3b8' }}>Sales/d:</span>{' '}
+                <strong style={{ color: '#e2e8f0' }}>{formatINR(ws.wkdyGmvAvg)}</strong>
+                <span style={{ color: '#64748b' }}> ({ws.wkdyDays}d)</span> vs{' '}
+                <strong style={{ color: '#38bdf8' }}>{formatINR(ws.wkndGmvAvg)}</strong>
+                <span style={{ color: '#64748b' }}> ({ws.wkndDays}d)</span>{' '}
+                {ws.liftPct != null && (
+                  <strong style={{ color: liftColor }}>
+                    ({ws.liftPct >= 0 ? '+' : ''}{ws.liftPct.toFixed(1)}%)
+                  </strong>
+                )}
+              </div>
+            ) : (
+              <div style={{ color: '#64748b' }}>Daily Sales GMV N/A in selected scope</div>
+            )}
+            {wa.hasDaily ? (
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                <span style={{ color: '#94a3b8' }}>Ads/d:</span> Spend {formatINR(wa.wkdySpendAvg)} ({wa.wkdyRoas != null ? `${wa.wkdyRoas.toFixed(2)}x` : '—'})
+                {' vs '}
+                {formatINR(wa.wkndSpendAvg)} (<strong style={{ color: '#facc15' }}>{wa.wkndRoas != null ? `${wa.wkndRoas.toFixed(2)}x` : '—'}</strong>)
+              </div>
+            ) : (
+              <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
+                Ads: Monthly sheet only (daily Date N/A — Sales GMV/d active)
+              </div>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'verdict',
+      label: 'Weekday / Weekend Insight & Action',
+      accessor: r => r.verdict,
+      exportAccessor: r => `${r.verdict} — ${r.actionTip}`,
+      render: r => (
+        <div style={{ maxWidth: 260, fontSize: 11, lineHeight: 1.45 }}>
+          <div style={{ fontWeight: 700, color: '#facc15' }}>{r.verdict}</div>
+          <div style={{ color: '#4ade80', marginTop: 2 }}>→ {r.actionTip}</div>
+        </div>
+      ),
+    },
+  ]
+
   return (
     <>
       {/* TABLE 1: PLATFORM-WISE VIEW WITH RCA & OPTIMIZATION */}
@@ -289,6 +450,98 @@ export function AdsOverviewTables({
           emptyMessage="No platform Ads data matches current filters."
         />
       </div>
+
+      {/* NEW TABLE: NOV VS CURRENT MTD SPEND, ORGANIC VS INORGANIC GMV, ACOS/ROAS & WEEKDAY VS WEEKEND */}
+      {novVsMtdSummary && (
+        <div style={cardStyle}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
+                {novVsMtdSummary.novLabel || 'Nov'} vs {novVsMtdSummary.curLabel || 'Current'} MTD Spend · Organic (GMV) vs Inorganic (Ads) · ACOS / ROAS &amp; Weekday vs Weekend
+              </h3>
+              <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+                Compares <strong>{novVsMtdSummary.novLabel} ({novVsMtdSummary.novTotalDays}d)</strong> vs <strong>{novVsMtdSummary.curLabel} MTD ({novVsMtdSummary.curMtdDays}d{novVsMtdSummary.latestCurDate ? ` thru ${novVsMtdSummary.latestCurDate}` : ''})</strong> across <strong>Swiggy Instamart, Amazon Vendor, Blinkit Vendor &amp; Blinkit Seller</strong>. Pure Organic GMV = Total Sales GMV − Ad Revenue (Inorganic Sales).
+              </div>
+            </div>
+            {typeof onChangeNovMtdScope === 'function' && (
+              <div style={{ display: 'flex', gap: 4, background: '#0f172a', padding: 3, borderRadius: 10, border: '1px solid #334155' }}>
+                {[
+                  { id: 'mtd', label: `${novVsMtdSummary.curLabel || 'Current'} MTD` },
+                  { id: 'nov', label: novVsMtdSummary.novLabel || 'Nov Month' },
+                  { id: 'all', label: 'All Dates (Combined)' },
+                ].map(opt => {
+                  const active = novMtdScope === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeNovMtdScope(opt.id)}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: 'none',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: active ? '#3b82f6' : 'transparent',
+                        color: active ? '#fff' : '#94a3b8',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginBottom: 14 }}>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Spend: {novVsMtdSummary.curLabel} MTD vs {novVsMtdSummary.novLabel}</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{formatINR(novMtdTotals.curMtdSpend)}</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                {novVsMtdSummary.novLabel}: <strong>{formatINR(novMtdTotals.novSpend)}</strong> ({formatINR(novMtdTotals.novDailyAvgSpend)}/d → {formatINR(novMtdTotals.curMtdDailyAvgSpend)}/d
+                {novMtdTotals.spendRunRateDeltaPct != null ? `, ${novMtdTotals.spendRunRateDeltaPct >= 0 ? '+' : ''}${novMtdTotals.spendRunRateDeltaPct.toFixed(1)}%` : ''})
+              </div>
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Total GMV · Organic vs Inorganic</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{formatINR(novMtdTotals.totalGmvSales)}</div>
+              <div style={{ fontSize: 11, marginTop: 2 }}>
+                <span style={{ color: '#4ade80' }}>Organic: {formatINR(novMtdTotals.totalOrganicSales)} ({novMtdTotals.organicSharePct != null ? `${novMtdTotals.organicSharePct.toFixed(1)}%` : '—'})</span>
+                {' · '}
+                <span style={{ color: '#c084fc' }}>Ads: {formatINR(novMtdTotals.inorganicSales)} ({novMtdTotals.inorganicSharePct != null ? `${novMtdTotals.inorganicSharePct.toFixed(1)}%` : '—'})</span>
+              </div>
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>ROAS · ACOS · TACoS ({novMtdScope === 'nov' ? novVsMtdSummary.novLabel : novMtdScope === 'all' ? 'All' : `${novVsMtdSummary.curLabel} MTD`})</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: roasTone(novMtdTotals.roas, cfg).color, marginTop: 2 }}>
+                {novMtdTotals.roas != null ? `${novMtdTotals.roas.toFixed(2)}x ROAS` : 'N/A'}
+              </div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                ACOS: <strong>{novMtdTotals.acosPct != null ? `${novMtdTotals.acosPct.toFixed(1)}%` : '—'}</strong> · TACoS vs GMV: <strong>{novMtdTotals.tacosPct != null ? `${novMtdTotals.tacosPct.toFixed(1)}%` : '—'}</strong>
+              </div>
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Weekday vs Weekend GMV Split</div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#facc15', marginTop: 2 }}>
+                Wkdy {formatINR(novMtdTotals.wkdyGmvTotal)} · Wknd {formatINR(novMtdTotals.wkndGmvTotal)}
+              </div>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                Per-day normalized lift &amp; Blinkit daily Ads ROAS shown per channel below
+              </div>
+            </div>
+          </div>
+
+          <DataTable
+            columns={novMtdColumns}
+            rows={novMtdRows}
+            pageSize={10}
+            filename="ads_nov_vs_mtd_organic_weekday_weekend.csv"
+            emptyMessage="No Ads / Sales channel rows available for Nov vs MTD & Weekday/Weekend analysis."
+          />
+        </div>
+      )}
 
       {/* TABLE 2: LAST 2 DAYS ADS COMPARISON VIEW + RCA & FIX SUGGESTIONS */}
       <div style={cardStyle}>

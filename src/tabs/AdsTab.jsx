@@ -31,7 +31,9 @@ import {
   evaluateAdsAlerts,
   buildPlatformOverviewWithRca,
   buildLastTwoPeriodsAdsComparison,
+  buildNovVsMtdOrganicWeekdaySummary,
 } from '../lib/ads/adsInsights'
+import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { StatCard, ChartEmpty, ProfileSection } from '../components/ui'
 import AdsPlatformBudgetView from '../components/ads/AdsPlatformBudgetView'
 import { AdsOverviewTables } from '../components/ads/AdsOverviewTables'
@@ -63,8 +65,11 @@ const SUB_VIEWS = [
 ]
 
 export default function AdsTab({ globalPlatform = 'All' }) {
+  const salesFeed = useSalesFeed()
+  const salesRows = useMemo(() => salesFeed?.sourceData?.sales || [], [salesFeed])
   const [alertRules, setAlertRules] = useState(() => ({ ...adsConfig.alerts }))
   const cfg = useMemo(() => resolveAdsConfig({ ...adsConfig, alerts: alertRules }), [alertRules])
+  const [novMtdScope, setNovMtdScope] = useState('mtd')
 
   const [rawRows, setRawRows] = useState([])
   const [health, setHealth] = useState([])
@@ -194,6 +199,17 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const twoPeriods = useMemo(
     () => buildLastTwoPeriodsAdsComparison(rawRows, filters, cfg),
     [rawRows, filters, cfg],
+  )
+
+  const novVsMtdSummary = useMemo(
+    () => buildNovVsMtdOrganicWeekdaySummary({
+      adsRows: rawRows,
+      salesRows,
+      selectedPlatform,
+      windowScope: novMtdScope,
+      config: cfg,
+    }),
+    [rawRows, salesRows, selectedPlatform, novMtdScope, cfg],
   )
 
   const applyQuickRange = (preset) => {
@@ -592,6 +608,9 @@ export default function AdsTab({ globalPlatform = 'All' }) {
               <AdsOverviewTables
                 platformRcaRows={platformRcaRows}
                 twoPeriods={twoPeriods}
+                novVsMtdSummary={novVsMtdSummary}
+                novMtdScope={novMtdScope}
+                onChangeNovMtdScope={setNovMtdScope}
                 selectedPlatform={selectedPlatform}
                 cfg={cfg}
               />
