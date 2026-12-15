@@ -1285,11 +1285,31 @@ export function buildNovVsMtdOrganicWeekdaySummary({
     const organicSharePct = totalGmvSales > 0 ? (organicSales / totalGmvSales) * 100 : null
     const inorganicSharePct = totalGmvSales > 0 ? Math.min(100, (inorganicSales / totalGmvSales) * 100) : null
     const attributionOverlapFlag = totalGmvSales > 0 && inorganicSales > totalGmvSales
-    const tacosPct = totalGmvSales > 0 ? (scopedAdsM.spend / totalGmvSales) * 100 : null
 
-    // Weekday vs Weekend breakdown (daily sales across all 4 + daily ads where Date exists)
+    // GMV-anchored ROAS, ACOS & TACOS (plus Ad-attributed ROAS/ACOS)
+    const adRoas = scopedAdsM.roas
+    const adAcosPct = scopedAdsM.acos
+    const gmvRoas = scopedAdsM.spend > 0 && totalGmvSales > 0 ? totalGmvSales / scopedAdsM.spend : scopedAdsM.roas
+    const tacosPct = totalGmvSales > 0 ? (scopedAdsM.spend / totalGmvSales) * 100 : null
+    const novGmvRoas = novM.spend > 0 && novSalesGmv > 0 ? novSalesGmv / novM.spend : novM.roas
+    const novTacosPct = novSalesGmv > 0 ? (novM.spend / novSalesGmv) * 100 : null
+    const curMtdGmvRoas = curM.spend > 0 && curMtdSalesGmv > 0 ? curMtdSalesGmv / curM.spend : curM.roas
+    const curMtdTacosPct = curMtdSalesGmv > 0 ? (curM.spend / curMtdSalesGmv) * 100 : null
+
+    // Weekday vs Weekend breakdown (daily sales GMV across all 4 + daily ads where Date exists)
     const wkSales = summarizeWeekdayWeekendSales(scopedSales)
     const wkAds = summarizeWeekdayWeekendAds(scopedAds)
+
+    const scopedTotalDays = (wkSales.wkdyDays + wkSales.wkndDays) || (windowScope === 'nov' ? novTotalDays : windowScope === 'mtd' ? curMtdDays : novTotalDays + curMtdDays)
+    const proratedDailySpend = (!wkAds.hasDaily && scopedTotalDays > 0 && scopedAdsM.spend > 0)
+      ? scopedAdsM.spend / scopedTotalDays
+      : null
+    const wkdySpendEff = wkAds.hasDaily ? wkAds.wkdySpendAvg : proratedDailySpend
+    const wkndSpendEff = wkAds.hasDaily ? wkAds.wkndSpendAvg : proratedDailySpend
+    const wkdyGmvRoas = (wkSales.wkdyGmvAvg && wkdySpendEff > 0) ? wkSales.wkdyGmvAvg / wkdySpendEff : null
+    const wkndGmvRoas = (wkSales.wkndGmvAvg && wkndSpendEff > 0) ? wkSales.wkndGmvAvg / wkndSpendEff : null
+    const wkdyTacosPct = (wkSales.wkdyGmvAvg > 0 && wkdySpendEff != null) ? (wkdySpendEff / wkSales.wkdyGmvAvg) * 100 : null
+    const wkndTacosPct = (wkSales.wkndGmvAvg > 0 && wkndSpendEff != null) ? (wkndSpendEff / wkSales.wkndGmvAvg) * 100 : null
 
     let verdict = 'Balanced Week'
     if (wkSales.liftPct != null) {
@@ -1311,10 +1331,13 @@ export function buildNovVsMtdOrganicWeekdaySummary({
     let actionTip = 'Hold current day-of-week budget split'
     if (wkAds.hasDaily && wkAds.wkndRoas != null && wkAds.wkdyRoas != null) {
       if (wkAds.wkndRoas >= cfg.targetRoas && wkAds.wkndRoas > wkAds.wkdyRoas + 0.4) {
-        actionTip = `Shift +20% Ads budget to Sat–Sun (${wkAds.wkndRoas.toFixed(2)}x wknd ROAS vs ${wkAds.wkdyRoas.toFixed(2)}x wkdy)`
+        actionTip = `Shift +20% Ads budget to Sat–Sun (${wkAds.wkndRoas.toFixed(2)}x wknd Ad ROAS vs ${wkAds.wkdyRoas.toFixed(2)}x wkdy)`
       } else if (wkAds.wkdyRoas >= wkAds.wkndRoas + 0.5) {
-        actionTip = `Focus bids Mon–Fri (${wkAds.wkdyRoas.toFixed(2)}x wkdy ROAS); cap Sat–Sun spend`
+        actionTip = `Focus bids Mon–Fri (${wkAds.wkdyRoas.toFixed(2)}x wkdy Ad ROAS); cap Sat–Sun spend`
       }
+    } else if (wkndGmvRoas != null && wkdyGmvRoas != null && wkSales.liftPct != null) {
+      if (wkSales.liftPct >= 10) actionTip = `Boost Fri–Sun stock & bids (+${wkSales.liftPct.toFixed(0)}% wknd GMV/d · ${wkndGmvRoas.toFixed(1)}x GMV ROAS)`
+      else if (wkSales.liftPct <= -10) actionTip = `Focus Mon–Fri visibility (${wkdyGmvRoas.toFixed(1)}x wkdy GMV ROAS vs ${wkndGmvRoas.toFixed(1)}x wknd)`
     } else if (wkSales.liftPct != null) {
       if (wkSales.liftPct >= 10) actionTip = `Boost Fri–Sun stock & ad budget (+${wkSales.liftPct.toFixed(0)}% weekend GMV/d)`
       else if (wkSales.liftPct <= -10) actionTip = `Prioritize Mon–Fri visibility (${Math.abs(wkSales.liftPct).toFixed(0)}% stronger weekday GMV/d)`
@@ -1329,14 +1352,20 @@ export function buildNovVsMtdOrganicWeekdaySummary({
       novSpend: novM.spend,
       novDailyAvgSpend,
       novAdRevenue: novM.adRevenue ?? 0,
-      novRoas: novM.roas,
-      novAcos: novM.acos,
+      novRoas: novGmvRoas,
+      novAdRoas: novM.roas,
+      novAcos: novTacosPct ?? novM.acos,
+      novAdAcos: novM.acos,
+      novTacosPct,
       novSalesGmv,
       curMtdSpend: curM.spend,
       curMtdDailyAvgSpend,
       curMtdAdRevenue: curM.adRevenue ?? 0,
-      curMtdRoas: curM.roas,
-      curMtdAcos: curM.acos,
+      curMtdRoas: curMtdGmvRoas,
+      curMtdAdRoas: curM.roas,
+      curMtdAcos: curMtdTacosPct ?? curM.acos,
+      curMtdAdAcos: curM.acos,
+      curMtdTacosPct,
       curMtdSalesGmv,
       spendRunRateDeltaPct,
       spendTotalDeltaPct,
@@ -1348,11 +1377,20 @@ export function buildNovVsMtdOrganicWeekdaySummary({
       organicSharePct,
       inorganicSharePct,
       attributionOverlapFlag,
-      roas: scopedAdsM.roas,
-      acosPct: scopedAdsM.acos,
+      roas: gmvRoas,
+      adRoas,
+      acosPct: tacosPct ?? adAcosPct,
+      adAcosPct,
       tacosPct,
       wkSales,
-      wkAds,
+      wkAds: {
+        ...wkAds,
+        wkdyGmvRoas,
+        wkndGmvRoas,
+        wkdyTacosPct,
+        wkndTacosPct,
+        spendIsProrated: Boolean(proratedDailySpend),
+      },
       verdict,
       actionTip,
     }
@@ -1403,13 +1441,17 @@ export function buildNovVsMtdOrganicWeekdaySummary({
       totalOrganicSales,
       organicSharePct: totals.totalGmvSales > 0 ? (totalOrganicSales / totals.totalGmvSales) * 100 : null,
       inorganicSharePct: totals.totalGmvSales > 0 ? Math.min(100, (totals.inorganicSales / totals.totalGmvSales) * 100) : null,
-      roas: totals.adSpend > 0 ? totals.inorganicSales / totals.adSpend : null,
-      acosPct: totals.inorganicSales > 0 ? (totals.adSpend / totals.inorganicSales) * 100 : null,
+      roas: totals.adSpend > 0 && totals.totalGmvSales > 0 ? totals.totalGmvSales / totals.adSpend : (totals.adSpend > 0 ? totals.inorganicSales / totals.adSpend : null),
+      adRoas: totals.adSpend > 0 ? totals.inorganicSales / totals.adSpend : null,
+      acosPct: totals.totalGmvSales > 0 ? (totals.adSpend / totals.totalGmvSales) * 100 : (totals.inorganicSales > 0 ? (totals.adSpend / totals.inorganicSales) * 100 : null),
+      adAcosPct: totals.inorganicSales > 0 ? (totals.adSpend / totals.inorganicSales) * 100 : null,
       tacosPct: totals.totalGmvSales > 0 ? (totals.adSpend / totals.totalGmvSales) * 100 : null,
-      novRoas: totals.novSpend > 0 ? totals.novAdRevenue / totals.novSpend : null,
-      novAcosPct: totals.novAdRevenue > 0 ? (totals.novSpend / totals.novAdRevenue) * 100 : null,
-      curMtdRoas: totals.curMtdSpend > 0 ? totals.curMtdAdRevenue / totals.curMtdSpend : null,
-      curMtdAcosPct: totals.curMtdAdRevenue > 0 ? (totals.curMtdSpend / totals.curMtdAdRevenue) * 100 : null,
+      novRoas: totals.novSpend > 0 && totals.novSalesGmv > 0 ? totals.novSalesGmv / totals.novSpend : (totals.novSpend > 0 ? totals.novAdRevenue / totals.novSpend : null),
+      novAdRoas: totals.novSpend > 0 ? totals.novAdRevenue / totals.novSpend : null,
+      novAcosPct: totals.novSalesGmv > 0 ? (totals.novSpend / totals.novSalesGmv) * 100 : (totals.novAdRevenue > 0 ? (totals.novSpend / totals.novAdRevenue) * 100 : null),
+      curMtdRoas: totals.curMtdSpend > 0 && totals.curMtdSalesGmv > 0 ? totals.curMtdSalesGmv / totals.curMtdSpend : (totals.curMtdSpend > 0 ? totals.curMtdAdRevenue / totals.curMtdSpend : null),
+      curMtdAdRoas: totals.curMtdSpend > 0 ? totals.curMtdAdRevenue / totals.curMtdSpend : null,
+      curMtdAcosPct: totals.curMtdSalesGmv > 0 ? (totals.curMtdSpend / totals.curMtdSalesGmv) * 100 : (totals.curMtdAdRevenue > 0 ? (totals.curMtdSpend / totals.curMtdAdRevenue) * 100 : null),
       novDailyAvgSpend: totalNovDaily,
       curMtdDailyAvgSpend: totalCurMtdDaily,
       spendRunRateDeltaPct: pctDelta(totalCurMtdDaily, totalNovDaily),

@@ -345,18 +345,18 @@ export function AdsOverviewTables({
     },
     {
       key: 'acosRoas',
-      label: 'ROAS · ACOS · TACoS',
+      label: 'GMV ROAS · ACOS · TACoS',
       align: 'right',
       accessor: r => r.roas ?? -1,
-      exportAccessor: r => `ROAS ${r.roas != null ? r.roas.toFixed(2) : 'N/A'}x | ACOS ${r.acosPct != null ? r.acosPct.toFixed(1) : 'N/A'}% | TACoS ${r.tacosPct != null ? r.tacosPct.toFixed(1) : 'N/A'}%`,
+      exportAccessor: r => `GMV ROAS ${r.roas != null ? r.roas.toFixed(2) : 'N/A'}x | TACoS (GMV) ${r.tacosPct != null ? r.tacosPct.toFixed(1) : 'N/A'}% | Ad ROAS ${r.adRoas != null ? r.adRoas.toFixed(2) : 'N/A'}x | Ad ACOS ${r.adAcosPct != null ? r.adAcosPct.toFixed(1) : 'N/A'}%`,
       render: r => {
         const tone = roasTone(r.roas, cfg)
         return (
           <div style={{ background: tone.bg, padding: '4px 8px', borderRadius: 6, display: 'inline-block', textAlign: 'right', whiteSpace: 'nowrap' }}>
-            <div style={{ fontWeight: 800, color: tone.color }}>{r.roas != null ? `${r.roas.toFixed(2)}x ROAS` : 'N/A'}</div>
+            <div style={{ fontWeight: 800, color: tone.color }}>{r.roas != null ? `${r.roas.toFixed(2)}x GMV ROAS` : 'N/A'}</div>
             <div style={{ fontSize: 10, color: '#cbd5e1' }}>
-              {r.acosPct != null ? `ACOS ${r.acosPct.toFixed(1)}%` : 'ACOS —'}
-              {r.tacosPct != null ? ` · TACoS ${r.tacosPct.toFixed(1)}%` : ''}
+              {r.tacosPct != null ? `TACoS ${r.tacosPct.toFixed(1)}%` : 'TACoS —'}
+              {r.adAcosPct != null ? ` · Ad ACOS ${r.adAcosPct.toFixed(1)}% (${r.adRoas != null ? `${r.adRoas.toFixed(2)}x` : '—'})` : ''}
             </div>
           </div>
         )
@@ -372,10 +372,13 @@ export function AdsOverviewTables({
         const salesTxt = ws.hasDaily
           ? `Sales GMV/d Wkdy ${Math.round(ws.wkdyGmvAvg || 0)} (${ws.wkdyDays}d) vs Wknd ${Math.round(ws.wkndGmvAvg || 0)} (${ws.wkndDays}d) [${ws.liftPct != null ? `${ws.liftPct >= 0 ? '+' : ''}${ws.liftPct.toFixed(1)}%` : '—'}]`
           : 'Sales daily N/A'
+        const gmvTxt = wa.wkdyGmvRoas != null
+          ? `GMV ROAS Wkdy ${wa.wkdyGmvRoas.toFixed(2)}x (${wa.wkdyTacosPct?.toFixed(1)}% TACoS) vs Wknd ${wa.wkndGmvRoas != null ? `${wa.wkndGmvRoas.toFixed(2)}x (${wa.wkndTacosPct?.toFixed(1)}% TACoS)` : '—'}`
+          : ''
         const adsTxt = wa.hasDaily
-          ? `Ads/d Wkdy ${Math.round(wa.wkdySpendAvg || 0)} (${wa.wkdyRoas != null ? wa.wkdyRoas.toFixed(2) : '—'}x) vs Wknd ${Math.round(wa.wkndSpendAvg || 0)} (${wa.wkndRoas != null ? wa.wkndRoas.toFixed(2) : '—'}x)`
-          : 'Ads monthly only'
-        return `${salesTxt} | ${adsTxt}`
+          ? `Ads/d Wkdy ${Math.round(wa.wkdySpendAvg || 0)} (${wa.wkdyRoas != null ? wa.wkdyRoas.toFixed(2) : '—'}x Ad) vs Wknd ${Math.round(wa.wkndSpendAvg || 0)} (${wa.wkndRoas != null ? wa.wkndRoas.toFixed(2) : '—'}x Ad)`
+          : 'Ads monthly avg'
+        return [salesTxt, gmvTxt, adsTxt].filter(Boolean).join(' | ')
       },
       render: r => {
         const ws = r.wkSales || {}
@@ -385,7 +388,7 @@ export function AdsOverviewTables({
           <div style={{ fontSize: 11, whiteSpace: 'nowrap', lineHeight: 1.45 }}>
             {ws.hasDaily ? (
               <div>
-                <span style={{ color: '#94a3b8' }}>Sales/d:</span>{' '}
+                <span style={{ color: '#94a3b8' }}>GMV/d:</span>{' '}
                 <strong style={{ color: '#e2e8f0' }}>{formatINR(ws.wkdyGmvAvg)}</strong>
                 <span style={{ color: '#64748b' }}> ({ws.wkdyDays}d)</span> vs{' '}
                 <strong style={{ color: '#38bdf8' }}>{formatINR(ws.wkndGmvAvg)}</strong>
@@ -399,15 +402,19 @@ export function AdsOverviewTables({
             ) : (
               <div style={{ color: '#64748b' }}>Daily Sales GMV N/A in selected scope</div>
             )}
-            {wa.hasDaily ? (
+            {wa.wkdyGmvRoas != null && wa.wkndGmvRoas != null && (
               <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
-                <span style={{ color: '#94a3b8' }}>Ads/d:</span> Spend {formatINR(wa.wkdySpendAvg)} ({wa.wkdyRoas != null ? `${wa.wkdyRoas.toFixed(2)}x` : '—'})
+                <span style={{ color: '#94a3b8' }}>GMV ROAS / TACoS{wa.spendIsProrated ? ' (est)' : ''}:</span>{' '}
+                Wkdy <strong>{wa.wkdyGmvRoas.toFixed(1)}x</strong> ({wa.wkdyTacosPct?.toFixed(1)}%)
                 {' vs '}
-                {formatINR(wa.wkndSpendAvg)} (<strong style={{ color: '#facc15' }}>{wa.wkndRoas != null ? `${wa.wkndRoas.toFixed(2)}x` : '—'}</strong>)
+                Wknd <strong style={{ color: '#4ade80' }}>{wa.wkndGmvRoas.toFixed(1)}x</strong> ({wa.wkndTacosPct?.toFixed(1)}%)
               </div>
-            ) : (
-              <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
-                Ads: Monthly sheet only (daily Date N/A — Sales GMV/d active)
+            )}
+            {wa.hasDaily && (
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 1 }}>
+                Ads/d: {formatINR(wa.wkdySpendAvg)} ({wa.wkdyRoas != null ? `${wa.wkdyRoas.toFixed(2)}x` : '—'} Ad)
+                {' vs '}
+                {formatINR(wa.wkndSpendAvg)} ({wa.wkndRoas != null ? `${wa.wkndRoas.toFixed(2)}x` : '—'} Ad)
               </div>
             )}
           </div>
@@ -514,12 +521,12 @@ export function AdsOverviewTables({
               </div>
             </div>
             <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>ROAS · ACOS · TACoS ({novMtdScope === 'nov' ? novVsMtdSummary.novLabel : novMtdScope === 'all' ? 'All' : `${novVsMtdSummary.curLabel} MTD`})</div>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>GMV ROAS · TACoS · Ad ACOS ({novMtdScope === 'nov' ? novVsMtdSummary.novLabel : novMtdScope === 'all' ? 'All' : `${novVsMtdSummary.curLabel} MTD`})</div>
               <div style={{ fontSize: 18, fontWeight: 800, color: roasTone(novMtdTotals.roas, cfg).color, marginTop: 2 }}>
-                {novMtdTotals.roas != null ? `${novMtdTotals.roas.toFixed(2)}x ROAS` : 'N/A'}
+                {novMtdTotals.roas != null ? `${novMtdTotals.roas.toFixed(2)}x GMV ROAS` : 'N/A'}
               </div>
               <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                ACOS: <strong>{novMtdTotals.acosPct != null ? `${novMtdTotals.acosPct.toFixed(1)}%` : '—'}</strong> · TACoS vs GMV: <strong>{novMtdTotals.tacosPct != null ? `${novMtdTotals.tacosPct.toFixed(1)}%` : '—'}</strong>
+                TACoS (GMV): <strong>{novMtdTotals.tacosPct != null ? `${novMtdTotals.tacosPct.toFixed(1)}%` : '—'}</strong> · Ad ACOS: <strong>{novMtdTotals.adAcosPct != null ? `${novMtdTotals.adAcosPct.toFixed(1)}%` : '—'}</strong> ({novMtdTotals.adRoas != null ? `${novMtdTotals.adRoas.toFixed(2)}x` : '—'})
               </div>
             </div>
             <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
