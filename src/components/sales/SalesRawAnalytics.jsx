@@ -276,6 +276,30 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       ) : '—',
     },
     {
+      key: 'purchaseCostTotal',
+      label: 'GEM / Prod Cost',
+      align: 'right',
+      accessor: r => r.purchaseCostTotal ?? r.gemCostTotal ?? -1,
+      exportAccessor: r => r.purchaseCostTotal != null ? Math.round(r.purchaseCostTotal) : (r.gemCostTotal != null ? Math.round(r.gemCostTotal) : ''),
+      render: r => {
+        const hasProd = r.purchaseCostTotal != null
+        const hasGem = r.gemCostTotal != null
+        if (!hasProd && !hasGem) return <span style={{ color: '#64748b' }}>—</span>
+        const distinctGem = hasProd && hasGem && Math.abs(r.gemCostTotal - r.purchaseCostTotal) > 1
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ color: '#c084fc', fontWeight: 600 }}>
+              {hasProd ? currency(r.purchaseCostTotal) : currency(r.gemCostTotal)}
+            </div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              {hasProd && r.currentProdCostPerUnit != null ? `${distinctGem ? 'Prod ' : 'GEM/Prod '}₹${number(r.currentProdCostPerUnit, 1)}/u` : ''}
+              {distinctGem ? ` · GEM ${currency(r.gemCostTotal)} (₹${number(r.currentGemCostPerUnit, 1)}/u)` : ''}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
       key: 'adsSpend',
       label: 'Ads Spend',
       align: 'right',
@@ -292,7 +316,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     },
     {
       key: 'netProfitAfterAds',
-      label: 'Net P&L (After Ads)',
+      label: 'P&L vs Inv (After Ads)',
       align: 'right',
       accessor: r => r.netProfitAfterAds ?? -99999999,
       render: r => {
@@ -307,6 +331,36 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
             {r.netVsInvoice != null && (
               <div style={{ fontSize: 10, color: '#64748b' }}>Pre-Ads: {r.netVsInvoice >= 0 ? '+' : ''}{currency(r.netVsInvoice)}</div>
             )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'netProfitVsProdAfterAds',
+      label: 'P&L vs GEM / Prod (After Ads)',
+      align: 'right',
+      accessor: r => (r.netProfitVsProdAfterAds ?? r.netProfitVsGemAfterAds) ?? -99999999,
+      exportAccessor: r => {
+        const v = r.netProfitVsProdAfterAds ?? r.netProfitVsGemAfterAds
+        return v != null ? Math.round(v) : ''
+      },
+      render: r => {
+        const val = r.netProfitVsProdAfterAds ?? r.netProfitVsGemAfterAds
+        if (val == null) return <span style={{ color: '#64748b' }}>—</span>
+        const pos = val >= 0
+        const pct = r.netProfitVsProdAfterAdsPct ?? r.netProfitVsGemAfterAdsPct
+        const preAds = r.netVsProd ?? r.netVsGem
+        const distinctGem = r.netProfitVsProdAfterAds != null && r.netProfitVsGemAfterAds != null && Math.abs(r.netProfitVsGemAfterAds - r.netProfitVsProdAfterAds) > 1
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
+              {pos ? '+' : ''}{currency(val)}
+              {pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''}
+            </div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              {preAds != null ? `Pre-Ads: ${preAds >= 0 ? '+' : ''}${currency(preAds)}` : ''}
+              {distinctGem ? ` · GEM: ${r.netProfitVsGemAfterAds >= 0 ? '+' : ''}${currency(r.netProfitVsGemAfterAds)}` : ''}
+            </div>
           </div>
         )
       },
@@ -774,13 +828,22 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       accessor: r => (r.netVsInvoiceAfterAds ?? r.netVsInvoice) ?? -99999999,
       render: r => {
         const val = r.netVsInvoiceAfterAds ?? r.netVsInvoice
-        if (val == null) return <span style={{ color: '#64748b' }}>—</span>
-        const pos = val >= 0
+        if (val == null && r.netVsPurchaseAfterAds == null) return <span style={{ color: '#64748b' }}>—</span>
+        const pos = (val ?? 0) >= 0
         const pct = r.netVsInvoiceAfterAdsPct ?? r.netVsInvoicePct
         return (
           <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>{pos ? '+' : ''}{currency(val)}</div>
-            {pct != null && <div style={{ fontSize: 10, color: pos ? '#4ade80' : '#fca5a5' }}>{pct >= 0 ? '+' : ''}{pct.toFixed(1)}%</div>}
+            {val != null && (
+              <div style={{ fontWeight: 700, color: pos ? '#4ade80' : '#f87171' }}>
+                {pos ? '+' : ''}{currency(val)}
+                {pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''}
+              </div>
+            )}
+            {r.netVsPurchaseAfterAds != null && (
+              <div style={{ fontSize: 10, color: r.netVsPurchaseAfterAds >= 0 ? '#86efac' : '#fca5a5' }}>
+                vs Prod/GEM: {r.netVsPurchaseAfterAds >= 0 ? '+' : ''}{currency(r.netVsPurchaseAfterAds)}
+              </div>
+            )}
           </div>
         )
       },
@@ -1111,13 +1174,13 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           value={netAfterAds != null ? `${netAfterAds >= 0 ? '+' : ''}${currency(netAfterAds)}` : '—'}
           valueColor={netPnlColor}
           change={kpis.invoiceCostTotal != null
-            ? `Inv: ${currency(kpis.invoiceCostTotal)}${kpis.purchaseCostTotal != null ? ` · Prod: ${currency(kpis.purchaseCostTotal)}` : ''} · Ads: ${currency(kpis.adsSpendTotal)} (${netAfterAdsPct >= 0 ? '+' : ''}${netAfterAdsPct?.toFixed(1)}%)`
+            ? `Inv P&L · ${kpis.netVsProdAfterAds != null ? `Prod P&L: ${kpis.netVsProdAfterAds >= 0 ? '+' : ''}${currency(kpis.netVsProdAfterAds)}` : ''} · Ads: ${currency(kpis.adsSpendTotal)} (${netAfterAdsPct >= 0 ? '+' : ''}${netAfterAdsPct?.toFixed(1)}%)`
             : 'Loading sheet invoice cost…'}
           changeColor="#94a3b8"
-          tooltipStyle={{ minWidth: 310, maxWidth: 420 }}
+          tooltipStyle={{ minWidth: 320, maxWidth: 440 }}
           tooltip={kpis.invoiceCostTotal != null ? (
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Net P&amp;L, Invoice &amp; Production Cost vs Sold Qty</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Net P&amp;L vs Invoice, GEM &amp; Production Cost</div>
               <TooltipRow label="GMV" value={currency(kpis.grossSales)} />
               <TooltipRow label="Net Revenue" value={currency(kpis.netRevenue)} valueColor="#38bdf8" />
               <TooltipRow label="Total Sold Qty" value={`${number(kpis.totalUnits)} units`} />
@@ -1133,16 +1196,29 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                   valueColor="#c084fc"
                 />
               )}
-              {kpis.netVsPurchase != null && (
+              {kpis.gemCostTotal != null && kpis.purchaseCostTotal != null && Math.abs(kpis.gemCostTotal - kpis.purchaseCostTotal) > 1 && (
                 <TooltipRow
-                  label="Net Margin vs Prod Cost"
-                  value={`${kpis.netVsPurchase >= 0 ? '+' : ''}${currency(kpis.netVsPurchase)}`}
-                  valueColor={kpis.netVsPurchase >= 0 ? '#4ade80' : '#f87171'}
+                  label="GEM Cost vs Sold Qty"
+                  value={`${currency(kpis.gemCostTotal)} (${currency(kpis.gemCostPerSoldUnit)}/u)`}
+                  valueColor="#c084fc"
                 />
               )}
-              <TooltipRow label="Pre-Ads P&L vs Inv" value={currency(kpis.netVsInvoice)} valueColor={kpis.netVsInvoice >= 0 ? '#4ade80' : '#f87171'} />
               <TooltipRow label="Total Ads Cost" value={`-${currency(kpis.adsSpendTotal)}`} valueColor="#f59e0b" />
-              <TooltipRow label="Net P&L After Ads" value={currency(netAfterAds)} valueColor={netPnlColor} />
+              <TooltipRow label="P&L vs Invoice (After Ads)" value={`${netAfterAds >= 0 ? '+' : ''}${currency(netAfterAds)}`} valueColor={netPnlColor} />
+              {kpis.netVsProdAfterAds != null && (
+                <TooltipRow
+                  label="P&L vs Prod Cost (After Ads)"
+                  value={`${kpis.netVsProdAfterAds >= 0 ? '+' : ''}${currency(kpis.netVsProdAfterAds)}${kpis.netVsProdAfterAdsPct != null ? ` (${kpis.netVsProdAfterAdsPct >= 0 ? '+' : ''}${kpis.netVsProdAfterAdsPct.toFixed(1)}%)` : ''}`}
+                  valueColor={kpis.netVsProdAfterAds >= 0 ? '#4ade80' : '#f87171'}
+                />
+              )}
+              {kpis.netVsGemAfterAds != null && kpis.netVsProdAfterAds != null && Math.abs(kpis.netVsGemAfterAds - kpis.netVsProdAfterAds) > 1 && (
+                <TooltipRow
+                  label="P&L vs GEM Cost (After Ads)"
+                  value={`${kpis.netVsGemAfterAds >= 0 ? '+' : ''}${currency(kpis.netVsGemAfterAds)}${kpis.netVsGemAfterAdsPct != null ? ` (${kpis.netVsGemAfterAdsPct >= 0 ? '+' : ''}${kpis.netVsGemAfterAdsPct.toFixed(1)}%)` : ''}`}
+                  valueColor={kpis.netVsGemAfterAds >= 0 ? '#4ade80' : '#f87171'}
+                />
+              )}
               {dashboard.platformComparison.length > 0 && (
                 <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #334155' }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1', marginBottom: 4 }}>Platform Breakdown (Cost vs Sold Qty)</div>

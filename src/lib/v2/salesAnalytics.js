@@ -1121,6 +1121,11 @@ export function calculateQCommerceDashboard({
         invoiceCostTotal: 0,
         hasInvoiceCost: false,
         purchaseCostTotal: 0,
+        hasPurchaseCost: false,
+        purchaseCostUnits: 0,
+        gemCostTotal: 0,
+        hasGemCost: false,
+        gemCostUnits: 0,
         unitsSold: 0,
         orders: 0,
         tonnageKg: 0,
@@ -1135,7 +1140,16 @@ export function calculateQCommerceDashboard({
       chAgg.invoiceCostTotal += rowInvCost
       chAgg.hasInvoiceCost = true
     }
-    if (econ.purchaseCostTotal != null) chAgg.purchaseCostTotal += rowPurchCost
+    if (econ.purchaseCostTotal != null) {
+      chAgg.purchaseCostTotal += rowPurchCost
+      chAgg.hasPurchaseCost = true
+      chAgg.purchaseCostUnits += units
+    }
+    if (econ.gemCostTotal != null) {
+      chAgg.gemCostTotal += rowGemCost
+      chAgg.hasGemCost = true
+      chAgg.gemCostUnits += units
+    }
     chAgg.unitsSold += units
     chAgg.orders += orders
     chAgg.tonnageKg += econ.derivedTonnageKg
@@ -1373,6 +1387,11 @@ export function calculateQCommerceDashboard({
         invoiceCostTotal: 0,
         hasInvoiceCost: false,
         purchaseCostTotal: 0,
+        hasPurchaseCost: false,
+        purchaseCostUnits: 0,
+        gemCostTotal: 0,
+        hasGemCost: false,
+        gemCostUnits: 0,
         unitsSold: 0,
         orders: 0,
         tonnageKg: 0,
@@ -1409,6 +1428,17 @@ export function calculateQCommerceDashboard({
     const netProfitAfterAds = ch.hasInvoiceCost ? (ch.netRevenue - ch.invoiceCostTotal - adsSpend) : (adsSpend > 0 ? ch.netRevenue - adsSpend : null)
     const totalOutflow = (ch.hasInvoiceCost ? ch.invoiceCostTotal : 0) + adsSpend
     const netProfitAfterAdsPct = netProfitAfterAds != null && totalOutflow > 0 ? (netProfitAfterAds / totalOutflow) * 100 : null
+
+    const netVsProd = ch.hasPurchaseCost ? ch.netRevenue - ch.purchaseCostTotal : null
+    const prodOutflow = (ch.hasPurchaseCost ? ch.purchaseCostTotal : 0) + adsSpend
+    const netProfitVsProdAfterAds = ch.hasPurchaseCost ? (ch.netRevenue - ch.purchaseCostTotal - adsSpend) : null
+    const netProfitVsProdAfterAdsPct = netProfitVsProdAfterAds != null && prodOutflow > 0 ? (netProfitVsProdAfterAds / prodOutflow) * 100 : null
+
+    const netVsGem = ch.hasGemCost ? ch.netRevenue - ch.gemCostTotal : null
+    const gemOutflow = (ch.hasGemCost ? ch.gemCostTotal : 0) + adsSpend
+    const netProfitVsGemAfterAds = ch.hasGemCost ? (ch.netRevenue - ch.gemCostTotal - adsSpend) : null
+    const netProfitVsGemAfterAdsPct = netProfitVsGemAfterAds != null && gemOutflow > 0 ? (netProfitVsGemAfterAds / gemOutflow) * 100 : null
+
     const mrpStat = channelMrpTotals.get(ch.channel)
     const avgMrp = mrpStat?.units > 0 ? mrpStat.mrpVal / mrpStat.units : null
     const diag = diagnoseLossAndFix({
@@ -1428,6 +1458,16 @@ export function calculateQCommerceDashboard({
       adsPctOfNet: ch.netRevenue > 0 ? (adsSpend / ch.netRevenue) * 100 : null,
       adsPerUnit: ch.unitsSold > 0 ? adsSpend / ch.unitsSold : null,
       currentInvCostPerUnit: ch.hasInvoiceCost && ch.unitsSold > 0 ? ch.invoiceCostTotal / ch.unitsSold : null,
+      purchaseCostTotal: ch.hasPurchaseCost ? ch.purchaseCostTotal : null,
+      currentProdCostPerUnit: ch.hasPurchaseCost && ch.purchaseCostUnits > 0 ? ch.purchaseCostTotal / ch.purchaseCostUnits : null,
+      gemCostTotal: ch.hasGemCost ? ch.gemCostTotal : null,
+      currentGemCostPerUnit: ch.hasGemCost && ch.gemCostUnits > 0 ? ch.gemCostTotal / ch.gemCostUnits : null,
+      netVsProd,
+      netProfitVsProdAfterAds,
+      netProfitVsProdAfterAdsPct,
+      netVsGem,
+      netProfitVsGemAfterAds,
+      netProfitVsGemAfterAdsPct,
       avgGmvPerUnit: ch.unitsSold > 0 ? ch.grossSales / ch.unitsSold : null,
       avgNetPerUnit: ch.unitsSold > 0 ? ch.netRevenue / ch.unitsSold : null,
       avgMrp,
@@ -1606,6 +1646,9 @@ export function calculateQCommerceDashboard({
       adsSpend: skuAdsSpend,
       adsPerUnit: row.unitsSold > 0 ? skuAdsSpend / row.unitsSold : null,
       netVsPurchase: row.purchaseCostUnits > 0 ? row.netRevenue - row.purchaseCostTotal : null,
+      netVsPurchaseAfterAds: row.purchaseCostUnits > 0 ? row.netRevenue - row.purchaseCostTotal - skuAdsSpend : null,
+      netVsGem: row.gemCostUnits > 0 ? row.netRevenue - row.gemCostTotal : null,
+      netVsGemAfterAds: row.gemCostUnits > 0 ? row.netRevenue - row.gemCostTotal - skuAdsSpend : null,
       ...diagnosis,
       dailyRunRate,
       currentStock,
@@ -1628,6 +1671,14 @@ export function calculateQCommerceDashboard({
   const netVsInvoiceAfterAds = invoiceCostUnits > 0 ? currentSummary.netRevenue - totalInvoiceCost - adsSpendTotal : null
   const netVsInvoiceAfterAdsPct = invoiceCostUnits > 0 && (totalInvoiceCost + adsSpendTotal) > 0
     ? (netVsInvoiceAfterAds / (totalInvoiceCost + adsSpendTotal)) * 100
+    : null
+  const netVsProdAfterAds = purchaseCostUnits > 0 ? currentSummary.netRevenue - totalPurchaseCost - adsSpendTotal : null
+  const netVsProdAfterAdsPct = purchaseCostUnits > 0 && (totalPurchaseCost + adsSpendTotal) > 0
+    ? (netVsProdAfterAds / (totalPurchaseCost + adsSpendTotal)) * 100
+    : null
+  const netVsGemAfterAds = gemCostUnits > 0 ? currentSummary.netRevenue - totalGemCost - adsSpendTotal : null
+  const netVsGemAfterAdsPct = gemCostUnits > 0 && (totalGemCost + adsSpendTotal) > 0
+    ? (netVsGemAfterAds / (totalGemCost + adsSpendTotal)) * 100
     : null
 
   const alerts = []
@@ -1699,6 +1750,7 @@ export function calculateQCommerceDashboard({
     prodCostPerSoldUnit: purchaseCostUnits > 0 ? totalPurchaseCost / purchaseCostUnits : null,
     gemCostTotal: gemCostUnits > 0 ? totalGemCost : null,
     gemCostUnits,
+    gemCostPerSoldUnit: gemCostUnits > 0 ? totalGemCost / gemCostUnits : null,
     adsSpendTotal,
     adsAttributedSales,
     adsRoas: adsSpendTotal > 0 ? (adsAttributedSales > 0 ? adsAttributedSales / adsSpendTotal : currentSummary.netRevenue / adsSpendTotal) : null,
@@ -1711,6 +1763,11 @@ export function calculateQCommerceDashboard({
     netVsInvoiceAfterAdsPct,
     netVsPurchase: purchaseCostUnits > 0 ? currentSummary.netRevenue - totalPurchaseCost : null,
     netVsProductionPct: totalPurchaseCost > 0 ? ((currentSummary.netRevenue - totalPurchaseCost) / totalPurchaseCost) * 100 : null,
+    netVsProdAfterAds,
+    netVsProdAfterAdsPct,
+    netVsGem: gemCostUnits > 0 ? currentSummary.netRevenue - totalGemCost : null,
+    netVsGemAfterAds,
+    netVsGemAfterAdsPct,
     gmvVsInvoice: invoiceCostUnits > 0 ? currentSummary.grossSales - totalInvoiceCost : null,
     totalTonnageKg,
     totalBoxes,
