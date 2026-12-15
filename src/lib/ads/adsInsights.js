@@ -816,6 +816,9 @@ function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = ''
       channelLabel: e.channelLabel,
       platform: e.platform,
       adType: e.adType,
+      periodGranularity: periodField === 'date' ? 'Daily' : 'Monthly',
+      prevPeriodLabel: prevKey,
+      curPeriodLabel: curKey,
       prevSpend: pm.spend,
       curSpend: cm.spend,
       spendDelta,
@@ -871,6 +874,9 @@ export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, con
   const upperDate = filters?.dateTo || ''
   const upperMonth = upperDate ? upperDate.slice(0, 7) : ''
 
+  const allDailyDates = [...new Set(rawRows.filter(r => r.date && (!upperDate || r.date <= upperDate)).map(r => r.date))].sort()
+  const latestDailyIso = allDailyDates[allDailyDates.length - 1] || ''
+
   const dailyRows = baseRows.filter(r => r.date && (!upperDate || r.date <= upperDate))
   const dailyDates = [...new Set(dailyRows.map(r => r.date))].sort()
   const daily = dailyDates.length >= 2
@@ -879,9 +885,42 @@ export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, con
 
   const monthlyRows = baseRows.filter(r => (r.granularity === 'month' || !r.date) && r.month && (!upperMonth || r.month <= upperMonth))
   const months = [...new Set(monthlyRows.map(r => r.month))].sort()
-  const monthly = months.length >= 2
+  const monthlyRaw = months.length >= 2
     ? buildPeriodPairComparison(monthlyRows, 'month', months[months.length - 2], months[months.length - 1], cfg)
     : null
 
-  return { daily, monthly }
+  let monthly = monthlyRaw
+  if (monthlyRaw) {
+    const daysInYm = (ym) => {
+      const [y, m] = ym.split('-').map(Number)
+      return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 30
+    }
+    const prevDays = daysInYm(monthlyRaw.prevKey)
+    const curDays = (latestDailyIso && monthlyRaw.curKey === latestDailyIso.slice(0, 7))
+      ? Math.max(1, Number(latestDailyIso.slice(8, 10)))
+      : daysInYm(monthlyRaw.curKey)
+    monthly = {
+      ...monthlyRaw,
+      prevDays,
+      curDays,
+      segments: monthlyRaw.segments.map(s => ({
+        ...s,
+        prevDailyAvgRev: prevDays > 0 ? s.prevRev / prevDays : null,
+        curDailyAvgRev: curDays > 0 ? s.curRev / curDays : null,
+        prevDailyAvgSpend: prevDays > 0 ? s.prevSpend / prevDays : null,
+        curDailyAvgSpend: curDays > 0 ? s.curSpend / curDays : null,
+      })),
+    }
+  }
+
+  const combinedSegments = [
+    ...(daily?.segments || []),
+    ...(monthly?.segments || []),
+  ]
+  const combinedDroppingCampaigns = [
+    ...(daily?.droppingCampaigns || []).map(c => ({ ...c, periodGranularity: 'Daily', prevPeriodLabel: daily.prevKey, curPeriodLabel: daily.curKey })),
+    ...(monthly?.droppingCampaigns || []).map(c => ({ ...c, periodGranularity: 'Monthly', prevPeriodLabel: monthly.prevKey, curPeriodLabel: monthly.curKey })),
+  ].sort((a, b) => a.revDelta - b.revDelta)
+
+  return { daily, monthly, combinedSegments, combinedDroppingCampaigns }
 }

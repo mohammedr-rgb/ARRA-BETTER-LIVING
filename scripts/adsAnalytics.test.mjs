@@ -409,4 +409,8 @@ test('buildPlatformOverviewWithRca and buildLastTwoPeriodsAdsComparison generate
   assert.equal(two.monthly.prevKey, '2026-11')
   assert.equal(two.monthly.curKey, '2026-12')
   assert.equal(two.monthly.sumRevDelta, -35000)
+  assert.equal(two.monthly.prevDays, 30)
+  assert.equal(two.monthly.curDays, 14)
+  assert.ok(two.combinedSegments.some(s => s.channelLabel === 'Blinkit Vendor' && s.periodGranularity === 'Daily'))
+  assert.ok(two.combinedSegments.some(s => s.channelLabel === 'Amazon Vendor' && s.periodGranularity === 'Monthly'))
 })
