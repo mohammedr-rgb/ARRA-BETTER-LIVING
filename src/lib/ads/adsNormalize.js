@@ -23,7 +23,7 @@ const KNOWN_HEADERS_BY_SCHEMA = new Set([
   'TOTAL_BUDGET', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_CTR', 'TOTAL_A2C', 'A2C_RATE',
   'TOTAL_GMV', 'TOTAL_CONVERSIONS', 'TOTAL_ATTRIBUTED_USER_COUNT', 'TOTAL_ROI',
   'TOTAL_DIRECT_GMV_7_DAYS', 'TOTAL_DIRECT_ROI_7_DAYS', 'TOTAL_DIRECT_GMV_14_DAYS', 'TOTAL_DIRECT_ROI_14_DAYS',
-  'Date', 'Campaign ID', 'Campaign Name', 'Targeting Type', 'Targeting Value', 'Match Type',
+  'Date', 'DATE', 'date', 'Campaign ID', 'Campaign Name', 'Targeting Type', 'Targeting Value', 'Match Type',
   'Most Viewed Position', 'Pacing Type', 'CPM', 'Impressions', 'Direct ATC', 'Indirect ATC',
   'Direct Quantities Sold', 'Indirect Quantities Sold', 'Direct Sales', 'Indirect Sales',
   'New Users Acquired', 'Estimated Budget Consumed', 'Direct RoAS', 'Total RoAS',
@@ -200,8 +200,12 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     const isBlinkitReco = tabCfg.ad_type === 'PRODUCT_RECOMMENDATION'
     const isBlinkitBooster = tabCfg.ad_type === 'BRAND_BOOSTER'
 
-    const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : obj['Date'])
-    const parsedDt = standardizeAdDate(rawPeriod, tabCfg.granularity)
+    const rawDateCell = obj['Date'] ?? obj['DATE'] ?? obj['date']
+    const dailyParsed = rawDateCell ? standardizeAdDate(rawDateCell, 'day') : null
+    const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : rawDateCell)
+    const parsedDt = (dailyParsed && dailyParsed.date)
+      ? dailyParsed
+      : standardizeAdDate(rawPeriod, tabCfg.granularity)
     if (!parsedDt.period) {
       missingDateCount += 1
       continue

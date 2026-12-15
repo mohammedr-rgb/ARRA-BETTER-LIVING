@@ -413,4 +413,21 @@ test('buildPlatformOverviewWithRca and buildLastTwoPeriodsAdsComparison generate
   assert.equal(two.monthly.curDays, 14)
   assert.ok(two.combinedSegments.some(s => s.channelLabel === 'Blinkit Vendor' && s.periodGranularity === 'Daily'))
   assert.ok(two.combinedSegments.some(s => s.channelLabel === 'Amazon Vendor' && s.periodGranularity === 'Monthly'))
+
+  const dailyInstamart = normalizeAdsTabRows(
+    { id: 'ads-instamart', tab: 'Ads - Instamart', platform: 'Swiggy Instamart', account_type: 'Seller', ad_type: 'INSTAMART_CAMPAIGNS', granularity: 'month' },
+    [
+      ['Month', 'Date', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'TOTAL_IMPRESSIONS', 'TOTAL_CLICKS', 'TOTAL_A2C', 'TOTAL_BUDGET_BURNT', 'TOTAL_CONVERSIONS', 'TOTAL_GMV'],
+      ['December-2026', '13-12-2026', 'C1', 'IM Groundnut', '2000', '100', '40', '1000', '15', '6000'],
+      ['December-2026', '14-12-2026', 'C1', 'IM Groundnut', '1200', '60', '20', '1000', '8', '3200'],
+    ],
+  )
+  assert.equal(dailyInstamart.rows.length, 2)
+  assert.equal(dailyInstamart.rows[0].granularity, 'day')
+  assert.equal(dailyInstamart.rows[0].date, '2026-12-13')
+  const imDailyTwo = buildLastTwoPeriodsAdsComparison(dailyInstamart.rows, { accountType: 'All' }, cfg)
+  assert.ok(imDailyTwo.daily)
+  assert.equal(imDailyTwo.daily.prevKey, '2026-12-13')
+  assert.equal(imDailyTwo.daily.curKey, '2026-12-14')
+  assert.equal(imDailyTwo.daily.segments[0].channelLabel, 'Swiggy Instamart')
 })

@@ -1,41 +1,25 @@
-import { useState, useMemo } from 'react'
 import { DataTable } from '../DataTable'
 import { cardStyle, formatINR, formatNum, roasTone } from './adsUiUtils'
 
 export function AdsOverviewTables({
   platformRcaRows = [],
-  twoPeriods = { daily: null, monthly: null, combinedSegments: [], combinedDroppingCampaigns: [] },
+  twoPeriods = { daily: null },
   selectedPlatform = 'All',
   cfg,
 }) {
-  const onlyMonthlySelected = /instamart|amazon/i.test(selectedPlatform || '')
-  const onlyDailySelected = /blinkit/i.test(selectedPlatform || '')
-  const [periodMode, setPeriodMode] = useState('auto') // 'auto' | 'all' | 'daily' | 'monthly'
+  const dailyPair = twoPeriods?.daily || null
+  const dailySegments = dailyPair?.segments || []
+  const dailyCampaigns = dailyPair?.droppingCampaigns || []
 
-  const effectiveMode = useMemo(() => {
-    if (periodMode === 'daily' && twoPeriods.daily) return 'daily'
-    if (periodMode === 'monthly' && twoPeriods.monthly) return 'monthly'
-    if (periodMode === 'all') return 'all'
-    if (onlyMonthlySelected && twoPeriods.monthly) return 'monthly'
-    if (onlyDailySelected && twoPeriods.daily) return 'daily'
-    if (twoPeriods.daily && twoPeriods.monthly) return 'all'
-    if (twoPeriods.daily) return 'daily'
-    if (twoPeriods.monthly) return 'monthly'
-    return 'all'
-  }, [periodMode, onlyMonthlySelected, onlyDailySelected, twoPeriods.daily, twoPeriods.monthly])
-
-  const activePair = effectiveMode === 'monthly' ? twoPeriods.monthly : twoPeriods.daily
-  const tableRows = useMemo(() => {
-    if (effectiveMode === 'daily') return twoPeriods.daily?.segments || []
-    if (effectiveMode === 'monthly') return twoPeriods.monthly?.segments || []
-    return twoPeriods.combinedSegments || []
-  }, [effectiveMode, twoPeriods])
-
-  const campaignRows = useMemo(() => {
-    if (effectiveMode === 'daily') return twoPeriods.daily?.droppingCampaigns || []
-    if (effectiveMode === 'monthly') return twoPeriods.monthly?.droppingCampaigns || []
-    return twoPeriods.combinedDroppingCampaigns || []
-  }, [effectiveMode, twoPeriods])
+  const hasInstamartDaily = dailySegments.some(s => /instamart/i.test(s.channelLabel))
+  const hasAmazonDaily = dailySegments.some(s => /amazon/i.test(s.channelLabel))
+  const missingDailyChannels = []
+  if ((selectedPlatform === 'All' || /instamart/i.test(selectedPlatform)) && !hasInstamartDaily) {
+    missingDailyChannels.push('Swiggy Instamart (Ads - Instamart)')
+  }
+  if ((selectedPlatform === 'All' || /amazon/i.test(selectedPlatform)) && !hasAmazonDaily) {
+    missingDailyChannels.push('Amazon Vendor (Ads - Amazon Vendor)')
+  }
 
   const platformColumns = [
     {
@@ -142,37 +126,21 @@ export function AdsOverviewTables({
     },
   ]
 
-  const twoPeriodColumns = [
+  const twoDayColumns = [
     {
       key: 'channelLabel',
-      label: effectiveMode === 'monthly' ? 'Platform Channel' : 'Channel · Format · Window',
+      label: 'Platform · Ad Format',
       accessor: r => r.channelLabel,
       render: r => (
         <div>
           <div style={{ fontWeight: 700, color: '#f1f5f9' }}>{r.channelLabel}</div>
           <div style={{ fontSize: 10, color: '#38bdf8' }}>{r.adType}</div>
-          <span
-            style={{
-              display: 'inline-block',
-              marginTop: 3,
-              padding: '1px 6px',
-              borderRadius: 6,
-              fontSize: 9,
-              fontWeight: 700,
-              background: r.periodGranularity === 'Monthly' ? 'rgba(192,132,252,0.16)' : 'rgba(56,189,248,0.16)',
-              color: r.periodGranularity === 'Monthly' ? '#c084fc' : '#38bdf8',
-            }}
-          >
-            {r.periodGranularity === 'Monthly'
-              ? `Monthly (${r.prevPeriodLabel} → ${r.curPeriodLabel} · no daily sheet)`
-              : `Daily (${r.prevPeriodLabel} → ${r.curPeriodLabel})`}
-          </span>
         </div>
       ),
     },
     {
       key: 'prevRev',
-      label: effectiveMode === 'all' ? 'Prior Period (Day -1 / Month -1)' : `Prev (${activePair?.prevKey || 'Prior'})`,
+      label: `Prev Day (${dailyPair?.prevKey || 'Day -1'})`,
       align: 'right',
       accessor: r => r.prevRev,
       exportAccessor: r => Math.round(r.prevRev),
@@ -183,15 +151,12 @@ export function AdsOverviewTables({
             Spend {formatINR(r.prevSpend)} · {r.prevRoas != null ? `${r.prevRoas.toFixed(2)}x` : 'N/A'}
             {r.prevUnits > 0 ? ` · ${formatNum(r.prevUnits)}u` : r.prevClicks != null ? ` · ${formatNum(r.prevClicks)} clk` : ''}
           </div>
-          {r.prevDailyAvgRev != null && (
-            <div style={{ fontSize: 9, color: '#a78bfa' }}>~{formatINR(r.prevDailyAvgRev)}/day avg</div>
-          )}
         </div>
       ),
     },
     {
       key: 'curRev',
-      label: effectiveMode === 'all' ? 'Latest Period (Latest Day / Month)' : `Latest (${activePair?.curKey || 'Latest'})`,
+      label: `Latest Day (${dailyPair?.curKey || 'Latest'})`,
       align: 'right',
       accessor: r => r.curRev,
       exportAccessor: r => Math.round(r.curRev),
@@ -201,9 +166,6 @@ export function AdsOverviewTables({
           <div style={{ fontSize: 10, color: r.achievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600 }}>
             {r.achievedRevPct.toFixed(1)}% achieved · Spend {formatINR(r.curSpend)} · {r.curRoas != null ? `${r.curRoas.toFixed(2)}x` : 'N/A'}
           </div>
-          {r.curDailyAvgRev != null && (
-            <div style={{ fontSize: 9, color: '#a78bfa' }}>~{formatINR(r.curDailyAvgRev)}/day avg</div>
-          )}
         </div>
       ),
     },
@@ -242,7 +204,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'suggestion',
-      label: 'Improvement Suggestion',
+      label: 'Suggestion to Fix RCA',
       accessor: r => r.suggestion,
       render: r => (
         <div style={{ maxWidth: 310, fontSize: 11, lineHeight: 1.4, color: '#4ade80' }}>
@@ -266,7 +228,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'prevRev',
-      label: effectiveMode === 'all' ? 'Prior Period' : `Prev (${activePair?.prevKey || ''})`,
+      label: `Prev (${dailyPair?.prevKey || ''})`,
       align: 'right',
       accessor: r => r.prevRev,
       exportAccessor: r => Math.round(r.prevRev),
@@ -274,7 +236,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'curRev',
-      label: effectiveMode === 'all' ? 'Latest Period' : `Latest (${activePair?.curKey || ''})`,
+      label: `Latest (${dailyPair?.curKey || ''})`,
       align: 'right',
       accessor: r => r.curRev,
       exportAccessor: r => Math.round(r.curRev),
@@ -328,165 +290,86 @@ export function AdsOverviewTables({
         />
       </div>
 
-      {/* TABLE 2: LAST 2 DAYS / PERIODS ADS PERFORMANCE, DROP RCA & IMPROVEMENT */}
+      {/* TABLE 2: LAST 2 DAYS ADS COMPARISON VIEW + RCA & FIX SUGGESTIONS */}
       <div style={cardStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
-              {effectiveMode === 'all'
-                ? 'Last 2 Days (Blinkit) & Last 2 Months (Instamart / Amazon Vendor) Ads Performance, RCA & Improvement'
-                : effectiveMode === 'monthly'
-                  ? `Last 2 Months Ads Performance, RCA & Improvement (${activePair?.curKey} vs ${activePair?.prevKey})`
-                  : `Last 2 Days Ads Performance, RCA & Improvement (${activePair?.curKey} vs ${activePair?.prevKey})`}
-            </h3>
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-              {effectiveMode === 'all'
-                ? `Blinkit Seller & Vendor compare latest 2 days (${twoPeriods.daily?.prevKey} → ${twoPeriods.daily?.curKey}); Instamart & Amazon Vendor publish monthly tabs (${twoPeriods.monthly?.prevKey} → ${twoPeriods.monthly?.curKey}).`
-                : effectiveMode === 'monthly'
-                  ? 'Compares the latest 2 reporting months (Amazon Vendor & Swiggy Instamart publish monthly sheets).'
-                  : 'Compares the latest 2 daily dates (Blinkit Seller & Blinkit Vendor report daily granularity).'}
-            </div>
+        <div style={{ marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
+            Last 2 Days Ads Performance, RCA &amp; Improvement Suggestion
+            {dailyPair ? ` (${dailyPair.curKey} vs ${dailyPair.prevKey})` : ''}
+          </h3>
+          <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+            Day-over-day comparison across active channels with daily `Date` rows, drop root cause, and exact action to fix ROAS.
           </div>
-          {(twoPeriods.daily || twoPeriods.monthly) && (
-            <div style={{ display: 'inline-flex', background: '#0f172a', padding: 3, borderRadius: 8, border: '1px solid #334155', gap: 3, flexWrap: 'wrap' }}>
-              {twoPeriods.daily && twoPeriods.monthly && (
-                <button
-                  type="button"
-                  onClick={() => setPeriodMode('all')}
-                  style={{
-                    padding: '5px 10px', borderRadius: 6, border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    background: effectiveMode === 'all' ? '#3b82f6' : 'transparent',
-                    color: effectiveMode === 'all' ? '#fff' : '#94a3b8',
-                  }}
-                >
-                  All Platforms (Daily + Monthly)
-                </button>
-              )}
-              {twoPeriods.daily && (
-                <button
-                  type="button"
-                  onClick={() => setPeriodMode('daily')}
-                  style={{
-                    padding: '5px 10px', borderRadius: 6, border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    background: effectiveMode === 'daily' ? '#3b82f6' : 'transparent',
-                    color: effectiveMode === 'daily' ? '#fff' : '#94a3b8',
-                  }}
-                >
-                  Last 2 Days (Blinkit)
-                </button>
-              )}
-              {twoPeriods.monthly && (
-                <button
-                  type="button"
-                  onClick={() => setPeriodMode('monthly')}
-                  style={{
-                    padding: '5px 10px', borderRadius: 6, border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    background: effectiveMode === 'monthly' ? '#3b82f6' : 'transparent',
-                    color: effectiveMode === 'monthly' ? '#fff' : '#94a3b8',
-                  }}
-                >
-                  Last 2 Months (Instamart / Amazon)
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
-        {tableRows.length === 0 ? (
+        {missingDailyChannels.length > 0 && (
+          <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(250,204,21,0.08)', border: '1px solid rgba(250,204,21,0.28)', color: '#fde68a', fontSize: 11, lineHeight: 1.45 }}>
+            <strong>Daily Sheet Data Needed for {missingDailyChannels.join(' & ')}:</strong> Currently these sheets only contain monthly rows (<code>Month</code> / <code>Month-Year</code>). Add a <code>Date</code> column with daily rows in those sheets and click <strong>↻ Refresh Ads Sheets</strong> to show them right inside this Last 2 Days table.
+          </div>
+        )}
+
+        {!dailyPair ? (
           <div style={{ background: '#0f172a', padding: 14, borderRadius: 8, fontSize: 12, color: '#94a3b8', border: '1px solid #334155' }}>
-            Need at least 2 distinct {effectiveMode === 'monthly' ? 'months' : 'days'} under the active channel filter to run a 2-period Ads comparison.
+            No daily `Date` rows found under the current platform filter (at least 2 distinct daily dates are required for Last 2 Days comparison).
           </div>
         ) : (
           <>
-            {effectiveMode === 'all' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginBottom: 14 }}>
-                {twoPeriods.daily && (
-                  <div style={{ background: '#0f172a', border: '1px solid rgba(56,189,248,0.3)', borderRadius: 10, padding: '10px 14px' }}>
-                    <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 700 }}>Daily Channels (Blinkit): {twoPeriods.daily.prevKey} → {twoPeriods.daily.curKey}</div>
-                    <div style={{ fontSize: 16, fontWeight: 800, color: '#f1f5f9', marginTop: 4 }}>
-                      {formatINR(twoPeriods.daily.prevSum.adRevenue)} → <span style={{ color: '#38bdf8' }}>{formatINR(twoPeriods.daily.curSum.adRevenue)}</span>{' '}
-                      <span style={{ fontSize: 12, color: twoPeriods.daily.sumRevDelta < 0 ? '#f87171' : '#4ade80' }}>
-                        ({twoPeriods.daily.sumRevChangePct != null ? `${twoPeriods.daily.sumRevChangePct >= 0 ? '+' : ''}${twoPeriods.daily.sumRevChangePct.toFixed(1)}%` : '—'})
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                      Spend {formatINR(twoPeriods.daily.prevSum.spend)} → {formatINR(twoPeriods.daily.curSum.spend)} · ROAS {twoPeriods.daily.prevSum.roas?.toFixed(2) ?? '—'}x → {twoPeriods.daily.curSum.roas?.toFixed(2) ?? '—'}x
-                    </div>
-                  </div>
-                )}
-                {twoPeriods.monthly && (
-                  <div style={{ background: '#0f172a', border: '1px solid rgba(192,132,252,0.3)', borderRadius: 10, padding: '10px 14px' }}>
-                    <div style={{ fontSize: 11, color: '#c084fc', fontWeight: 700 }}>Monthly Channels (Instamart &amp; Amazon): {twoPeriods.monthly.prevKey} → {twoPeriods.monthly.curKey}</div>
-                    <div style={{ fontSize: 16, fontWeight: 800, color: '#f1f5f9', marginTop: 4 }}>
-                      {formatINR(twoPeriods.monthly.prevSum.adRevenue)} → <span style={{ color: '#c084fc' }}>{formatINR(twoPeriods.monthly.curSum.adRevenue)}</span>{' '}
-                      <span style={{ fontSize: 12, color: twoPeriods.monthly.sumRevDelta < 0 ? '#f87171' : '#4ade80' }}>
-                        ({twoPeriods.monthly.sumRevChangePct != null ? `${twoPeriods.monthly.sumRevChangePct >= 0 ? '+' : ''}${twoPeriods.monthly.sumRevChangePct.toFixed(1)}%` : '—'})
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                      Spend {formatINR(twoPeriods.monthly.prevSum.spend)} → {formatINR(twoPeriods.monthly.curSum.spend)} · ROAS {twoPeriods.monthly.prevSum.roas?.toFixed(2) ?? '—'}x → {twoPeriods.monthly.curSum.roas?.toFixed(2) ?? '—'}x
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : activePair && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
-                <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Period ({activePair.prevKey})</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{formatINR(activePair.prevSum.adRevenue)}</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                    Spend {formatINR(activePair.prevSum.spend)} · ROAS {activePair.prevSum.roas != null ? `${activePair.prevSum.roas.toFixed(2)}x` : 'N/A'}
-                  </div>
-                </div>
-                <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Latest Achieved ({activePair.curKey})</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{formatINR(activePair.curSum.adRevenue)}</div>
-                  <div style={{ fontSize: 11, color: activePair.sumAchievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
-                    {activePair.sumAchievedRevPct.toFixed(1)}% of prev · Spend {formatINR(activePair.curSum.spend)} · {activePair.curSum.roas != null ? `${activePair.curSum.roas.toFixed(2)}x` : 'N/A'}
-                  </div>
-                </div>
-                <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Ad Rev &amp; ROAS Shift</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: activePair.sumRevDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
-                    {activePair.sumRevChangePct != null ? `${activePair.sumRevChangePct >= 0 ? '▲ +' : '▼ '}${activePair.sumRevChangePct.toFixed(1)}%` : '—'}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                    Rev {activePair.sumRevDelta >= 0 ? '+' : ''}{formatINR(activePair.sumRevDelta)}
-                    {activePair.roasDelta != null ? ` · ROAS ${activePair.roasDelta >= 0 ? '+' : ''}${activePair.roasDelta.toFixed(2)}x` : ''}
-                  </div>
-                </div>
-                <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Gap to Prev / {cfg.targetRoas}x Target</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: activePair.recoveryGapRev > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
-                    {activePair.recoveryGapRev > 0 ? `+${formatINR(activePair.recoveryGapRev)}` : 'On Track'}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                    {activePair.roasTargetRevGap > 0 ? `${formatINR(activePair.roasTargetRevGap)} gap to ${cfg.targetRoas}x ROAS` : `Above ${cfg.targetRoas}x target`}
-                  </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Day ({dailyPair.prevKey})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{formatINR(dailyPair.prevSum.adRevenue)}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  Spend {formatINR(dailyPair.prevSum.spend)} · ROAS {dailyPair.prevSum.roas != null ? `${dailyPair.prevSum.roas.toFixed(2)}x` : 'N/A'}
                 </div>
               </div>
-            )}
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Latest Day Achieved ({dailyPair.curKey})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{formatINR(dailyPair.curSum.adRevenue)}</div>
+                <div style={{ fontSize: 11, color: dailyPair.sumAchievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
+                  {dailyPair.sumAchievedRevPct.toFixed(1)}% of prev · Spend {formatINR(dailyPair.curSum.spend)} · {dailyPair.curSum.roas != null ? `${dailyPair.curSum.roas.toFixed(2)}x` : 'N/A'}
+                </div>
+              </div>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Ad Rev &amp; ROAS Shift</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: dailyPair.sumRevDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
+                  {dailyPair.sumRevChangePct != null ? `${dailyPair.sumRevChangePct >= 0 ? '▲ +' : '▼ '}${dailyPair.sumRevChangePct.toFixed(1)}%` : '—'}
+                </div>
+                <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                  Rev {dailyPair.sumRevDelta >= 0 ? '+' : ''}{formatINR(dailyPair.sumRevDelta)}
+                  {dailyPair.roasDelta != null ? ` · ROAS ${dailyPair.roasDelta >= 0 ? '+' : ''}${dailyPair.roasDelta.toFixed(2)}x` : ''}
+                </div>
+              </div>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Gap to Prev / {cfg.targetRoas}x Target</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: dailyPair.recoveryGapRev > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
+                  {dailyPair.recoveryGapRev > 0 ? `+${formatINR(dailyPair.recoveryGapRev)}` : 'On Track'}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  {dailyPair.roasTargetRevGap > 0 ? `${formatINR(dailyPair.roasTargetRevGap)} gap to ${cfg.targetRoas}x ROAS` : `Above ${cfg.targetRoas}x target`}
+                </div>
+              </div>
+            </div>
 
             <DataTable
-              columns={twoPeriodColumns}
-              rows={tableRows}
+              columns={twoDayColumns}
+              rows={dailySegments}
               pageSize={10}
-              filename={`ads_last_2_${effectiveMode}_rca.csv`}
-              emptyMessage="No 2-period comparison segments available."
+              filename="ads_last_2_days_rca.csv"
+              emptyMessage="No 2-day Ads comparison rows available."
             />
 
-            {campaignRows.length > 0 && (
+            {dailyCampaigns.length > 0 && (
               <details style={{ marginTop: 14, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
                 <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#fca5a5' }}>
-                  🔍 Top {campaignRows.length} Campaign Drivers ({effectiveMode === 'all' ? 'Daily + Monthly' : `${activePair?.prevKey} → ${activePair?.curKey}`}) — RCA &amp; Fix Suggestions
+                  🔍 Top {dailyCampaigns.length} Dropping Campaigns ({dailyPair.prevKey} → {dailyPair.curKey}) — RCA &amp; Fix Suggestions
                 </summary>
                 <div style={{ marginTop: 12 }}>
                   <DataTable
                     columns={campColumns}
-                    rows={campaignRows}
+                    rows={dailyCampaigns}
                     pageSize={10}
-                    filename={`ads_last_2_${effectiveMode}_campaigns_rca.csv`}
-                    emptyMessage="No dropping campaigns in these 2 periods."
+                    filename="ads_last_2_days_campaigns_rca.csv"
+                    emptyMessage="No dropping campaigns in these 2 days."
                   />
                 </div>
               </details>
