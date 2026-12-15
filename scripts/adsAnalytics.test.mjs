@@ -431,3 +431,33 @@ test('buildPlatformOverviewWithRca and buildLastTwoPeriodsAdsComparison generate
   assert.equal(imDailyTwo.daily.curKey, '2026-12-14')
   assert.equal(imDailyTwo.daily.segments[0].channelLabel, 'Swiggy Instamart')
 })
+
+test('classifyKeyword computes suggestedSpend, spendDelta, and suggestedCpm bid targets across classes', () => {
+  const cfg = resolveAdsConfig({ targetRoas: 5, grossMarginPct: 25, zeroOrderSpendThreshold: 500, minImpressionsThreshold: 500 })
+
+  const scaleKw = classifyKeyword({ impressions: 2000, cpm: 250, addToCarts: 50, atcRate: 2.5, units: 15, spend: 1000, adRevenue: 7000, roas: 7.0, spendSharePct: 5 }, cfg)
+  assert.equal(scaleKw.status, 'Scale')
+  assert.equal(scaleKw.suggestedSpend, 1250)
+  assert.equal(scaleKw.spendDelta, 250)
+  assert.ok(scaleKw.suggestedCpm > 250)
+
+  const optKw = classifyKeyword({ impressions: 10000, cpm: 500, addToCarts: 50, atcRate: 0.5, units: 20, spend: 5000, adRevenue: 10000, roas: 2.0 }, cfg)
+  assert.equal(optKw.status, 'Optimise')
+  assert.equal(optKw.suggestedSpend, 2000)
+  assert.equal(optKw.spendDelta, -3000)
+  assert.equal(optKw.suggestedCpm, 200)
+
+  const testConvKw = classifyKeyword({ impressions: 75, cpm: 3611, addToCarts: 1, atcRate: 1.33, units: 1, spend: 271, adRevenue: 1099, roas: 4.06 }, cfg)
+  assert.equal(testConvKw.status, 'Test')
+  assert.ok(testConvKw.suggestedCpm < 3611 && testConvKw.suggestedCpm > 2500)
+
+  const testOverpriced = classifyKeyword({ impressions: 28, cpm: 6929, addToCarts: 0, atcRate: 0, units: 0, spend: 194, adRevenue: 0, roas: 0 }, cfg)
+  assert.equal(testOverpriced.status, 'Test')
+  assert.equal(testOverpriced.bidDirection, 'Cap High CPM')
+  assert.equal(testOverpriced.suggestedCpm, 400)
+
+  const pauseKw = classifyKeyword({ impressions: 3000, cpm: 300, addToCarts: 0, units: 0, spend: 900, adRevenue: 0, roas: 0 }, cfg)
+  assert.equal(pauseKw.status, 'Negative / Pause')
+  assert.equal(pauseKw.suggestedSpend, 0)
+  assert.equal(pauseKw.suggestedCpm, 0)
+})

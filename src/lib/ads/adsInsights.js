@@ -79,6 +79,107 @@ export function recommendReallocation(platformRows = [], config = {}) {
   return recs
 }
 
+function computeKeywordBidAndSpendPlan(k, status, cfg) {
+  const curSpend = Math.round(k.spend ?? 0)
+  const curRev = k.adRevenue ?? 0
+  const cpm = k.cpm ?? null
+  const roas = k.roas ?? 0
+  const conv = (k.orders ?? 0) + (k.units ?? 0)
+  const atc = k.addToCarts ?? 0
+
+  if (status === 'Negative / Pause') {
+    return {
+      suggestedSpend: 0,
+      spendDelta: -curSpend,
+      suggestedCpm: cpm != null ? 0 : null,
+      bidActionNote: `Pause keyword & negate exact (saves ₹${curSpend.toLocaleString('en-IN')})`,
+    }
+  }
+  if (status === 'Scale') {
+    const suggestedSpend = Math.max(curSpend + 100, Math.round(curSpend * 1.25))
+    const maxAffordableCpm = cpm != null ? Math.round(Math.min(cpm * 1.15, Math.max(cpm, cpm * (roas / cfg.targetRoas)))) : null
+    return {
+      suggestedSpend,
+      spendDelta: suggestedSpend - curSpend,
+      suggestedCpm: maxAffordableCpm,
+      bidActionNote: maxAffordableCpm != null
+        ? `Scale +25% spend · raise CPM bid to ₹${maxAffordableCpm} for extra sales`
+        : 'Scale +25% spend to grow high-ROAS conversions',
+    }
+  }
+  if (status === 'Keep') {
+    const suggestedSpend = curSpend
+    const targetCpm = cpm != null ? Math.max(25, Math.round(cpm * Math.min(1, roas / cfg.targetRoas))) : null
+    return {
+      suggestedSpend,
+      spendDelta: 0,
+      suggestedCpm: targetCpm,
+      bidActionNote: targetCpm != null ? `Hold spend · fine-tune CPM to ₹${targetCpm} to lock ${cfg.targetRoas}x` : 'Hold spend & bid',
+    }
+  }
+  if (status === 'Test') {
+    if (conv > 0 && curRev > 0) {
+      // Early converter (e.g. 4.06x on low impr): cap CPM at 5x ROAS level and allocate controlled test budget
+      const targetCpm = cpm != null ? Math.max(25, Math.round(cpm * Math.min(1.05, roas / cfg.targetRoas))) : null
+      const suggestedSpend = Math.max(curSpend, Math.min(Math.max(350, curSpend), Math.round((curRev / cfg.targetRoas) * 1.25)))
+      return {
+        suggestedSpend,
+        spendDelta: suggestedSpend - curSpend,
+        suggestedCpm: targetCpm,
+        bidActionNote: targetCpm != null
+          ? `Early converter (${conv}u) — cap CPM at ₹${targetCpm} to lift ${roas.toFixed(2)}x → ${cfg.targetRoas}x`
+          : `Early converter (${conv}u) — validate up to ₹${suggestedSpend}`,
+      }
+    }
+    if (cpm != null && cpm > 600) {
+      const capCpm = Math.min(400, Math.round(cpm * 0.45))
+      const suggestedSpend = atc > 0 ? Math.max(curSpend, 350) : Math.min(300, Math.max(curSpend, 250))
+      return {
+        suggestedSpend,
+        spendDelta: suggestedSpend - curSpend,
+        suggestedCpm: capCpm,
+        bidActionNote: `Overpriced CPM (₹${Math.round(cpm)}) — cap CPM ≤ ₹${capCpm}, stop if 0u at ₹${cfg.zeroOrderSpendThreshold}`,
+      }
+    }
+    const targetCpm = cpm != null ? Math.max(25, Math.round(cpm * 0.9)) : null
+    const suggestedSpend = atc > 0 ? Math.max(curSpend + 100, 350) : Math.min(350, Math.max(curSpend, 200))
+    return {
+      suggestedSpend,
+      spendDelta: suggestedSpend - curSpend,
+      suggestedCpm: targetCpm,
+      bidActionNote: atc > 0
+        ? `Test up to ₹${suggestedSpend} (${atc} ATC) · cap CPM ≤ ₹${targetCpm ?? '—'}`
+        : `Cap test at ₹${suggestedSpend}; pause if 0 units at ₹${cfg.zeroOrderSpendThreshold}`,
+    }
+  }
+
+  // Optimise
+  if (curRev > 0) {
+    const target5xSpend = Math.round(curRev / cfg.targetRoas)
+    const suggestedSpend = Math.max(100, Math.min(curSpend, target5xSpend))
+    const targetCpm = cpm != null ? Math.max(25, Math.round(cpm * Math.max(0.25, roas / cfg.targetRoas))) : null
+    return {
+      suggestedSpend,
+      spendDelta: suggestedSpend - curSpend,
+      suggestedCpm: targetCpm,
+      bidActionNote: targetCpm != null
+        ? `Cut spend to ₹${suggestedSpend.toLocaleString('en-IN')} · cap CPM ₹${targetCpm} (now ₹${Math.round(cpm)}) for ${cfg.targetRoas}x ROAS`
+        : `Trim spend to ₹${suggestedSpend.toLocaleString('en-IN')} for ${cfg.targetRoas}x ROAS`,
+    }
+  }
+
+  const reducedSpend = Math.round(curSpend * 0.5)
+  const capCpm = cpm != null ? Math.max(25, Math.round(cpm * 0.7)) : null
+  return {
+    suggestedSpend: reducedSpend,
+    spendDelta: reducedSpend - curSpend,
+    suggestedCpm: capCpm,
+    bidActionNote: capCpm != null
+      ? `${atc} ATC / 0 units — cut spend -50% & cap CPM ₹${capCpm}, verify price/stock`
+      : `${atc} ATC / 0 units — cut spend -50% & verify shelf price`,
+  }
+}
+
 export function classifyKeyword(k, config = {}) {
   const cfg = resolveAdsConfig(config)
   const { targetRoas, breakEvenRoas, zeroOrderSpendThreshold, minImpressionsThreshold } = cfg
@@ -87,59 +188,62 @@ export function classifyKeyword(k, config = {}) {
   const impr = k.impressions ?? 0
   const atc = k.addToCarts ?? 0
 
+  let base
   if (conv === 0 && k.spend >= zeroOrderSpendThreshold) {
-    return {
+    base = {
       status: 'Negative / Pause',
       color: '#f87171',
       bidDirection: 'Reduce / Negate',
       reason: `₹${Math.round(k.spend)} spent, 0 units sold (${impr} impr, ${atc} ATC)`,
     }
-  }
-  if (roas >= targetRoas && (k.spendSharePct ?? 0) < 25) {
-    return {
+  } else if (roas >= targetRoas && (k.spendSharePct ?? 0) < 25) {
+    base = {
       status: 'Scale',
       color: '#4ade80',
       bidDirection: 'Increase CPM/Bid (+10–15%)',
       reason: `High ROAS ${roas.toFixed(2)}x (≥ ${targetRoas}x) at low ${k.spendSharePct?.toFixed(1) ?? 0}% share`,
     }
-  }
-  if (roas >= targetRoas * 0.9) {
-    return {
+  } else if (roas >= targetRoas * 0.9) {
+    base = {
       status: 'Keep',
       color: '#38bdf8',
       bidDirection: 'Hold',
       reason: `Profitable core term at ${roas.toFixed(2)}x ROAS`,
     }
-  }
-  if (impr < minImpressionsThreshold && (atc > 0 || (k.atcRate ?? 0) >= 0.8)) {
-    return {
+  } else if (impr < minImpressionsThreshold && (atc > 0 || (k.atcRate ?? 0) >= 0.8)) {
+    base = {
       status: 'Test',
       color: '#c084fc',
       bidDirection: 'Increase Slightly (+5%)',
       reason: `Early intent signal (${(k.atcRate ?? 0).toFixed(2)}% ATC rate) — needs more impressions`,
     }
-  }
-  if (roas > 0 && roas < breakEvenRoas && impr >= minImpressionsThreshold) {
-    return {
+  } else if (roas > 0 && roas < breakEvenRoas && impr >= minImpressionsThreshold) {
+    base = {
       status: 'Optimise',
       color: '#facc15',
       bidDirection: 'Reduce CPM (-15–20%)',
       reason: `High traffic (${impr} impr, ${atc} ATC) converting at ${roas.toFixed(2)}x < ${breakEvenRoas.toFixed(1)}x break-even`,
     }
-  }
-  if (impr >= minImpressionsThreshold && atc > 0 && conv === 0) {
-    return {
+  } else if (impr >= minImpressionsThreshold && atc > 0 && conv === 0) {
+    base = {
       status: 'Optimise',
       color: '#facc15',
       bidDirection: 'Reduce CPM (-10%) & Check PDP Price',
       reason: `${atc} ATCs without purchase — check shelf price vs competitors`,
     }
+  } else {
+    const isTest = impr < minImpressionsThreshold
+    base = {
+      status: isTest ? 'Test' : 'Optimise',
+      color: isTest ? '#c084fc' : '#facc15',
+      bidDirection: isTest ? ((k.cpm ?? 0) > 600 ? 'Cap High CPM' : 'Hold & Gather Data') : 'Reduce (-10%)',
+      reason: `ROAS ${roas.toFixed(2)}x on ${impr} impressions`,
+    }
   }
+
   return {
-    status: impr < minImpressionsThreshold ? 'Test' : 'Optimise',
-    color: impr < minImpressionsThreshold ? '#c084fc' : '#facc15',
-    bidDirection: impr < minImpressionsThreshold ? 'Hold & Gather Data' : 'Reduce (-10%)',
-    reason: `ROAS ${roas.toFixed(2)}x on ${impr} impressions`,
+    ...base,
+    ...computeKeywordBidAndSpendPlan(k, base.status, cfg),
   }
 }
 

@@ -164,11 +164,40 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
     },
     {
       key: 'spend',
-      label: 'Spend',
+      label: 'Current Spend',
       align: 'right',
       accessor: r => Math.round(r.spend),
       exportAccessor: r => Math.round(r.spend),
-      render: r => <span>{formatINR(r.spend)}</span>,
+      render: r => <span style={{ fontWeight: 600 }}>{formatINR(r.spend)}</span>,
+    },
+    {
+      key: 'suggestedSpend',
+      label: 'Suggested Spend & Bid (ROAS / Conv)',
+      align: 'right',
+      accessor: r => r.suggestedSpend ?? Math.round(r.spend),
+      exportAccessor: r => r.suggestedSpend != null ? `${Math.round(r.suggestedSpend)}${r.suggestedCpm != null ? ` | Target CPM ${Math.round(r.suggestedCpm)}` : ''} | ${r.bidActionNote || ''}` : '',
+      render: r => {
+        const delta = r.spendDelta ?? 0
+        const deltaColor = delta > 0 ? '#4ade80' : delta < 0 ? '#f87171' : '#38bdf8'
+        return (
+          <div style={{ fontSize: 11, maxWidth: 230, marginLeft: 'auto', whiteSpace: 'normal', textAlign: 'right' }}>
+            <div style={{ fontWeight: 800, color: deltaColor }}>
+              {r.suggestedSpend === 0 ? '₹0 (Pause)' : formatINR(r.suggestedSpend)}
+              {delta !== 0 && r.suggestedSpend !== 0 && (
+                <span style={{ fontSize: 10, fontWeight: 600, marginLeft: 4 }}>
+                  ({delta > 0 ? '+' : ''}{formatINR(delta)})
+                </span>
+              )}
+            </div>
+            {r.suggestedCpm != null && (
+              <div style={{ fontSize: 10, color: '#facc15', fontWeight: 700 }}>
+                {r.suggestedCpm === 0 ? 'Bid: Pause / Negate' : `Bid CPM: ₹${formatNum(r.suggestedCpm)}`}
+              </div>
+            )}
+            <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 1 }}>{r.bidActionNote}</div>
+          </div>
+        )
+      },
     },
     {
       key: 'adRevenue',
