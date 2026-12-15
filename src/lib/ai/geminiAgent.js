@@ -41,18 +41,61 @@ function dedupeActions(actions) {
   return out.slice(0, 4)
 }
 
+const MODEL_UNAVAILABLE_RE = /no longer available|not found|not supported for generateContent|deprecated/i
+
+function extractSuggestedModel(errMsg = '', failedModels = new Set()) {
+  const matches = [...String(errMsg).matchAll(/models\/([a-z0-9._-]+)/gi)].map(m => m[1])
+  for (const id of matches) {
+    if (!failedModels.has(id) && !/2\.5-flash$|2\.0-flash$/i.test(id)) return id
+  }
+  return null
+}
+
+async function discoverActiveGeminiModel(cleanKey, excludedModels = new Set(), fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`)
+    if (!res.ok) return null
+    const data = await res.json().catch(() => null)
+    const candidates = (data?.models || [])
+      .filter(m =>
+        Array.isArray(m.supportedGenerationMethods)
+        && m.supportedGenerationMethods.includes('generateContent')
+        && /gemini/i.test(m.name || '')
+        && !/tts|embedding|image|vision-only|aqa|robotics/i.test(m.name || ''),
+      )
+      .map(m => String(m.name).replace(/^models\//i, ''))
+      .filter(id => !excludedModels.has(id))
+
+    const priority = [
+      id => id === 'gemini-3.5-flash-lite',
+      id => /3\.5-flash/i.test(id),
+      id => /flash-lite/i.test(id),
+      id => /flash/i.test(id),
+      id => /pro/i.test(id),
+    ]
+    for (const pred of priority) {
+      const hit = candidates.find(pred)
+      if (hit) return hit
+    }
+    return candidates[0] || null
+  } catch {
+    return null
+  }
+}
+
 export async function runGeminiDashboardAgent({
   question,
   history = [],
   snapshot = {},
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   fetchImpl = fetch,
 } = {}) {
   const cleanKey = String(apiKey || '').trim()
   if (!cleanKey) throw new Error('Gemini API key is missing')
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`
+  let activeModel = String(model || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim()
+  const failedModels = new Set()
   const contents = []
 
   for (const msg of history.slice(-6)) {
@@ -67,7 +110,8 @@ export async function runGeminiDashboardAgent({
   const usedTools = []
   const collectedActions = []
 
-  for (let round = 0; round < 5; round += 1) {
+  for (let round = 0; round < 6; round += 1) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`
     const res = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -82,6 +126,16 @@ export async function runGeminiDashboardAgent({
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = data?.error?.message || `Gemini API returned HTTP ${res.status}`
+      if (MODEL_UNAVAILABLE_RE.test(msg)) {
+        failedModels.add(activeModel)
+        const hinted = extractSuggestedModel(msg, failedModels)
+        const discovered = hinted || (await discoverActiveGeminiModel(cleanKey, failedModels, fetchImpl))
+        const nextModel = discovered || (!failedModels.has('gemini-3.5-flash-lite') ? 'gemini-3.5-flash-lite' : null)
+        if (nextModel && !failedModels.has(nextModel)) {
+          activeModel = nextModel
+          continue
+        }
+      }
       throw new Error(msg)
     }
 
@@ -96,6 +150,7 @@ export async function runGeminiDashboardAgent({
         usedTools,
         actions: dedupeActions(collectedActions),
         mode: 'gemini',
+        modelUsed: activeModel,
       }
     }
 
@@ -124,7 +179,7 @@ export async function runGeminiDashboardAgent({
   throw new Error('Gemini exceeded maximum tool-calling turns')
 }
 
-export async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash', fetchImpl = fetch) {
+export async function testGeminiConnection(apiKey, model = 'gemini-3.5-flash-lite', fetchImpl = fetch) {
   const cleanKey = String(apiKey || '').trim()
   if (!cleanKey) throw new Error('Enter a Gemini API key first.')
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`

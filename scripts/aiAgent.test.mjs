@@ -254,3 +254,46 @@ test('runGeminiDashboardAgent executes function calling roundtrip cleanly with m
   assert.ok(res.markdown.includes('₹1,150'))
   assert.ok(res.actions.some(a => a.tab === 'ads'))
 })
+
+test('runGeminiDashboardAgent auto-switches when a Gemini model is deprecated for new users', async () => {
+  const snap = buildDashboardSnapshot({
+    masterPoRows: sampleMasterPos,
+    salesFeed: sampleSalesFeed,
+    extraData: sampleExtra,
+  })
+
+  const urlsCalled = []
+  const mockFetch = async (url) => {
+    urlsCalled.push(url)
+    if (urlsCalled.length === 1) {
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({
+          error: {
+            message: 'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements.',
+          },
+        }),
+      }
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Recovered on Gemini 3.5 Flash-Lite.' }] } }],
+      }),
+    }
+  }
+
+  const res = await runGeminiDashboardAgent({
+    question: 'Summary please',
+    snapshot: snap,
+    apiKey: 'fake-key',
+    model: 'gemini-2.5-flash',
+    fetchImpl: mockFetch,
+  })
+
+  assert.equal(urlsCalled.length, 2)
+  assert.ok(urlsCalled[1].includes('gemini-3.5-flash-lite'))
+  assert.equal(res.modelUsed, 'gemini-3.5-flash-lite')
+  assert.equal(res.markdown, 'Recovered on Gemini 3.5 Flash-Lite.')
+})

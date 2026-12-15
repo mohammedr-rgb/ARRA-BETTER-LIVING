@@ -163,6 +163,9 @@ export default function AIAgentDrawer({
             apiKey: aiCfg.geminiApiKey,
             model: aiCfg.model,
           })
+          if (res.modelUsed && res.modelUsed !== aiCfg.model) {
+            saveAiConfig({ geminiApiKey: aiCfg.geminiApiKey, model: res.modelUsed })
+          }
           setMessages(prev => [
             ...prev,
             {
@@ -211,7 +214,10 @@ export default function AIAgentDrawer({
   }
 
   const handleSaveKey = () => {
-    const saved = saveAiConfig({ geminiApiKey: keyDraft, model: modelDraft })
+    const saved = saveAiConfig({
+      geminiApiKey: keyDraft.trim() || aiCfg.geminiApiKey,
+      model: modelDraft,
+    })
     setAiCfg(saved)
     setKeyDraft('')
     setShowKeyBox(false)
