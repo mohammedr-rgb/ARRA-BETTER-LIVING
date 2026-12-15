@@ -88,8 +88,10 @@
         "grossValue": "mrp",
         "invoiceValue": "Invoice value",
         "invoiceCost": "Actual invoice",
-        "netSales": "Final Net",
+        "netSales": "Net",
+        "netSalesFallback": "Final Net",
         "offerValue": "OFFER VALUE",
+        "gemUnitCost": "GEM Cost",
         "gemCost": "Gem Sold",
         "purchaseCost": "PRD"
       }

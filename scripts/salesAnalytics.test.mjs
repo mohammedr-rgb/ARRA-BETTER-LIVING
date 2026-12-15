@@ -356,3 +356,69 @@ test('builds last 2 days sales comparison, drop %, achieved %, and recovery sugg
   assert.equal(imTopSku.curNet, 7000)
   assert.equal(imTopSku.gmvDelta, -3600)
 })
+
+test('Blinkit sales normalization uses Col O (Net) and Col P/Q (GEM Cost / Gem Sold) separately from PRD', () => {
+  const source = {
+    id: 'blinkit-sales',
+    platform: 'Blinkit',
+    dateFormat: 'month-first',
+    mapping: {
+      productCode: 'item_id',
+      productName: 'SKU',
+      date: 'date',
+      category: 'category',
+      city: 'city_name',
+      units: 'qty_sold',
+      grossValue: 'mrp',
+      invoiceValue: 'Invoice value',
+      invoiceCost: 'Actual invoice',
+      netSales: 'Net',
+      netSalesFallback: 'Final Net',
+      offerValue: 'OFFER VALUE',
+      gemUnitCost: 'GEM Cost',
+      gemCost: 'Gem Sold',
+      purchaseCost: 'PRD',
+    },
+  }
+  const norm = normalizeSalesSource(source, [
+    {
+      item_id: '101',
+      SKU: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr",
+      date: '12/14/2026',
+      category: 'Oil',
+      city_name: 'Chennai',
+      qty_sold: '2',
+      mrp: '550',
+      'Invoice value': '426',
+      'OFFER VALUE': '124',
+      Net: '302',
+      'GEM Cost': '186',
+      'Gem Sold': '372',
+      'Final Net': '362',
+      'Actual invoice': '406',
+      PRD: '390',
+    },
+    {
+      item_id: '102',
+      SKU: 'N.t.h Cold Pressed Groundnut Oil 1 ltr',
+      date: '12/10/2026',
+      category: 'Oil',
+      city_name: 'Chennai',
+      qty_sold: '4',
+      mrp: '1796',
+      'Invoice value': '',
+      'OFFER VALUE': '',
+      Net: '',
+      'GEM Cost': '200',
+      'Gem Sold': '',
+      'Final Net': '',
+      'Actual invoice': '1396',
+      PRD: '840',
+    },
+  ])
+  assert.equal(norm.rows[0].netSales, 302) // Uses Net (Col O), not Final Net (362)
+  assert.equal(norm.rows[0].gemCost, 372) // Uses Gem Sold (Col Q)
+  assert.equal(norm.rows[0].purchaseCost, 390) // Uses PRD (Col U)
+  assert.equal(norm.rows[1].gemCost, 800) // Falls back to GEM Cost (200) * qty (4), not PRD (840)
+  assert.equal(norm.rows[1].purchaseCost, 840)
+})

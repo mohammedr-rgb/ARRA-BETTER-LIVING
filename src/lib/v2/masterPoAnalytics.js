@@ -74,8 +74,8 @@ export function resolveSaleSheetEconomics(sale) {
   const invoiceCostTotal = sale.invoiceCost != null
     ? sale.invoiceCost
     : (sale.invoiceUnitCost != null && units > 0 ? sale.invoiceUnitCost * units : null)
-  const gemCostTotal = sale.gemCost ?? sale.purchaseCost ?? null
-  const purchaseCostTotal = sale.purchaseCost ?? sale.gemCost ?? null
+  const gemCostTotal = sale.gemCost ?? (sale.gemUnitCost != null && units > 0 ? sale.gemUnitCost * units : null)
+  const purchaseCostTotal = sale.purchaseCost ?? null
 
   const spec = PACK_SPEC_BY_ML[sigInfo.volumeMl] || null
   const kgPerUnit = spec ? spec.kgPerUnit : (sigInfo.volumeMl > 0 ? (sigInfo.volumeMl * 0.91) / 1000 : 0)

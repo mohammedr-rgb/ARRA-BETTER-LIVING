@@ -136,6 +136,10 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
     const city = normalizeCityName(raw[mapping.city], rawCluster)
     const netPrimary = salesNumber(raw[mapping.netSales])
     const netFallback = mapping.netSalesFallback ? salesNumber(raw[mapping.netSalesFallback]) : null
+    const units = salesNumber(raw[mapping.units])
+    const gemUnitCost = mapping.gemUnitCost ? salesNumber(raw[mapping.gemUnitCost]) : null
+    const rawGemCost = mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null
+    const gemCost = rawGemCost ?? (gemUnitCost != null && units > 0 ? gemUnitCost * units : null)
     accepted.push({
       platform,
       date,
@@ -150,14 +154,15 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       cluster: formatClusterLabel(rawCluster, city, platform),
       storeId: String(raw[mapping.storeId] ?? '').trim(),
       orders: mapping.orders ? salesNumber(raw[mapping.orders]) : null,
-      units: salesNumber(raw[mapping.units]),
+      units,
       grossValue: salesNumber(raw[mapping.grossValue]),
       invoiceValue: mapping.invoiceValue ? salesNumber(raw[mapping.invoiceValue]) : null,
       invoiceCost: mapping.invoiceCost ? salesNumber(raw[mapping.invoiceCost]) : null,
       invoiceUnitCost: mapping.invoiceUnitCost ? salesNumber(raw[mapping.invoiceUnitCost]) : null,
       netSales: netPrimary ?? netFallback,
       offerValue: mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null,
-      gemCost: mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null,
+      gemUnitCost,
+      gemCost,
       purchaseCost: mapping.purchaseCost ? salesNumber(raw[mapping.purchaseCost]) : null,
     })
   }

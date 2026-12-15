@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react'
 import defaultConfig from '../../../config/sources.json'
 
-export const SALES_SETTINGS_KEY = 'arra_sales_raw_settings_v5'
-const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v4'
+export const SALES_SETTINGS_KEY = 'arra_sales_raw_settings_v6'
+const LEGACY_SETTINGS_KEY = 'arra_sales_raw_settings_v5'
 
 export function readSalesFeedConfig() {
   try {
