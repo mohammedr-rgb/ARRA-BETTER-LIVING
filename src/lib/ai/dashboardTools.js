@@ -1,4 +1,5 @@
-import { uniqueByPO, num, isClosedPOStatus, parseMMDDDate } from '../utils.js'
+import { uniqueByPO, num, isClosedPOStatus, parseMMDDDate, MONTH_NAMES } from '../utils.js'
+import { buildOilDispatchSummary } from '../oilSummary.js'
 
 const inr = v => (v == null || !Number.isFinite(v) ? '—' : `₹${Math.round(v).toLocaleString('en-IN')}`)
 const pct = v => (v == null || !Number.isFinite(v) ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`)
@@ -50,6 +51,7 @@ export const AI_TOOL_DECLARATIONS = [
         platform: { type: 'STRING', description: 'Optional platform filter' },
         city: { type: 'STRING', description: 'Optional city filter' },
         status: { type: 'STRING', description: 'Optional status filter: open, delivered, pending, near_expiry, rto' },
+        month: { type: 'STRING', description: 'Optional month filter e.g. dec, dec 26, 2026-12, nov' },
         oilSummary: { type: 'BOOLEAN', description: 'Set true to include Oil-wise Dispatch Summary by oil family' },
       },
     },
@@ -351,18 +353,44 @@ export function executeDashboardTool(toolName, args = {}, snapshot = {}) {
       }
     }
 
+function resolveMonthFilter(raw = '') {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return null
+  if (/^\d{4}-\d{2}$/.test(s)) return s
+  const idx = MONTH_NAMES.findIndex(m => s === m.toLowerCase() || s.startsWith(m.toLowerCase()))
+  return idx >= 0 ? idx : null
+}
+
+function rowMatchesMonth(row, target) {
+  if (target == null) return true
+  const d = parseMMDDDate(row?.['PO Date(MM-DD-YYYY)'] || row?.['PO Date'] || row?.['Date'])
+  if (!d) return false
+  if (typeof target === 'string') {
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    return key === target
+  }
+  return d.getMonth() === target
+}
+
     case 'query_orders_dispatch_po': {
       const rows = snapshot.masterPoRows || []
       const uniq = uniqueByPO(rows)
       const today = new Date()
       const baseDate = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+      const monthTarget = resolveMonthFilter(args.month)
 
       let matches = uniq
+      let filteredRaw = rows
+      if (monthTarget != null) {
+        matches = matches.filter(r => rowMatchesMonth(r, monthTarget))
+        filteredRaw = filteredRaw.filter(r => rowMatchesMonth(r, monthTarget))
+      }
       if (args.poNumber) {
         matches = matches.filter(r => normMatch(r['PO Number'], args.poNumber))
       }
       if (args.platform && !/^all$/i.test(args.platform)) {
         matches = matches.filter(r => normMatch(r['Platform'], args.platform))
+        filteredRaw = filteredRaw.filter(r => normMatch(r['Platform'], args.platform))
       }
       if (args.city) {
         matches = matches.filter(r => normMatch(r['City'] ?? r['City '] ?? r['CITY'], args.city))
@@ -381,6 +409,30 @@ export function executeDashboardTool(toolName, args = {}, snapshot = {}) {
           matches = matches.filter(r => normMatch(r['Status'], st))
         }
       }
+
+      const byPlatMap = new Map()
+      let totalTonnageKg = 0
+      let dispatchedTonnageKg = 0
+      let pendingTonnageKg = 0
+      for (const r of matches) {
+        const plat = r['Platform'] || 'Unknown'
+        const wt = num(r['Tonnage']) || num(r['Weight KG'])
+        const inv = num(r['Invoice Value']) || num(r['PO Value']) || num(r['Landing Cost'])
+        const st = String(r['Status'] || '').trim().toLowerCase()
+        const isDisp = st === 'delivered' || st === 'in-transit' || st === 'in transit' || st === 'dispatched'
+        totalTonnageKg += wt
+        if (isDisp) dispatchedTonnageKg += wt
+        else if (!isClosedPOStatus(r['Status'])) pendingTonnageKg += wt
+        const cur = byPlatMap.get(plat) || { platform: plat, pos: 0, tonnageKg: 0, value: 0 }
+        cur.pos += 1
+        cur.tonnageKg += wt
+        cur.value += inv
+        byPlatMap.set(plat, cur)
+      }
+
+      const effectiveOil = monthTarget != null || (args.platform && !/^all$/i.test(args.platform))
+        ? buildOilDispatchSummary(filteredRaw)
+        : snapshot.oilSummary
 
       const poDetails = matches.slice(0, 15).map(r => {
         const exp = parseMMDDDate(r['PO Expiry Date'] || r['PO Expiry(MM-DD-YYYY)'] || r['Expiry Date'] || r['Appointment Date(MM-DD-YYYY)'])
@@ -409,11 +461,28 @@ export function executeDashboardTool(toolName, args = {}, snapshot = {}) {
           deliveredPOs: poSummary.deliveredCount ?? 0,
           fillRatePct: poSummary.fillRatePct ?? 0,
           nearExpiryUrgent: poSummary.nearExpiryCount ?? 0,
+          byMonth: (poSummary.byMonth || []).map(m => ({
+            monthKey: m.monthKey,
+            label: m.label,
+            pos: m.totalPos,
+            openPos: m.openPos,
+            totalTonnageKg: Math.round(m.totalTonnageKg),
+            dispatchedTonnageKg: Math.round(m.dispatchedTonnageKg),
+            pendingTonnageKg: Math.round(m.pendingTonnageKg),
+          })),
+        },
+        scopeTonnage: {
+          month: args.month || 'All',
+          matchedPOs: matches.length,
+          totalTonnageKg: Math.round(totalTonnageKg),
+          dispatchedTonnageKg: Math.round(dispatchedTonnageKg),
+          pendingTonnageKg: Math.round(pendingTonnageKg),
+          byPlatform: [...byPlatMap.values()].sort((a, b) => b.tonnageKg - a.tonnageKg).map(p => ({ ...p, tonnageKg: Math.round(p.tonnageKg), value: Math.round(p.value) })),
         },
         matchedCount: matches.length,
         matchedPOs: poDetails,
         oilDispatchSummary: args.oilSummary !== false ? {
-          rows: (snapshot.oilSummary?.rows || []).map(o => ({
+          rows: (effectiveOil?.rows || []).map(o => ({
             oilCategory: o.oilCategory,
             totalPoCount: o.totalPoCount,
             tonnageKg: Math.round(o.tonnage),
@@ -422,10 +491,10 @@ export function executeDashboardTool(toolName, args = {}, snapshot = {}) {
             boxes: Math.round(o.boxes),
             sharePct: Number(o.tonnageSharePct.toFixed(1)),
           })),
-          totals: snapshot.oilSummary?.totals ? {
-            tonnageKg: Math.round(snapshot.oilSummary.totals.tonnage),
-            dispatchedTonnageKg: Math.round(snapshot.oilSummary.totals.dispatchedTonnage),
-            pendingTonnageKg: Math.round(snapshot.oilSummary.totals.pendingTonnage),
+          totals: effectiveOil?.totals ? {
+            tonnageKg: Math.round(effectiveOil.totals.tonnage),
+            dispatchedTonnageKg: Math.round(effectiveOil.totals.dispatchedTonnage),
+            pendingTonnageKg: Math.round(effectiveOil.totals.pendingTonnage),
           } : null,
         } : undefined,
       }
@@ -768,18 +837,31 @@ export function runLocalSmartQuery(question = '', snapshot = {}) {
     return { markdown: lines.join('\n'), actions, usedTools }
   }
 
-  // 7. Dispatch, Oil-wise summary, Near Expiry, Pending POs
-  if (/dispatch|oil|groundnut|sunflower|coconut|sesame|mustard|olive|puja|expiry|pending po|open po|fill rate/i.test(ql)) {
+  // 7. Dispatch, Tonnage, Oil-wise summary, Near Expiry, Pending POs
+  const monthHit = ql.match(/\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\b/i)
+  if (/tonnage|dispatch|oil|groundnut|sunflower|coconut|sesame|mustard|olive|puja|expiry|pending po|open po|fill rate/i.test(ql)) {
     usedTools.push('query_orders_dispatch_po')
-    const d = executeDashboardTool('query_orders_dispatch_po', { platform, status: /expiry|pending|open/i.test(ql) ? (/expiry/i.test(ql) ? 'near_expiry' : 'open') : undefined, oilSummary: true }, snapshot)
+    const d = executeDashboardTool('query_orders_dispatch_po', {
+      platform,
+      month: monthHit ? monthHit[1] : undefined,
+      status: /expiry|pending|open/i.test(ql) ? (/expiry/i.test(ql) ? 'near_expiry' : 'open') : undefined,
+      oilSummary: true,
+    }, snapshot)
     actions.push({ type: 'tab', label: 'Open Dispatch Tab', tab: 'dispatch' }, { type: 'tab', label: 'Open Orders Tab', tab: 'orders' })
+    const scope = d.scopeTonnage || {}
     const lines = [
-      `### PO Dispatch & Oil Tonnage Summary`,
-      `- **POs:** ${d.summary.uniquePOs} total · **${d.summary.openPOs} Open** · Fill Rate **${d.summary.fillRatePct}%** · **${d.summary.nearExpiryUrgent} Near-Expiry (≤3d)**`,
-      '',
-      '**Oil-Wise Dispatch Tonnage:**',
-      ...(d.oilDispatchSummary?.rows || []).slice(0, 8).map(o => `- **${o.oilCategory}:** ${kgFmt(o.tonnageKg)} total (${o.sharePct}%) — Dispatched ${kgFmt(o.dispatchedTonnageKg)} · Pending ${kgFmt(o.pendingTonnageKg)}`),
+      `### ${monthHit ? `${monthHit[1].toUpperCase()} ` : ''}PO Dispatch & Tonnage Summary`,
+      `- **Matched POs:** ${scope.matchedPOs ?? d.summary.uniquePOs} · **Total Tonnage:** **${kgFmt(scope.totalTonnageKg)}** (**Dispatched:** ${kgFmt(scope.dispatchedTonnageKg)} · **Pending:** ${kgFmt(scope.pendingTonnageKg)})`,
+      `- **All-Months Totals:** ${d.summary.uniquePOs} POs · ${d.summary.openPOs} Open · Fill Rate **${d.summary.fillRatePct}%** · ${d.summary.nearExpiryUrgent} Near-Expiry (≤3d)`,
     ]
+    if ((scope.byPlatform || []).length > 0) {
+      lines.push('', '**Platform Tonnage Breakdown:**', ...scope.byPlatform.map(p => `- **${p.platform}:** ${p.pos} POs · **${kgFmt(p.tonnageKg)}** (${inr(p.value)})`))
+    }
+    lines.push(
+      '',
+      '**Oil-Wise Tonnage Summary:**',
+      ...(d.oilDispatchSummary?.rows || []).slice(0, 8).map(o => `- **${o.oilCategory}:** ${kgFmt(o.tonnageKg)} total (${o.sharePct}%) — Dispatched ${kgFmt(o.dispatchedTonnageKg)} · Pending ${kgFmt(o.pendingTonnageKg)}`),
+    )
     if ((d.matchedPOs || []).length > 0 && /expiry|pending|open/i.test(ql)) {
       lines.push('', '**Urgent Open / Matched POs:**')
       for (const p of d.matchedPOs.slice(0, 5)) {

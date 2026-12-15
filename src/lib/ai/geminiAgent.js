@@ -1,21 +1,24 @@
 import { AI_TOOL_DECLARATIONS, executeDashboardTool } from './dashboardTools.js'
+import { buildCompactAiDigest } from './dashboardDataHub.js'
+
+const GEMINI_REQUEST_TIMEOUT_MS = 18000
 
 const GEMINI_SYSTEM_PROMPT = `You are AARA AI, an executive analytics and operations analyst embedded inside the AARA Better Living dashboard.
-You have real-time tool functions covering EVERY sheet and tab in the dashboard:
+You receive a verified LIVE SNAPSHOT DIGEST below AND real-time drill-down tool functions covering EVERY sheet and tab:
 - get_executive_overview: Cross-tab pulse across Master POs, Q-Commerce Sales, Ads, Logistics, Pricing & JioMart
 - query_sales_and_drop: Sales GMV/Net/P&L vs Invoice/GEM/Prod cost, Last 2 Days drop drivers & recovery
 - query_ads_and_keywords: Instamart, Amazon Vendor, Blinkit Seller & Blinkit Vendor ads, campaigns, keywords with Campaign Name & suggested CPM/spend
-- query_orders_dispatch_po: Master POs, PO#, city, near-expiry urgency, fill rate, Oil-wise dispatch tonnage
+- query_orders_dispatch_po: Master POs, PO#, city, month filter (e.g. dec), near-expiry urgency, fill rate, Oil-wise dispatch tonnage
 - query_logistics_freight: Freight spend, avg ₹/KG, Carrier KRA (Own Vehicle Coimbatore, CXL/LCC/Rivigo TN/KA/HYD, Rivigo Pan-India, Pon Pure Near Expiry), pending PO carrier recommendations
 - query_pricing_margins: Unit economics (Prod + Ads + Logs + ₹5 Office + ₹5 Return), competitor prices, Suggested NLC/Inv/ASP/MRP & Safe Promo %
-- query_inventory_stock: Channel stockouts, DOI, OOS nodes (note: Amazon Vendor only for inventory)
+- query_inventory_stock: Channel stockouts, DOI, OOS nodes (Amazon Vendor only for inventory)
 - query_jiomart_and_lookup: JioMart orders/payouts + cross-tab search
 
 STRICT RULES:
-1. ALWAYS call at least one relevant tool before answering data questions — never guess, extrapolate, or invent numbers.
-2. Quote ONLY numbers, SKUs, PO numbers, campaign names, and statuses returned by your tools (format currency in ₹ INR using Indian comma grouping).
-3. If a sheet/module shows available=false or 0 rows, explicitly state that gap instead of filling in placeholder numbers.
-4. Keep answers executive-ready, crisp, structured with bullet points, bold key takeaways, and clear next actions.`
+1. If the LIVE SNAPSHOT DIGEST already contains the exact numbers needed to answer the question cleanly, answer IMMEDIATELY in one response without unnecessary tool roundtrips.
+2. Only call a tool when you need deeper drill-down details (e.g. specific PO#, month breakdown, campaign keywords, loss SKUs, or OOS rows) not in the digest.
+3. Quote ONLY numbers, SKUs, PO numbers, campaign names, and statuses present in the digest or tool outputs (format currency in ₹ INR using Indian comma grouping).
+4. If a sheet/module shows unavailable or 0 rows, state that gap honestly. Keep answers crisp, structured with bullet points and clear next actions.`
 
 const TOOL_TO_ACTIONS = {
   get_executive_overview: [{ type: 'tab', label: 'Dashboard', tab: 'dashboard' }, { type: 'tab', label: 'Q-Commerce Sales', tab: 'sales' }],
@@ -90,16 +93,22 @@ export async function runGeminiDashboardAgent({
   apiKey,
   model = 'gemini-3.5-flash-lite',
   fetchImpl = fetch,
+  timeoutMs = GEMINI_REQUEST_TIMEOUT_MS,
 } = {}) {
   const cleanKey = String(apiKey || '').trim()
   if (!cleanKey) throw new Error('Gemini API key is missing')
 
   let activeModel = String(model || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim()
   const failedModels = new Set()
-  const contents = []
+  let disableThinkingConfig = /pro$/i.test(activeModel)
+  const digest = buildCompactAiDigest(snapshot)
+  const systemText = digest
+    ? `${GEMINI_SYSTEM_PROMPT}\n\nLIVE SNAPSHOT DIGEST:\n${digest}`
+    : GEMINI_SYSTEM_PROMPT
 
-  for (const msg of history.slice(-6)) {
-    if (!msg?.text) continue
+  const contents = []
+  for (const msg of history.slice(-4)) {
+    if (!msg?.text || msg.id === 'welcome') continue
     contents.push({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: String(msg.text) }],
@@ -110,22 +119,43 @@ export async function runGeminiDashboardAgent({
   const usedTools = []
   const collectedActions = []
 
-  for (let round = 0; round < 6; round += 1) {
+  for (let round = 0; round < 3; round += 1) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
-        contents,
-        tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
-        generationConfig: { temperature: 0.15 },
-      }),
-    })
+    const generationConfig = disableThinkingConfig
+      ? { temperature: 0.15 }
+      : { temperature: 0.15, thinkingConfig: { thinkingBudget: 0 } }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let res
+    try {
+      res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents,
+          tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
+          generationConfig,
+        }),
+      })
+    } catch (err) {
+      clearTimeout(timer)
+      if (err?.name === 'AbortError') {
+        throw new Error(`Gemini timed out after ${Math.round(timeoutMs / 1000)}s`)
+      }
+      throw err
+    }
+    clearTimeout(timer)
 
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = data?.error?.message || `Gemini API returned HTTP ${res.status}`
+      if (!disableThinkingConfig && /thinking/i.test(msg)) {
+        disableThinkingConfig = true
+        continue
+      }
       if (MODEL_UNAVAILABLE_RE.test(msg)) {
         failedModels.add(activeModel)
         const hinted = extractSuggestedModel(msg, failedModels)

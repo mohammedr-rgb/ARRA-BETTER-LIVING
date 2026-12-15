@@ -76,6 +76,7 @@ export default function AIAgentDrawer({
 }) {
   const salesFeed = useSalesFeed()
   const [aiCfg, setAiCfg] = useState(loadAiConfig)
+  const [preferInstant, setPreferInstant] = useState(false)
   const [showKeyBox, setShowKeyBox] = useState(false)
   const [keyDraft, setKeyDraft] = useState('')
   const [modelDraft, setModelDraft] = useState(() => loadAiConfig().model)
@@ -134,8 +135,8 @@ export default function AIAgentDrawer({
   }, [messages, busy, open])
 
   const snapshot = useMemo(
-    () => buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform }),
-    [masterPoRows, salesFeed, extraData, globalPlatform],
+    () => (open ? buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform }) : {}),
+    [open, masterPoRows, salesFeed, extraData, globalPlatform],
   )
 
   const askQuestion = async (questionText) => {
@@ -154,7 +155,7 @@ export default function AIAgentDrawer({
         liveSnap = buildDashboardSnapshot({ masterPoRows, salesFeed, extraData: fetched, globalPlatform })
       }
 
-      if (aiCfg.geminiApiKey) {
+      if (aiCfg.geminiApiKey && !preferInstant) {
         try {
           const res = await runGeminiDashboardAgent({
             question: q,
@@ -286,20 +287,40 @@ export default function AIAgentDrawer({
         {/* Header */}
         <div style={{ padding: '14px 16px', borderBottom: '1px solid #1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 18 }}>✨</span>
               <strong style={{ color: '#f8fafc', fontSize: 15 }}>Ask AARA AI Agent</strong>
-              <span style={{
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 999,
-                background: aiCfg.geminiApiKey ? 'rgba(74, 222, 128, 0.16)' : 'rgba(56, 189, 248, 0.16)',
-                color: aiCfg.geminiApiKey ? '#4ade80' : '#38bdf8',
-                border: `1px solid ${aiCfg.geminiApiKey ? 'rgba(74, 222, 128, 0.35)' : 'rgba(56, 189, 248, 0.35)'}`,
-              }}>
-                {aiCfg.geminiApiKey ? `Gemini Live · ${aiCfg.model}` : 'Local Smart Engine'}
-              </span>
+              {aiCfg.geminiApiKey ? (
+                <button
+                  type="button"
+                  onClick={() => setPreferInstant(v => !v)}
+                  title="Switch between Live Gemini AI and Instant Local (<20ms) responses"
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    cursor: 'pointer',
+                    background: !preferInstant ? 'rgba(74, 222, 128, 0.16)' : 'rgba(56, 189, 248, 0.18)',
+                    color: !preferInstant ? '#4ade80' : '#38bdf8',
+                    border: `1px solid ${!preferInstant ? 'rgba(74, 222, 128, 0.35)' : 'rgba(56, 189, 248, 0.35)'}`,
+                  }}
+                >
+                  {!preferInstant ? `Gemini · ${aiCfg.model} (Switch to Instant ⚡)` : '⚡ Instant Mode (<20ms · Switch to Gemini)'}
+                </button>
+              ) : (
+                <span style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  color: '#38bdf8',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                }}>
+                  ⚡ Instant Local Engine
+                </span>
+              )}
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
               Connected across all sheets &amp; dashboard tabs

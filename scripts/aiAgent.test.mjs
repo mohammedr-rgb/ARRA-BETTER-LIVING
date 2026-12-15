@@ -297,3 +297,18 @@ test('runGeminiDashboardAgent auto-switches when a Gemini model is deprecated fo
   assert.equal(res.modelUsed, 'gemini-3.5-flash-lite')
   assert.equal(res.markdown, 'Recovered on Gemini 3.5 Flash-Lite.')
 })
+
+test('runLocalSmartQuery and query_orders_dispatch_po answer month tonnage queries instantly', () => {
+  const snap = buildDashboardSnapshot({
+    masterPoRows: sampleMasterPos,
+    salesFeed: sampleSalesFeed,
+    extraData: sampleExtra,
+  })
+  assert.ok(snap.poSummary.byMonth.some(m => m.monthKey === '2026-12' && m.totalTonnageKg === 1560))
+
+  const decAnswer = runLocalSmartQuery('need tonnage details for dec', snap)
+  assert.ok(decAnswer.usedTools.includes('query_orders_dispatch_po'))
+  assert.ok(decAnswer.markdown.includes('DEC'))
+  assert.ok(decAnswer.markdown.includes('1,560 KG'))
+  assert.ok(decAnswer.markdown.includes('Groundnut Oil'))
+})
