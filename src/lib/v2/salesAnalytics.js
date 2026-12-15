@@ -584,8 +584,9 @@ export function buildLastTwoDaysComparison({
       ch[`${side}Orders`] += orders
 
       if (r.city) {
-        const cObj = ch.cityPairs.get(r.city) || { city: r.city, prevNet: 0, curNet: 0, prevUnits: 0, curUnits: 0 }
+        const cObj = ch.cityPairs.get(r.city) || { city: r.city, prevNet: 0, curNet: 0, prevGmv: 0, curGmv: 0, prevUnits: 0, curUnits: 0 }
         cObj[`${side}Net`] += net
+        cObj[`${side}Gmv`] += gmv
         cObj[`${side}Units`] += units
         ch.cityPairs.set(r.city, cObj)
       }
@@ -596,14 +597,22 @@ export function buildLastTwoDaysComparison({
         channel: chName,
         platform: r.platform,
         productName: r.productName,
-        prevNet: 0, curNet: 0, prevUnits: 0, curUnits: 0,
+        prevNet: 0, curNet: 0, prevGmv: 0, curGmv: 0, prevUnits: 0, curUnits: 0,
       }
       cSku[`${side}Net`] += net
+      cSku[`${side}Gmv`] += gmv
       cSku[`${side}Units`] += units
       ch.skuPairs.set(skuKey, cSku)
 
-      const gSku = skuMap.get(skuKey) || { ...cSku }
+      const gSku = skuMap.get(skuKey) || {
+        sku: r.sku,
+        channel: chName,
+        platform: r.platform,
+        productName: r.productName,
+        prevNet: 0, curNet: 0, prevGmv: 0, curGmv: 0, prevUnits: 0, curUnits: 0,
+      }
       gSku[`${side}Net`] += net
+      gSku[`${side}Gmv`] += gmv
       gSku[`${side}Units`] += units
       skuMap.set(skuKey, gSku)
     }
@@ -620,7 +629,9 @@ export function buildLastTwoDaysComparison({
     const gmvChangePct = ch.prevGmv > 0 ? (gmvDelta / ch.prevGmv) * 100 : (ch.curGmv > 0 ? 100 : 0)
     const unitsChangePct = ch.prevUnits > 0 ? (unitsDelta / ch.prevUnits) * 100 : (ch.curUnits > 0 ? 100 : 0)
     const achievedPct = ch.prevNet > 0 ? (ch.curNet / ch.prevNet) * 100 : (ch.curNet > 0 ? 100 : 0)
+    const gmvAchievedPct = ch.prevGmv > 0 ? (ch.curGmv / ch.prevGmv) * 100 : (ch.curGmv > 0 ? 100 : 0)
     const dropPct = netChangePct < 0 ? Math.abs(netChangePct) : 0
+    const gmvDropPct = gmvChangePct < 0 ? Math.abs(gmvChangePct) : 0
 
     const pInv = oosByPlatform.get(ch.platform)
     const stockoutRate = pInv && pInv.nodes > 0 ? (pInv.oosNodes / pInv.nodes) * 100 : null
@@ -634,7 +645,18 @@ export function buildLastTwoDaysComparison({
       .map(c => ({
         ...c,
         delta: c.curNet - c.prevNet,
+        deltaGmv: c.curGmv - c.prevGmv,
         changePct: c.prevNet > 0 ? ((c.curNet - c.prevNet) / c.prevNet) * 100 : null,
+      }))
+      .filter(c => c.delta < 0)
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 2)
+
+    const topDropGmvCities = [...ch.cityPairs.values()]
+      .map(c => ({
+        ...c,
+        delta: c.curGmv - c.prevGmv,
+        changePct: c.prevGmv > 0 ? ((c.curGmv - c.prevGmv) / c.prevGmv) * 100 : null,
       }))
       .filter(c => c.delta < 0)
       .sort((a, b) => a.delta - b.delta)
@@ -646,8 +668,26 @@ export function buildLastTwoDaysComparison({
         return {
           ...s,
           delta: s.curNet - s.prevNet,
+          deltaGmv: s.curGmv - s.prevGmv,
           unitsDelta: s.curUnits - s.prevUnits,
           changePct: s.prevNet > 0 ? ((s.curNet - s.prevNet) / s.prevNet) * 100 : null,
+          currentStock: info?.currentStock ?? null,
+          doi: info?.doi ?? null,
+          oosNodes: info?.oosNodes ?? 0,
+        }
+      })
+      .filter(s => s.delta < 0)
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 2)
+
+    const topDropGmvSkus = [...ch.skuPairs.values()]
+      .map(s => {
+        const info = skuInfoByKey.get(s.sku)
+        return {
+          ...s,
+          delta: s.curGmv - s.prevGmv,
+          unitsDelta: s.curUnits - s.prevUnits,
+          changePct: s.prevGmv > 0 ? ((s.curGmv - s.prevGmv) / s.prevGmv) * 100 : null,
           currentStock: info?.currentStock ?? null,
           doi: info?.doi ?? null,
           oosNodes: info?.oosNodes ?? 0,
@@ -710,6 +750,7 @@ export function buildLastTwoDaysComparison({
       curGmv: ch.curGmv,
       curUnits: ch.curUnits,
       achievedPct,
+      gmvAchievedPct,
       netDelta,
       netChangePct,
       gmvDelta,
@@ -717,54 +758,65 @@ export function buildLastTwoDaysComparison({
       unitsDelta,
       unitsChangePct,
       dropPct,
+      gmvDropPct,
       stockoutRate,
       oosNodes: pInv?.oosNodes ?? 0,
       totalNodes: pInv?.nodes ?? 0,
       status,
       topDropCities,
+      topDropGmvCities,
       topDropSkus,
+      topDropGmvSkus,
       recoverySuggestion: actions.slice(0, 2).join(' · ') || 'Monitor daily velocity and dark-store fill rate.',
     }
   }).sort((a, b) => a.netDelta - b.netDelta)
 
   const sumNetDelta = totals.curNet - totals.prevNet
+  const sumGmvDelta = totals.curGmv - totals.prevGmv
   const sumUnitsDelta = totals.curUnits - totals.prevUnits
   const summary = {
     prevDate,
     latestDate,
     ...totals,
     netDelta: sumNetDelta,
+    gmvDelta: sumGmvDelta,
     unitsDelta: sumUnitsDelta,
     netChangePct: totals.prevNet > 0 ? (sumNetDelta / totals.prevNet) * 100 : (totals.curNet > 0 ? 100 : 0),
-    gmvChangePct: totals.prevGmv > 0 ? ((totals.curGmv - totals.prevGmv) / totals.prevGmv) * 100 : (totals.curGmv > 0 ? 100 : 0),
+    gmvChangePct: totals.prevGmv > 0 ? (sumGmvDelta / totals.prevGmv) * 100 : (totals.curGmv > 0 ? 100 : 0),
     unitsChangePct: totals.prevUnits > 0 ? (sumUnitsDelta / totals.prevUnits) * 100 : (totals.curUnits > 0 ? 100 : 0),
     achievedPct: totals.prevNet > 0 ? (totals.curNet / totals.prevNet) * 100 : (totals.curNet > 0 ? 100 : 0),
+    gmvAchievedPct: totals.prevGmv > 0 ? (totals.curGmv / totals.prevGmv) * 100 : (totals.curGmv > 0 ? 100 : 0),
     recoveryGapNet: sumNetDelta < 0 ? Math.abs(sumNetDelta) : 0,
+    recoveryGapGmv: sumGmvDelta < 0 ? Math.abs(sumGmvDelta) : 0,
     recoveryGapUnits: sumUnitsDelta < 0 ? Math.abs(sumUnitsDelta) : 0,
   }
 
   const topDroppingSkus = [...skuMap.values()]
     .map(s => {
       const netDelta = s.curNet - s.prevNet
+      const gmvDelta = s.curGmv - s.prevGmv
       const unitsDelta = s.curUnits - s.prevUnits
       const netChangePct = s.prevNet > 0 ? (netDelta / s.prevNet) * 100 : null
+      const gmvChangePct = s.prevGmv > 0 ? (gmvDelta / s.prevGmv) * 100 : null
       const info = skuInfoByKey.get(s.sku)
       const oosFlag = (info?.oosNodes ?? 0) > 0 || (info?.currentStock != null && info.currentStock <= 0)
       const recoveryAction = oosFlag
         ? `Refill stock (${info?.oosNodes || 0} OOS nodes, ${info?.doi != null ? `${info.doi.toFixed(0)}d DOI` : '0 stock'}) to recover +${Math.abs(Math.round(unitsDelta))} u/day`
-        : `Recover +${Math.abs(Math.round(unitsDelta))} u/day (${formatINRShort(netDelta)}) via search visibility / targeted offer`
+        : `Recover +${Math.abs(Math.round(unitsDelta))} u/day (${formatINRShort(netDelta)} net / ${formatINRShort(gmvDelta)} GMV) via search visibility / targeted offer`
       return {
         ...s,
         netDelta,
+        gmvDelta,
         unitsDelta,
         netChangePct,
+        gmvChangePct,
         currentStock: info?.currentStock ?? null,
         doi: info?.doi ?? null,
         oosNodes: info?.oosNodes ?? 0,
         recoveryAction,
       }
     })
-    .filter(s => s.netDelta < 0)
+    .filter(s => s.netDelta < 0 || s.gmvDelta < 0)
     .sort((a, b) => a.netDelta - b.netDelta)
     .slice(0, 12)
 
