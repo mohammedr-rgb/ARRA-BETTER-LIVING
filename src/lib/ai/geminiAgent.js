@@ -100,30 +100,43 @@ export async function runGeminiDashboardAgent({
 
   let activeModel = String(model || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim()
   const failedModels = new Set()
-  let disableThinkingConfig = /pro$/i.test(activeModel)
+  let includeHistory = true
+  let includeTools = true
   const digest = buildCompactAiDigest(snapshot)
   const systemText = digest
     ? `${GEMINI_SYSTEM_PROMPT}\n\nLIVE SNAPSHOT DIGEST:\n${digest}`
     : GEMINI_SYSTEM_PROMPT
 
-  const contents = []
-  for (const msg of history.slice(-4)) {
-    if (!msg?.text || msg.id === 'welcome') continue
-    contents.push({
-      role: msg.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(msg.text) }],
-    })
+  const buildContents = (withHistory) => {
+    const out = []
+    if (withHistory) {
+      for (const msg of history.slice(-4)) {
+        if (!msg?.text || msg.id === 'welcome') continue
+        out.push({
+          role: msg.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: String(msg.text) }],
+        })
+      }
+    }
+    out.push({ role: 'user', parts: [{ text: String(question || '').trim() }] })
+    return out
   }
-  contents.push({ role: 'user', parts: [{ text: String(question || '').trim() }] })
+
+  let contents = buildContents(true)
 
   const usedTools = []
   const collectedActions = []
 
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < 4; round += 1) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`
-    const generationConfig = disableThinkingConfig
-      ? { temperature: 0.15 }
-      : { temperature: 0.15, thinkingConfig: { thinkingBudget: 0 } }
+    const payload = {
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents,
+      generationConfig: { temperature: 0.15 },
+    }
+    if (includeTools) {
+      payload.tools = [{ functionDeclarations: AI_TOOL_DECLARATIONS }]
+    }
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -133,12 +146,7 @@ export async function runGeminiDashboardAgent({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemText }] },
-          contents,
-          tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
-          generationConfig,
-        }),
+        body: JSON.stringify(payload),
       })
     } catch (err) {
       clearTimeout(timer)
@@ -152,9 +160,16 @@ export async function runGeminiDashboardAgent({
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = data?.error?.message || `Gemini API returned HTTP ${res.status}`
-      if (!disableThinkingConfig && /thinking/i.test(msg)) {
-        disableThinkingConfig = true
-        continue
+      if (/invalid argument/i.test(msg)) {
+        if (includeHistory && contents.length > 1) {
+          includeHistory = false
+          contents = buildContents(false)
+          continue
+        }
+        if (includeTools) {
+          includeTools = false
+          continue
+        }
       }
       if (MODEL_UNAVAILABLE_RE.test(msg)) {
         failedModels.add(activeModel)

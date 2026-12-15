@@ -24,6 +24,7 @@ export const AI_TOOL_DECLARATIONS = [
       type: 'OBJECT',
       properties: {
         platform: { type: 'STRING', description: 'Optional platform/channel filter' },
+        month: { type: 'STRING', description: 'Optional month filter e.g. dec, december, 2026-12, nov' },
         skuQuery: { type: 'STRING', description: 'Optional SKU / product substring filter' },
         focus: { type: 'STRING', description: 'summary | last_2_days | loss_skus | top_skus | cities' },
       },
@@ -190,8 +191,58 @@ export function executeDashboardTool(toolName, args = {}, snapshot = {}) {
       ).slice(0, 12)
       const dropChannels = filterRowsByPlat(qc.lastTwoDays?.channels || [], args.platform, c => c.platform)
 
+      const salesMonthTarget = resolveMonthFilter(args.month)
+      const salesFilteredRows = filterRowsByPlat(snapshot.salesRows || [], args.platform, r => r.platform)
+        .filter(r => {
+          if (salesMonthTarget == null) return true
+          const m = String(r.month || (r.date ? String(r.date).slice(0, 7) : ''))
+          if (!m) return false
+          if (typeof salesMonthTarget === 'string') return m === salesMonthTarget
+          const parts = m.split('-')
+          return parts.length === 2 && Number(parts[1]) - 1 === salesMonthTarget
+        })
+
+      const cityAggMap = new Map()
+      let scopedNet = 0
+      let scopedGmv = 0
+      let scopedUnits = 0
+      for (const r of salesFilteredRows) {
+        const net = Number(r.netSales || 0)
+        const gmv = Number(r.grossValue ?? r.netSales ?? 0)
+        const units = Number(r.units || 0)
+        scopedNet += net
+        scopedGmv += gmv
+        scopedUnits += units
+        const cityName = String(r.city || 'Unknown').trim() || 'Unknown'
+        const cur = cityAggMap.get(cityName) || { city: cityName, netRevenue: 0, grossSales: 0, units: 0, orders: 0 }
+        cur.netRevenue += net
+        cur.grossSales += gmv
+        cur.units += units
+        cur.orders += Number(r.orders ?? units)
+        cityAggMap.set(cityName, cur)
+      }
+      const topCities = [...cityAggMap.values()]
+        .sort((a, b) => b.netRevenue - a.netRevenue || b.grossSales - a.grossSales)
+        .slice(0, 15)
+        .map(c => ({
+          city: c.city,
+          netRevenue: Math.round(c.netRevenue),
+          grossSales: Math.round(c.grossSales),
+          units: Math.round(c.units),
+          orders: Math.round(c.orders),
+        }))
+
       return {
-        window: `${qc.effectiveFrom} to ${qc.effectiveTo}`,
+        window: salesMonthTarget != null ? `Month filter: ${args.month}` : `${qc.effectiveFrom} to ${qc.effectiveTo}`,
+        scopedSummary: salesMonthTarget != null || (args.platform && !/^all$/i.test(args.platform))
+          ? {
+            rowCount: salesFilteredRows.length,
+            grossSales: Math.round(scopedGmv),
+            netRevenue: Math.round(scopedNet),
+            unitsSold: Math.round(scopedUnits),
+          }
+          : null,
+        topCities,
         kpis: {
           grossSales: Math.round(qc.kpis.grossSales),
           netRevenue: Math.round(qc.kpis.netRevenue),
@@ -674,11 +725,12 @@ function rowMatchesMonth(row, target) {
 }
 
 function detectPlatform(ql) {
-  if (ql.includes('blinkit seller') || ql.includes('n.t.h') || ql.includes('nth')) return 'Blinkit Seller'
-  if (ql.includes('blinkit vendor')) return 'Blinkit Vendor'
-  if (ql.includes('blinkit')) return 'Blinkit'
-  if (ql.includes('instamart') || ql.includes('swiggy')) return 'Swiggy Instamart'
-  if (ql.includes('amazon')) return 'Amazon Vendor'
+  const norm = ql.replace(/\bblink\s+it\b/g, 'blinkit')
+  if (norm.includes('blinkit seller') || /\bn\.?t\.?h\b/.test(norm)) return 'Blinkit Seller'
+  if (norm.includes('blinkit vendor')) return 'Blinkit Vendor'
+  if (norm.includes('blinkit')) return 'Blinkit'
+  if (norm.includes('instamart') || norm.includes('swiggy')) return 'Swiggy Instamart'
+  if (norm.includes('amazon')) return 'Amazon Vendor'
   return 'All'
 }
 
@@ -885,21 +937,41 @@ export function runLocalSmartQuery(question = '', snapshot = {}) {
     }
   }
 
-  // 9. P&L / Sales / Channel comparison
-  if (/sales|gmv|p&l|pnl|profit|loss|revenue|blinkit|instamart|amazon/i.test(ql)) {
+  // 9. P&L / Sales / Cities / Channel comparison
+  if (/city|cities|selling|sales|gmv|p&l|pnl|profit|loss|revenue|blinkit|blink\s+it|instamart|amazon/i.test(ql)) {
     usedTools.push('query_sales_and_drop')
-    const s = executeDashboardTool('query_sales_and_drop', { platform }, snapshot)
+    const s = executeDashboardTool('query_sales_and_drop', {
+      platform,
+      month: monthHit ? monthHit[1] : undefined,
+      focus: /city|cities/i.test(ql) ? 'cities' : undefined,
+    }, snapshot)
     if (s.available !== false) {
       actions.push({ type: 'tab', label: 'Open Q-Commerce Sales', tab: 'sales' })
+      const scope = s.scopedSummary
+      const scopeLabel = `${platform !== 'All' ? `${platform} · ` : ''}${monthHit ? monthHit[1].toUpperCase() : s.window}`
       const lines = [
-        `### Q-Commerce Sales & P&L (${s.window})`,
-        `- **GMV:** ${inr(s.kpis.grossSales)} · **Net Revenue:** ${inr(s.kpis.netRevenue)} · **Units:** ${s.kpis.unitsSold.toLocaleString('en-IN')}`,
+        `### Q-Commerce Sales & City Performance (${scopeLabel})`,
+        scope
+          ? `- **Scoped Sales:** GMV **${inr(scope.grossSales)}** · Net **${inr(scope.netRevenue)}** · Units **${scope.unitsSold.toLocaleString('en-IN')}** (${scope.rowCount} records)`
+          : `- **GMV:** ${inr(s.kpis.grossSales)} · **Net Revenue:** ${inr(s.kpis.netRevenue)} · **Units:** ${s.kpis.unitsSold.toLocaleString('en-IN')}`,
         `- **Post-Ads P&L vs Invoice:** ${inr(s.kpis.netVsInvoiceAfterAds)} · **vs GEM/Prod:** ${inr(s.kpis.netVsGemAfterAds ?? s.kpis.netVsProdAfterAds)}`,
-        '',
-        '**Channel Economics:**',
-        ...(s.channels || []).map(c => `- **${c.channel}:** GMV ${inr(c.gmv)} · Net ${inr(c.netRevenue)} · Ads ${inr(c.adsSpend)} · Post-Ads P&L ${inr(c.netProfitAfterAds)}`),
       ]
-      if ((s.lossSkus || []).length > 0) {
+      if (/city|cities/i.test(ql) && (s.topCities || []).length > 0) {
+        lines.push('', `**Top Selling Cities (${scopeLabel}):**`)
+        for (const c of s.topCities.slice(0, 10)) {
+          lines.push(`- **${c.city}:** Net **${inr(c.netRevenue)}** · GMV ${inr(c.grossSales)} · ${c.units.toLocaleString('en-IN')} units`)
+        }
+      } else {
+        lines.push(
+          '',
+          '**Channel Economics:**',
+          ...(s.channels || []).map(c => `- **${c.channel}:** GMV ${inr(c.gmv)} · Net ${inr(c.netRevenue)} · Ads ${inr(c.adsSpend)} · Post-Ads P&L ${inr(c.netProfitAfterAds)}`),
+        )
+        if ((s.topCities || []).length > 0) {
+          lines.push('', '**Top Selling Cities:**', ...s.topCities.slice(0, 5).map(c => `- **${c.city}:** Net ${inr(c.netRevenue)} · ${c.units.toLocaleString('en-IN')}u`))
+        }
+      }
+      if ((s.lossSkus || []).length > 0 && !/city|cities/i.test(ql)) {
         lines.push('', '**Top Loss-Making SKUs:**')
         for (const sk of s.lossSkus.slice(0, 5)) {
           lines.push(`- **${sk.sku}** (${sk.channel}): ${inr(sk.netVsInvoiceAfterAds)} (${sk.lossRootCause})`)

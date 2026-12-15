@@ -311,4 +311,49 @@ test('runLocalSmartQuery and query_orders_dispatch_po answer month tonnage queri
   assert.ok(decAnswer.markdown.includes('DEC'))
   assert.ok(decAnswer.markdown.includes('1,560 KG'))
   assert.ok(decAnswer.markdown.includes('Groundnut Oil'))
+
+  const cityAnswer = runLocalSmartQuery('mention the top selling cities on blink it for december month', snap)
+  assert.ok(cityAnswer.usedTools.includes('query_sales_and_drop'))
+  assert.ok(cityAnswer.markdown.includes('Blinkit'))
+  assert.ok(cityAnswer.markdown.includes('Chennai'))
+  assert.ok(cityAnswer.markdown.includes('5,900'))
+})
+
+test('runGeminiDashboardAgent omits unsupported thinkingConfig and recovers from HTTP 400 Invalid argument', async () => {
+  const snap = buildDashboardSnapshot({
+    masterPoRows: sampleMasterPos,
+    salesFeed: sampleSalesFeed,
+    extraData: sampleExtra,
+  })
+  const payloads = []
+  const mockFetch = async (_url, init) => {
+    const body = JSON.parse(init.body)
+    payloads.push(body)
+    assert.equal(body.generationConfig.thinkingConfig, undefined)
+    if (payloads.length === 1) {
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { message: 'Request contains an invalid argument.' } }),
+      }
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Top city on Blinkit in Dec is Chennai (₹5,900).' }] } }],
+      }),
+    }
+  }
+
+  const res = await runGeminiDashboardAgent({
+    question: 'Top selling cities on Blinkit for December?',
+    history: [{ role: 'assistant', text: 'Prior answer' }],
+    snapshot: snap,
+    apiKey: 'fake-key',
+    fetchImpl: mockFetch,
+  })
+
+  assert.equal(payloads.length, 2)
+  assert.equal(payloads[1].contents.length, 1)
+  assert.ok(res.markdown.includes('Chennai'))
 })
