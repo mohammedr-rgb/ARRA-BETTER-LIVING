@@ -492,6 +492,159 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     },
   ]
 
+  const lastTwoDays = dashboard.lastTwoDays
+  const lastTwoDaysColumns = [
+    {
+      key: 'channel',
+      label: 'Channel / Platform',
+      accessor: r => r.channel,
+      render: r => {
+        const c = PLATFORM_COLORS[r.platform] || '#38bdf8'
+        return (
+          <div>
+            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: `${c}20`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
+              {r.channel}
+            </span>
+            {r.stockoutRate != null && (
+              <div style={{ fontSize: 10, color: r.stockoutRate >= 20 ? '#fca5a5' : '#94a3b8', marginTop: 3 }}>
+                Stockout: {r.stockoutRate.toFixed(1)}% ({r.oosNodes}/{r.totalNodes} nodes)
+              </div>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'prevNet',
+      label: `Prev Day (${lastTwoDays?.prevDate || 'Day -1'})`,
+      align: 'right',
+      accessor: r => r.prevNet,
+      exportAccessor: r => Math.round(r.prevNet),
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{currency(r.prevNet)}</div>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>GMV {currency(r.prevGmv)} · {number(r.prevUnits)}u</div>
+        </div>
+      ),
+    },
+    {
+      key: 'curNet',
+      label: `Latest Day (${lastTwoDays?.latestDate || 'Latest'})`,
+      align: 'right',
+      accessor: r => r.curNet,
+      exportAccessor: r => Math.round(r.curNet),
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{currency(r.curNet)}</div>
+          <div style={{ fontSize: 10, color: r.achievedPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600 }}>
+            {r.achievedPct.toFixed(1)}% achieved · {number(r.curUnits)}u
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'netChangePct',
+      label: 'Change / Drop %',
+      align: 'right',
+      accessor: r => r.netChangePct,
+      exportAccessor: r => Number(r.netChangePct.toFixed(1)),
+      render: r => {
+        const isDrop = r.netDelta < 0
+        const tone = r.netChangePct <= -20 ? '#ef4444' : isDrop ? '#f59e0b' : '#22c55e'
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 800, background: `${tone}20`, color: tone, border: `1px solid ${tone}44` }}>
+              {r.netChangePct >= 0 ? '▲' : '▼'} {Math.abs(r.netChangePct).toFixed(1)}% {isDrop ? 'drop' : 'up'}
+            </span>
+            <div style={{ fontSize: 10, color: isDrop ? '#fca5a5' : '#86efac', marginTop: 3 }}>
+              {r.netDelta >= 0 ? '+' : ''}{currency(r.netDelta)} ({r.unitsDelta >= 0 ? '+' : ''}{number(r.unitsDelta)}u)
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'topDrivers',
+      label: 'Drop Drivers (Cities & SKUs)',
+      accessor: r => r.topDropCities?.[0]?.delta ?? 0,
+      exportAccessor: r => r.topDropCities.map(c => `${c.city}: ${Math.round(c.delta)}`).join('; '),
+      render: r => (
+        <div style={{ maxWidth: 260, fontSize: 11, lineHeight: 1.4 }}>
+          {r.topDropCities.length > 0 && (
+            <div style={{ color: '#fca5a5' }}>
+              <strong>Cities:</strong> {r.topDropCities.map(c => `${c.city} (${currency(c.delta)})`).join(', ')}
+            </div>
+          )}
+          {r.topDropSkus.length > 0 ? (
+            <div style={{ color: '#cbd5e1', marginTop: 2 }}>
+              <strong>SKUs:</strong> {r.topDropSkus.map(s => `${s.productName} (${number(s.unitsDelta)}u)`).join(', ')}
+            </div>
+          ) : (
+            <div style={{ color: '#4ade80' }}>No dropping SKUs vs prev day</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'recoverySuggestion',
+      label: 'Suggestion for Recovery',
+      accessor: r => r.recoverySuggestion,
+      render: r => (
+        <div style={{ maxWidth: 340, fontSize: 11, lineHeight: 1.45, color: r.netDelta < 0 ? '#4ade80' : '#94a3b8' }}>
+          → {r.recoverySuggestion}
+        </div>
+      ),
+    },
+  ]
+
+  const droppingSku2dColumns = [
+    {
+      key: 'productName',
+      label: 'Product / SKU',
+      accessor: r => r.productName,
+      render: r => (
+        <div style={{ maxWidth: 260 }}>
+          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.productName}>{r.productName}</div>
+          <div style={{ fontSize: 10, color: '#38bdf8', marginTop: 2 }}>{r.channel}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'prevNet',
+      label: `Prev (${lastTwoDays?.prevDate || ''})`,
+      align: 'right',
+      accessor: r => r.prevNet,
+      exportAccessor: r => Math.round(r.prevNet),
+      render: r => <div style={{ fontVariantNumeric: 'tabular-nums' }}>{currency(r.prevNet)} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.prevUnits)}u)</span></div>,
+    },
+    {
+      key: 'curNet',
+      label: `Latest (${lastTwoDays?.latestDate || ''})`,
+      align: 'right',
+      accessor: r => r.curNet,
+      exportAccessor: r => Math.round(r.curNet),
+      render: r => <div style={{ fontVariantNumeric: 'tabular-nums', color: '#38bdf8' }}>{currency(r.curNet)} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.curUnits)}u)</span></div>,
+    },
+    {
+      key: 'netDelta',
+      label: 'Drop % & Gap',
+      align: 'right',
+      accessor: r => r.netDelta,
+      exportAccessor: r => Math.round(r.netDelta),
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', color: '#f87171', fontWeight: 700 }}>
+          {r.netChangePct != null ? `${r.netChangePct.toFixed(1)}%` : '—'} ({currency(r.netDelta)})
+        </div>
+      ),
+    },
+    {
+      key: 'recoveryAction',
+      label: 'SKU Recovery Suggestion',
+      accessor: r => r.recoveryAction,
+      render: r => <div style={{ maxWidth: 320, fontSize: 11, color: '#4ade80' }}>→ {r.recoveryAction}</div>,
+    },
+  ]
+
   const skuColumns = [
     {
       key: 'productName',
@@ -1276,6 +1429,92 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
               />
             </div>
           </details>
+        )}
+      </section>
+
+      {/* Last 2 Days Sales Comparison, Drop % & Recovery Suggestions */}
+      <section className="recent-orders" style={{ padding: 20, marginBottom: 18 }}>
+        <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <div className="orders-title">
+              Last 2 Days Sales Comparison, Drop % &amp; Recovery Plan
+              {lastTwoDays?.hasTwoDays ? ` (${lastTwoDays.latestDate} vs ${lastTwoDays.prevDate})` : ''}
+            </div>
+            <div className="chart-period">
+              Compares the latest day achieved against the immediately preceding sales day — showing channel drop %, city/SKU drivers, and targeted recovery actions
+            </div>
+          </div>
+        </div>
+
+        {!lastTwoDays?.hasTwoDays ? (
+          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 16, fontSize: 12, color: '#94a3b8' }}>
+            Need at least 2 distinct sales dates up to {dashboard.effectiveTo || 'the latest date'} under the active Platform/Category/City filters to compute a 2-day comparison.
+          </div>
+        ) : (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Day ({lastTwoDays.prevDate})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{currency(lastTwoDays.summary.prevNet)}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  GMV {currency(lastTwoDays.summary.prevGmv)} · {number(lastTwoDays.summary.prevUnits)} units
+                </div>
+              </div>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Latest Day Achieved ({lastTwoDays.latestDate})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{currency(lastTwoDays.summary.curNet)}</div>
+                <div style={{ fontSize: 11, color: lastTwoDays.summary.achievedPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
+                  {lastTwoDays.summary.achievedPct.toFixed(1)}% of prev day · {number(lastTwoDays.summary.curUnits)} units
+                </div>
+              </div>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Day-over-Day Drop / Growth</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: lastTwoDays.summary.netDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
+                  {lastTwoDays.summary.netChangePct >= 0 ? '▲ +' : '▼ '}
+                  {lastTwoDays.summary.netChangePct.toFixed(1)}%
+                </div>
+                <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                  {lastTwoDays.summary.netDelta >= 0 ? '+' : ''}{currency(lastTwoDays.summary.netDelta)} · {lastTwoDays.summary.unitsDelta >= 0 ? '+' : ''}{number(lastTwoDays.summary.unitsDelta)} units
+                </div>
+              </div>
+              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Daily Recovery Target</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: lastTwoDays.summary.recoveryGapNet > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
+                  {lastTwoDays.summary.recoveryGapNet > 0 ? `+${currency(lastTwoDays.summary.recoveryGapNet)}` : 'On Track'}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  {lastTwoDays.summary.recoveryGapUnits > 0
+                    ? `Need +${number(lastTwoDays.summary.recoveryGapUnits)} units/day to match ${lastTwoDays.prevDate}`
+                    : `Matching/beating ${lastTwoDays.prevDate} baseline`}
+                </div>
+              </div>
+            </div>
+
+            <DataTable
+              columns={lastTwoDaysColumns}
+              rows={lastTwoDays.channels}
+              pageSize={10}
+              filename="qcommerce_last_2_days_recovery.csv"
+              emptyMessage="No channel data for the last 2 days."
+            />
+
+            {lastTwoDays.topDroppingSkus?.length > 0 && (
+              <details style={{ marginTop: 14, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#fca5a5' }}>
+                  📉 Top {lastTwoDays.topDroppingSkus.length} Dropping SKUs ({lastTwoDays.prevDate} → {lastTwoDays.latestDate}) &amp; SKU Recovery Actions
+                </summary>
+                <div style={{ marginTop: 12 }}>
+                  <DataTable
+                    columns={droppingSku2dColumns}
+                    rows={lastTwoDays.topDroppingSkus}
+                    pageSize={10}
+                    filename="qcommerce_last_2_days_dropping_skus.csv"
+                    emptyMessage="No dropping SKUs between the last 2 days."
+                  />
+                </div>
+              </details>
+            )}
+          </>
         )}
       </section>
 

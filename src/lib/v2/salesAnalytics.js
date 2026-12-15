@@ -505,6 +505,279 @@ function monthOverlapWeight(month, effectiveFrom, effectiveTo) {
   return daysBetweenInclusive(start, end) / daysInMonth
 }
 
+function formatINRShort(value) {
+  return `₹${Math.round(Math.abs(value || 0)).toLocaleString('en-IN')}`
+}
+
+export function buildLastTwoDaysComparison({
+  baseSales = [],
+  effectiveTo = '',
+  oosByPlatform = new Map(),
+  skuActionGrid = [],
+  channelEconomics = [],
+} = {}) {
+  const distinctDates = [...new Set((baseSales || []).map(r => r.date).filter(Boolean))]
+    .filter(d => !effectiveTo || d <= effectiveTo)
+    .sort()
+
+  if (distinctDates.length < 2) {
+    return {
+      hasTwoDays: false,
+      prevDate: null,
+      latestDate: distinctDates[0] || null,
+      summary: null,
+      channels: [],
+      topDroppingSkus: [],
+    }
+  }
+
+  const prevDate = distinctDates[distinctDates.length - 2]
+  const latestDate = distinctDates[distinctDates.length - 1]
+  const prevRows = baseSales.filter(r => r.date === prevDate)
+  const curRows = baseSales.filter(r => r.date === latestDate)
+
+  const skuInfoByKey = new Map()
+  for (const s of skuActionGrid || []) skuInfoByKey.set(s.sku, s)
+  const chEconByName = new Map()
+  for (const ch of channelEconomics || []) chEconByName.set(ch.channel, ch)
+
+  const chMap = new Map()
+  const skuMap = new Map()
+  const totals = {
+    prevNet: 0, prevGmv: 0, prevUnits: 0, prevOrders: 0,
+    curNet: 0, curGmv: 0, curUnits: 0, curOrders: 0,
+  }
+
+  const ensureCh = (channel, platform) => {
+    let entry = chMap.get(channel)
+    if (!entry) {
+      entry = {
+        channel,
+        platform,
+        prevNet: 0, prevGmv: 0, prevUnits: 0, prevOrders: 0,
+        curNet: 0, curGmv: 0, curUnits: 0, curOrders: 0,
+        cityPairs: new Map(),
+        skuPairs: new Map(),
+      }
+      chMap.set(channel, entry)
+    }
+    return entry
+  }
+
+  const accumulate = (rows, side) => {
+    for (const r of rows) {
+      const chName = classifySalesChannel(r.platform, r.productName)
+      const ch = ensureCh(chName, r.platform)
+      const net = r.netSales ?? 0
+      const gmv = r.grossValue ?? r.netSales ?? 0
+      const units = r.units ?? 0
+      const orders = r.orders != null ? r.orders : units
+
+      totals[`${side}Net`] += net
+      totals[`${side}Gmv`] += gmv
+      totals[`${side}Units`] += units
+      totals[`${side}Orders`] += orders
+
+      ch[`${side}Net`] += net
+      ch[`${side}Gmv`] += gmv
+      ch[`${side}Units`] += units
+      ch[`${side}Orders`] += orders
+
+      if (r.city) {
+        const cObj = ch.cityPairs.get(r.city) || { city: r.city, prevNet: 0, curNet: 0, prevUnits: 0, curUnits: 0 }
+        cObj[`${side}Net`] += net
+        cObj[`${side}Units`] += units
+        ch.cityPairs.set(r.city, cObj)
+      }
+
+      const skuKey = `${chName}|${r.sku || r.productName}`
+      const cSku = ch.skuPairs.get(skuKey) || {
+        sku: r.sku,
+        channel: chName,
+        platform: r.platform,
+        productName: r.productName,
+        prevNet: 0, curNet: 0, prevUnits: 0, curUnits: 0,
+      }
+      cSku[`${side}Net`] += net
+      cSku[`${side}Units`] += units
+      ch.skuPairs.set(skuKey, cSku)
+
+      const gSku = skuMap.get(skuKey) || { ...cSku }
+      gSku[`${side}Net`] += net
+      gSku[`${side}Units`] += units
+      skuMap.set(skuKey, gSku)
+    }
+  }
+
+  accumulate(prevRows, 'prev')
+  accumulate(curRows, 'cur')
+
+  const channels = [...chMap.values()].map(ch => {
+    const netDelta = ch.curNet - ch.prevNet
+    const gmvDelta = ch.curGmv - ch.prevGmv
+    const unitsDelta = ch.curUnits - ch.prevUnits
+    const netChangePct = ch.prevNet > 0 ? (netDelta / ch.prevNet) * 100 : (ch.curNet > 0 ? 100 : 0)
+    const gmvChangePct = ch.prevGmv > 0 ? (gmvDelta / ch.prevGmv) * 100 : (ch.curGmv > 0 ? 100 : 0)
+    const unitsChangePct = ch.prevUnits > 0 ? (unitsDelta / ch.prevUnits) * 100 : (ch.curUnits > 0 ? 100 : 0)
+    const achievedPct = ch.prevNet > 0 ? (ch.curNet / ch.prevNet) * 100 : (ch.curNet > 0 ? 100 : 0)
+    const dropPct = netChangePct < 0 ? Math.abs(netChangePct) : 0
+
+    const pInv = oosByPlatform.get(ch.platform)
+    const stockoutRate = pInv && pInv.nodes > 0 ? (pInv.oosNodes / pInv.nodes) * 100 : null
+    const chEcon = chEconByName.get(ch.channel)
+
+    const prevDisc = ch.prevGmv > 0 ? ((ch.prevGmv - ch.prevNet) / ch.prevGmv) * 100 : 0
+    const curDisc = ch.curGmv > 0 ? ((ch.curGmv - ch.curNet) / ch.curGmv) * 100 : 0
+    const discShift = curDisc - prevDisc
+
+    const topDropCities = [...ch.cityPairs.values()]
+      .map(c => ({
+        ...c,
+        delta: c.curNet - c.prevNet,
+        changePct: c.prevNet > 0 ? ((c.curNet - c.prevNet) / c.prevNet) * 100 : null,
+      }))
+      .filter(c => c.delta < 0)
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 2)
+
+    const topDropSkus = [...ch.skuPairs.values()]
+      .map(s => {
+        const info = skuInfoByKey.get(s.sku)
+        return {
+          ...s,
+          delta: s.curNet - s.prevNet,
+          unitsDelta: s.curUnits - s.prevUnits,
+          changePct: s.prevNet > 0 ? ((s.curNet - s.prevNet) / s.prevNet) * 100 : null,
+          currentStock: info?.currentStock ?? null,
+          doi: info?.doi ?? null,
+          oosNodes: info?.oosNodes ?? 0,
+        }
+      })
+      .filter(s => s.delta < 0)
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 2)
+
+    const topGainSku = [...ch.skuPairs.values()]
+      .filter(s => s.curNet > s.prevNet)
+      .sort((a, b) => (b.curNet - b.prevNet) - (a.curNet - a.prevNet))[0]
+
+    const status = netChangePct <= -20
+      ? 'Steep Drop'
+      : netChangePct < -2
+        ? 'Dropped'
+        : netChangePct >= 5
+          ? 'Grew'
+          : 'Stable'
+
+    const actions = []
+    if (netDelta < 0) {
+      if (stockoutRate != null && stockoutRate >= 15) {
+        const oosSkuNames = topDropSkus.filter(s => s.oosNodes > 0 || (s.currentStock != null && s.currentStock <= 0)).map(s => s.productName).slice(0, 2)
+        actions.push(
+          `Urgent refill (${pInv.oosNodes}/${pInv.nodes} nodes OOS at ${stockoutRate.toFixed(1)}%): prioritize PO/dispatch${oosSkuNames.length ? ` for ${oosSkuNames.join(', ')}` : ''}`,
+        )
+      }
+      if (topDropCities.length > 0) {
+        const cityList = topDropCities.map(c => `${c.city} (-${formatINRShort(c.delta)})`).join(', ')
+        actions.push(`Target ${cityList} with local flash promo / inventory rebalance`)
+      }
+      if (topDropSkus.length > 0) {
+        const unitsNeeded = Math.max(1, Math.abs(Math.round(unitsDelta)))
+        actions.push(`Push +${unitsNeeded} u/day on ${topDropSkus[0].productName} to close ${formatINRShort(netDelta)} gap`)
+      }
+      if (discShift <= -3 && ch.prevUnits > ch.curUnits) {
+        actions.push(`Promo support dipped ${Math.abs(discShift).toFixed(1)}pp — restore 3–5% coupon offer to lift conversion`)
+      } else if (chEcon?.adsRoas != null && chEcon.adsRoas >= 3) {
+        actions.push(`Scale high-ROAS (${chEcon.adsRoas.toFixed(1)}x) search ads on top converters`)
+      } else if (ch.channel === 'Blinkit Seller') {
+        actions.push('Reallocate Seller listing budget to exact-match 1L terms & check Buy-Box share')
+      }
+    } else {
+      actions.push(
+        `Maintain momentum (+${formatINRShort(netDelta)} vs ${prevDate})${topGainSku ? ` led by ${topGainSku.productName}` : ''}; protect DOI > 12d`,
+      )
+    }
+
+    return {
+      channel: ch.channel,
+      platform: ch.platform,
+      prevDate,
+      latestDate,
+      prevNet: ch.prevNet,
+      prevGmv: ch.prevGmv,
+      prevUnits: ch.prevUnits,
+      curNet: ch.curNet,
+      curGmv: ch.curGmv,
+      curUnits: ch.curUnits,
+      achievedPct,
+      netDelta,
+      netChangePct,
+      gmvDelta,
+      gmvChangePct,
+      unitsDelta,
+      unitsChangePct,
+      dropPct,
+      stockoutRate,
+      oosNodes: pInv?.oosNodes ?? 0,
+      totalNodes: pInv?.nodes ?? 0,
+      status,
+      topDropCities,
+      topDropSkus,
+      recoverySuggestion: actions.slice(0, 2).join(' · ') || 'Monitor daily velocity and dark-store fill rate.',
+    }
+  }).sort((a, b) => a.netDelta - b.netDelta)
+
+  const sumNetDelta = totals.curNet - totals.prevNet
+  const sumUnitsDelta = totals.curUnits - totals.prevUnits
+  const summary = {
+    prevDate,
+    latestDate,
+    ...totals,
+    netDelta: sumNetDelta,
+    unitsDelta: sumUnitsDelta,
+    netChangePct: totals.prevNet > 0 ? (sumNetDelta / totals.prevNet) * 100 : (totals.curNet > 0 ? 100 : 0),
+    gmvChangePct: totals.prevGmv > 0 ? ((totals.curGmv - totals.prevGmv) / totals.prevGmv) * 100 : (totals.curGmv > 0 ? 100 : 0),
+    unitsChangePct: totals.prevUnits > 0 ? (sumUnitsDelta / totals.prevUnits) * 100 : (totals.curUnits > 0 ? 100 : 0),
+    achievedPct: totals.prevNet > 0 ? (totals.curNet / totals.prevNet) * 100 : (totals.curNet > 0 ? 100 : 0),
+    recoveryGapNet: sumNetDelta < 0 ? Math.abs(sumNetDelta) : 0,
+    recoveryGapUnits: sumUnitsDelta < 0 ? Math.abs(sumUnitsDelta) : 0,
+  }
+
+  const topDroppingSkus = [...skuMap.values()]
+    .map(s => {
+      const netDelta = s.curNet - s.prevNet
+      const unitsDelta = s.curUnits - s.prevUnits
+      const netChangePct = s.prevNet > 0 ? (netDelta / s.prevNet) * 100 : null
+      const info = skuInfoByKey.get(s.sku)
+      const oosFlag = (info?.oosNodes ?? 0) > 0 || (info?.currentStock != null && info.currentStock <= 0)
+      const recoveryAction = oosFlag
+        ? `Refill stock (${info?.oosNodes || 0} OOS nodes, ${info?.doi != null ? `${info.doi.toFixed(0)}d DOI` : '0 stock'}) to recover +${Math.abs(Math.round(unitsDelta))} u/day`
+        : `Recover +${Math.abs(Math.round(unitsDelta))} u/day (${formatINRShort(netDelta)}) via search visibility / targeted offer`
+      return {
+        ...s,
+        netDelta,
+        unitsDelta,
+        netChangePct,
+        currentStock: info?.currentStock ?? null,
+        doi: info?.doi ?? null,
+        oosNodes: info?.oosNodes ?? 0,
+        recoveryAction,
+      }
+    })
+    .filter(s => s.netDelta < 0)
+    .sort((a, b) => a.netDelta - b.netDelta)
+    .slice(0, 12)
+
+  return {
+    hasTwoDays: true,
+    prevDate,
+    latestDate,
+    summary,
+    channels,
+    topDroppingSkus,
+  }
+}
+
 export function calculateQCommerceDashboard({
   sales = [],
   inventory = [],
@@ -1429,6 +1702,14 @@ export function calculateQCommerceDashboard({
     })
   }
 
+  const lastTwoDays = buildLastTwoDaysComparison({
+    baseSales,
+    effectiveTo,
+    oosByPlatform,
+    skuActionGrid,
+    channelEconomics,
+  })
+
   return {
     effectiveFrom,
     effectiveTo,
@@ -1438,6 +1719,7 @@ export function calculateQCommerceDashboard({
     alerts,
     platformComparison,
     channelEconomics,
+    lastTwoDays,
     adsBreakdown,
     dailyTrend,
     weekendAvgNet,

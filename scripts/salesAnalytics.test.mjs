@@ -291,3 +291,45 @@ test('normalizes monthly & daily Ads sheets, splits Blinkit Seller (N.t.h) vs Ve
   assert.equal(nthSku.isLoss, true)
   assert.match(nthSku.lossRootCause, /Ads burn/i)
 })
+
+test('builds last 2 days sales comparison, drop %, achieved %, and recovery suggestions even on single-day view', () => {
+  const dash = calculateQCommerceDashboard({
+    from: '2026-01-11',
+    to: '2026-01-11',
+    sales: [
+      { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: 'Groundnut 1L', city: 'Chennai', date: '2026-01-10', units: 20, grossValue: 6000, netSales: 5000 },
+      { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: 'Groundnut 1L', city: 'Bangalore', date: '2026-01-10', units: 20, grossValue: 6000, netSales: 5000 },
+      { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: 'Groundnut 1L', city: 'Chennai', date: '2026-01-11', units: 16, grossValue: 4800, netSales: 4000 },
+      { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: 'Groundnut 1L', city: 'Bangalore', date: '2026-01-11', units: 12, grossValue: 3600, netSales: 3000 },
+      { platform: 'Blinkit', sku: 'BL:NTH', itemCode: 'NTH', productName: 'N.t.h Olive Oil 1L', city: 'Chennai', date: '2026-01-10', units: 10, grossValue: 4000, netSales: 3000 },
+      { platform: 'Blinkit', sku: 'BL:NTH', itemCode: 'NTH', productName: 'N.t.h Olive Oil 1L', city: 'Chennai', date: '2026-01-11', units: 5, grossValue: 2000, netSales: 1500 },
+    ],
+    inventory: [
+      { platform: 'Blinkit', sku: 'BL:NTH', city: 'Chennai', productName: 'N.t.h Olive Oil 1L', stockQty: 0 },
+      { platform: 'Blinkit', sku: 'BL:NTH', city: 'Mumbai', productName: 'N.t.h Olive Oil 1L', stockQty: 0 },
+    ],
+  })
+
+  const l2 = dash.lastTwoDays
+  assert.equal(l2.hasTwoDays, true)
+  assert.equal(l2.prevDate, '2026-01-10')
+  assert.equal(l2.latestDate, '2026-01-11')
+  assert.equal(l2.summary.prevNet, 13000)
+  assert.equal(l2.summary.curNet, 8500)
+  assert.equal(l2.summary.netDelta, -4500)
+  assert.equal(l2.summary.recoveryGapNet, 4500)
+  assert.equal(l2.summary.recoveryGapUnits, 17)
+
+  const im = l2.channels.find(c => c.channel === 'Swiggy Instamart')
+  assert.ok(im)
+  assert.equal(Math.round(im.achievedPct), 70)
+  assert.equal(Math.round(im.dropPct), 30)
+  assert.equal(im.topDropCities[0].city, 'Bangalore')
+  assert.match(im.recoverySuggestion, /Bangalore/i)
+
+  const blSeller = l2.channels.find(c => c.channel === 'Blinkit Seller')
+  assert.ok(blSeller)
+  assert.equal(blSeller.dropPct, 50)
+  assert.match(blSeller.recoverySuggestion, /refill|OOS/i)
+  assert.ok(l2.topDroppingSkus.length >= 2)
+})
