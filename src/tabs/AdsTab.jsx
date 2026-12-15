@@ -29,9 +29,12 @@ import {
   classifyCampaign,
   classifyKeyword,
   evaluateAdsAlerts,
+  buildPlatformOverviewWithRca,
+  buildLastTwoPeriodsAdsComparison,
 } from '../lib/ads/adsInsights'
 import { StatCard, ChartEmpty, ProfileSection } from '../components/ui'
 import AdsPlatformBudgetView from '../components/ads/AdsPlatformBudgetView'
+import { AdsOverviewTables } from '../components/ads/AdsOverviewTables'
 import { AdsCampaignsView, AdsAdTypesView } from '../components/ads/AdsCampaignAdTypeViews'
 import {
   AdsKeywordsView,
@@ -177,6 +180,16 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const trendData = useMemo(
     () => buildTrendSeries(kpis.activeRows, { granularity: trendGranularity }),
     [kpis.activeRows, trendGranularity],
+  )
+
+  const platformRcaRows = useMemo(
+    () => buildPlatformOverviewWithRca(activePlatforms, activeCampaigns, activeKeywords, cfg),
+    [activePlatforms, activeCampaigns, activeKeywords, cfg],
+  )
+
+  const twoPeriods = useMemo(
+    () => buildLastTwoPeriodsAdsComparison(rawRows, filters, cfg),
+    [rawRows, filters, cfg],
   )
 
   const applyQuickRange = (preset) => {
@@ -571,6 +584,13 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                   </div>
                 )}
               </div>
+
+              <AdsOverviewTables
+                platformRcaRows={platformRcaRows}
+                twoPeriods={twoPeriods}
+                selectedPlatform={selectedPlatform}
+                cfg={cfg}
+              />
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
                 <div style={cardStyle}>

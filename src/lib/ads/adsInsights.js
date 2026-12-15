@@ -1,4 +1,11 @@
-import { resolveAdsConfig } from './adsMetrics.js'
+import {
+  resolveAdsConfig,
+  createEmptyAgg,
+  addRowToAgg,
+  computeMetricsFromTotals,
+  filterAdsRows,
+  pctDelta,
+} from './adsMetrics.js'
 
 /**
  * Classifies a campaign row into Scale / Maintain / Optimise / Pause.
@@ -569,4 +576,312 @@ export function buildConsultantSummary({ kpis, platforms, campaigns, waste, cfg 
     dataGaps,
     campaignCount: campaigns.length,
   }
+}
+
+export function buildPlatformOverviewWithRca(platforms = [], campaigns = [], keywords = [], config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const campByChan = new Map()
+  for (const c of campaigns || []) {
+    const ch = c.channelLabel || `${c.platform} ${c.accountType}`.trim()
+    if (!campByChan.has(ch)) campByChan.set(ch, [])
+    campByChan.get(ch).push(c)
+  }
+  const kwByChan = new Map()
+  for (const k of keywords || []) {
+    const ch = k.channelLabel || `${k.platform} ${k.accountType}`.trim()
+    if (!kwByChan.has(ch)) kwByChan.set(ch, [])
+    kwByChan.get(ch).push(k)
+  }
+
+  return (platforms || []).map(p => {
+    const chanCamps = campByChan.get(p.key) || []
+    const chanKws = kwByChan.get(p.key) || []
+    const zeroSpend = chanCamps
+      .filter(c => c.hasRevenue && (c.orders ?? 0) + (c.units ?? 0) === 0 && (c.adRevenue ?? 0) === 0 && c.spend > 0)
+      .reduce((s, c) => s + c.spend, 0)
+    const subBeSpend = chanCamps
+      .filter(c => c.roas != null && c.roas > 0 && c.roas < cfg.breakEvenRoas)
+      .reduce((s, c) => s + c.spend, 0)
+    const worstCamp = [...chanCamps]
+      .filter(c => c.spend > 0 && (c.roas == null || c.roas < cfg.targetRoas))
+      .sort((a, b) => (a.roas ?? 99) - (b.roas ?? 99) || b.spend - a.spend)[0]
+    const bestCamp = [...chanCamps]
+      .filter(c => (c.roas ?? 0) >= cfg.breakEvenRoas && c.spend > 0)
+      .sort((a, b) => (b.roas ?? 0) - (a.roas ?? 0) || (b.adRevenue ?? 0) - (a.adRevenue ?? 0))[0]
+    const worstKw = [...chanKws]
+      .filter(k => (k.roas ?? 0) < cfg.breakEvenRoas && k.spend >= cfg.zeroOrderSpendThreshold)
+      .sort((a, b) => b.spend - a.spend)[0]
+
+    const revGapTo5x = (p.hasRevenue && p.spend > 0)
+      ? Math.max(0, Math.round(p.spend * cfg.targetRoas - (p.adRevenue ?? 0)))
+      : 0
+
+    let status = 'Healthy'
+    let statusColor = '#4ade80'
+    let rca = ''
+    let suggestion = ''
+
+    if (!p.hasRevenue || p.roas == null) {
+      status = 'No Attribution'
+      statusColor = '#94a3b8'
+      rca = `Traffic-only format (${Math.round(p.spend).toLocaleString('en-IN')} spent, no revenue column in sheet)`
+      suggestion = p.clicks ? `Monitor CPC (₹${p.cpc?.toFixed(1) ?? '—'}) & shift awareness spend if conversions aren't measurable` : 'Track branded search lift alongside listing ads'
+    } else if (p.roas >= cfg.targetRoas) {
+      status = 'Scale Winner'
+      statusColor = '#4ade80'
+      const shareNote = (p.shareGapPct ?? 0) >= 2 ? ` · Under-invested (+${p.shareGapPct.toFixed(1)}% rev vs spend share)` : ''
+      rca = `Exceeds ${cfg.targetRoas}x target (${p.roas.toFixed(2)}x ROAS)${shareNote}${bestCamp ? ` · Top driver: ${bestCamp.campaignName}` : ''}`
+      const addSpend = Math.round(Math.max(500, p.spend * 0.25))
+      suggestion = `Scale budget +25% (+₹${addSpend.toLocaleString('en-IN')}) on ${bestCamp?.campaignName || p.key} (+₹${Math.round(addSpend * p.roas).toLocaleString('en-IN')} est. rev)`
+    } else if (p.roas >= cfg.breakEvenRoas) {
+      status = 'Optimise to 5x'
+      statusColor = '#facc15'
+      rca = `Profitable (${p.roas.toFixed(2)}x ≥ ${cfg.breakEvenRoas.toFixed(1)}x BE) but ₹${revGapTo5x.toLocaleString('en-IN')} below 5x target${worstCamp ? ` · Drag: ${worstCamp.campaignName} (${worstCamp.roas?.toFixed(2) ?? '0'}x)` : ''}`
+      suggestion = `Trim bids -15% on ${worstCamp?.campaignName || 'sub-5x campaigns'}${bestCamp ? ` & shift to ${bestCamp.campaignName} (${bestCamp.roas.toFixed(2)}x)` : ''}${worstKw ? `; cap "${worstKw.keyword}" CPM` : ''}`
+    } else {
+      status = 'Critical Bleed'
+      statusColor = '#f87171'
+      const wasteNote = zeroSpend >= cfg.zeroOrderSpendThreshold ? `₹${Math.round(zeroSpend).toLocaleString('en-IN')} zero-sale spend` : `₹${Math.round(subBeSpend).toLocaleString('en-IN')} sub-BE spend`
+      rca = `ROAS ${p.roas.toFixed(2)}x < ${cfg.breakEvenRoas.toFixed(1)}x BE (${wasteNote})${worstCamp ? ` · Bleeder: ${worstCamp.campaignName} (${worstCamp.roas?.toFixed(2) ?? '0'}x)` : ''}`
+      const cpmFix = p.cpm ? `cap CPM to ₹${Math.max(20, Math.round(p.cpm * (p.roas / cfg.targetRoas)))} (now ₹${Math.round(p.cpm)})` : `cut CPC -20% (now ₹${p.cpc?.toFixed(1) ?? '—'})`
+      suggestion = `Cut ₹${Math.round(zeroSpend || subBeSpend * 0.5).toLocaleString('en-IN')} in ${worstCamp?.campaignName || 'bleeding campaigns'}; ${cpmFix}${worstKw ? `; pause KW "${worstKw.keyword}"` : ''}`
+    }
+
+    return {
+      ...p,
+      status,
+      statusColor,
+      revGapTo5x,
+      zeroSpend,
+      rca,
+      suggestion,
+    }
+  })
+}
+
+function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = '', curKey = '', cfg = {}) {
+  if (!prevKey || !curKey) return null
+  const prevRows = rows.filter(r => r[periodField] === prevKey)
+  const curRows = rows.filter(r => r[periodField] === curKey)
+
+  const prevTotAgg = createEmptyAgg()
+  const curTotAgg = createEmptyAgg()
+  for (const r of prevRows) addRowToAgg(prevTotAgg, r)
+  for (const r of curRows) addRowToAgg(curTotAgg, r)
+
+  const prevSum = computeMetricsFromTotals(prevTotAgg)
+  const curSum = computeMetricsFromTotals(curTotAgg)
+
+  const pairMap = new Map()
+  const campPairMap = new Map()
+
+  const feedRows = (list, side) => {
+    for (const r of list) {
+      const ch = r.channel_label || `${r.platform} ${r.account_type}`.trim()
+      const rowKey = periodField === 'date' ? `${ch}|${r.ad_type_detail || 'ALL'}` : ch
+      let entry = pairMap.get(rowKey)
+      if (!entry) {
+        entry = {
+          key: rowKey,
+          channelLabel: ch,
+          platform: r.platform,
+          accountType: r.account_type,
+          adType: periodField === 'date' ? (r.ad_type_detail || 'ALL') : 'ALL FORMATS',
+          prevAgg: createEmptyAgg(),
+          curAgg: createEmptyAgg(),
+        }
+        pairMap.set(rowKey, entry)
+      }
+      addRowToAgg(entry[`${side}Agg`], r)
+
+      if (r.campaign_name || r.campaign_id) {
+        const cKey = `${ch}|${r.campaign_id || r.campaign_name}`
+        let ce = campPairMap.get(cKey)
+        if (!ce) {
+          ce = {
+            key: cKey,
+            channelLabel: ch,
+            adType: r.ad_type_detail || '',
+            campaignName: r.campaign_name || r.campaign_id,
+            prevAgg: createEmptyAgg(),
+            curAgg: createEmptyAgg(),
+          }
+          campPairMap.set(cKey, ce)
+        }
+        addRowToAgg(ce[`${side}Agg`], r)
+      }
+    }
+  }
+
+  feedRows(prevRows, 'prev')
+  feedRows(curRows, 'cur')
+
+  const campPairs = [...campPairMap.values()].map(ce => {
+    const pm = computeMetricsFromTotals(ce.prevAgg)
+    const cm = computeMetricsFromTotals(ce.curAgg)
+    const revDelta = (cm.adRevenue ?? 0) - (pm.adRevenue ?? 0)
+    const spendDelta = cm.spend - pm.spend
+    const roasDelta = (cm.roas != null && pm.roas != null) ? cm.roas - pm.roas : null
+    const revChangePct = pctDelta(cm.adRevenue ?? 0, pm.adRevenue ?? 0)
+    const spendChangePct = pctDelta(cm.spend, pm.spend)
+
+    let rca = 'Steady vs prior period'
+    let suggestion = 'Maintain bid & daily budget'
+    if (revDelta < 0 || (roasDelta != null && roasDelta < -0.3)) {
+      if (pm.cpm && cm.cpm && cm.cpm > pm.cpm * 1.15) {
+        rca = `CPM rose +${Math.round(((cm.cpm - pm.cpm) / pm.cpm) * 100)}% (₹${Math.round(pm.cpm)} → ₹${Math.round(cm.cpm)})`
+        suggestion = `Cap CPM back near ₹${Math.round(pm.cpm)} & review high-cost placements`
+      } else if (pm.impressions > 0 && cm.impressions != null && cm.impressions < pm.impressions * 0.8) {
+        rca = `Impressions dropped ${Math.round(((cm.impressions - pm.impressions) / pm.impressions) * 100)}% (delivery/budget cap)`
+        suggestion = 'Check budget exhaustion or competitor outbid on core terms'
+      } else if (cm.spend >= cfg.zeroOrderSpendThreshold && (cm.orders ?? 0) + (cm.units ?? 0) === 0) {
+        rca = `₹${Math.round(cm.spend)} spent with 0 conversions on ${curKey}`
+        suggestion = 'Pause campaign or shift budget into exact-match winners'
+      } else {
+        rca = `Rev ${revDelta >= 0 ? '+' : '-'}₹${Math.round(Math.abs(revDelta)).toLocaleString('en-IN')}${roasDelta != null ? ` · ROAS ${roasDelta >= 0 ? '+' : ''}${roasDelta.toFixed(2)}x` : ''}`
+        suggestion = (cm.roas != null && cm.roas < cfg.breakEvenRoas) ? 'Reduce bid -20% & pause zero-unit terms' : 'Boost offer/Buy-Box visibility & bid on proven SKUs'
+      }
+    } else if (revDelta > 0) {
+      rca = `Rev +₹${Math.round(revDelta).toLocaleString('en-IN')}${roasDelta != null ? ` (${roasDelta >= 0 ? '+' : ''}${roasDelta.toFixed(2)}x ROAS)` : ''}`
+      suggestion = (cm.roas ?? 0) >= cfg.targetRoas ? 'Scale daily budget +20% while ROAS > 5x' : 'Keep bid steady and protect ROAS efficiency'
+    }
+
+    return {
+      key: ce.key,
+      channelLabel: ce.channelLabel,
+      adType: ce.adType,
+      campaignName: ce.campaignName,
+      prevSpend: pm.spend,
+      curSpend: cm.spend,
+      spendDelta,
+      spendChangePct,
+      prevRev: pm.adRevenue ?? 0,
+      curRev: cm.adRevenue ?? 0,
+      revDelta,
+      revChangePct,
+      prevRoas: pm.roas,
+      curRoas: cm.roas,
+      roasDelta,
+      prevUnits: (pm.units ?? 0) + (pm.orders ?? 0),
+      curUnits: (cm.units ?? 0) + (cm.orders ?? 0),
+      rca,
+      suggestion,
+    }
+  })
+
+  const segments = [...pairMap.values()].map(e => {
+    const pm = computeMetricsFromTotals(e.prevAgg)
+    const cm = computeMetricsFromTotals(e.curAgg)
+    const spendDelta = cm.spend - pm.spend
+    const revDelta = (cm.adRevenue ?? 0) - (pm.adRevenue ?? 0)
+    const roasDelta = (cm.roas != null && pm.roas != null) ? cm.roas - pm.roas : null
+    const spendChangePct = pctDelta(cm.spend, pm.spend)
+    const revChangePct = pctDelta(cm.adRevenue ?? 0, pm.adRevenue ?? 0)
+    const achievedRevPct = (pm.adRevenue ?? 0) > 0 ? ((cm.adRevenue ?? 0) / pm.adRevenue) * 100 : ((cm.adRevenue ?? 0) > 0 ? 100 : 0)
+
+    const segCamps = campPairs.filter(cp => cp.channelLabel === e.channelLabel && (periodField !== 'date' || cp.adType === e.adType))
+    const worstCamp = [...segCamps].filter(c => c.revDelta < 0).sort((a, b) => a.revDelta - b.revDelta)[0]
+    const bestCamp = [...segCamps].filter(c => (c.curRoas ?? 0) >= cfg.targetRoas).sort((a, b) => b.curRev - a.curRev)[0]
+
+    const reasons = []
+    const fixes = []
+    if (pm.cpm && cm.cpm && cm.cpm > pm.cpm * 1.15) {
+      reasons.push(`CPM jumped +${Math.round(((cm.cpm - pm.cpm) / pm.cpm) * 100)}% (₹${Math.round(pm.cpm)}→₹${Math.round(cm.cpm)})`)
+      fixes.push(`Cap CPM back to ₹${Math.round(pm.cpm)}`)
+    }
+    if (pm.impressions > 0 && cm.impressions != null && cm.impressions < pm.impressions * 0.8) {
+      reasons.push(`Impr fell ${Math.round(((cm.impressions - pm.impressions) / pm.impressions) * 100)}%`)
+      fixes.push('Unblock daily budget / bid floor')
+    } else if (pm.clicks > 0 && cm.clicks != null && cm.clicks < pm.clicks * 0.8) {
+      reasons.push(`Clicks fell ${Math.round(((cm.clicks - pm.clicks) / pm.clicks) * 100)}%`)
+      fixes.push('Review Sponsored Ad rank & top-of-search bids')
+    }
+    if (pm.atcRate != null && cm.atcRate != null && cm.atcRate < pm.atcRate * 0.85) {
+      reasons.push(`ATC rate dipped ${pm.atcRate.toFixed(2)}%→${cm.atcRate.toFixed(2)}%`)
+      fixes.push('Check dark-store OOS & price parity')
+    }
+    if (worstCamp) {
+      reasons.push(`Top drop: ${worstCamp.campaignName} (${worstCamp.revDelta >= 0 ? '+' : '-'}₹${Math.round(Math.abs(worstCamp.revDelta)).toLocaleString('en-IN')})`)
+      fixes.push(worstCamp.suggestion)
+    }
+    if (reasons.length === 0) {
+      reasons.push(revDelta >= 0 ? `Grew +₹${Math.round(revDelta).toLocaleString('en-IN')} vs ${prevKey}` : `Lower efficiency vs ${prevKey} (${cm.roas?.toFixed(2) ?? '—'}x ROAS)`)
+    }
+    if (fixes.length === 0) {
+      fixes.push(bestCamp ? `Scale ${bestCamp.campaignName} (${bestCamp.curRoas.toFixed(2)}x ROAS)` : 'Trim sub-breakeven bids -15% & shift to top exact keywords')
+    }
+
+    return {
+      key: e.key,
+      channelLabel: e.channelLabel,
+      platform: e.platform,
+      adType: e.adType,
+      prevSpend: pm.spend,
+      curSpend: cm.spend,
+      spendDelta,
+      spendChangePct,
+      prevRev: pm.adRevenue ?? 0,
+      curRev: cm.adRevenue ?? 0,
+      revDelta,
+      revChangePct,
+      achievedRevPct,
+      prevRoas: pm.roas,
+      curRoas: cm.roas,
+      roasDelta,
+      prevCpm: pm.cpm,
+      curCpm: cm.cpm,
+      prevUnits: (pm.units ?? 0) + (pm.orders ?? 0),
+      curUnits: (cm.units ?? 0) + (cm.orders ?? 0),
+      prevClicks: pm.clicks,
+      curClicks: cm.clicks,
+      rca: reasons.slice(0, 2).join(' · '),
+      suggestion: fixes.slice(0, 2).join(' · '),
+    }
+  }).sort((a, b) => a.revDelta - b.revDelta)
+
+  const sumRevDelta = (curSum.adRevenue ?? 0) - (prevSum.adRevenue ?? 0)
+  const sumSpendDelta = curSum.spend - prevSum.spend
+  const sumRevChangePct = pctDelta(curSum.adRevenue ?? 0, prevSum.adRevenue ?? 0)
+  const sumSpendChangePct = pctDelta(curSum.spend, prevSum.spend)
+  const sumAchievedRevPct = (prevSum.adRevenue ?? 0) > 0 ? ((curSum.adRevenue ?? 0) / prevSum.adRevenue) * 100 : ((curSum.adRevenue ?? 0) > 0 ? 100 : 0)
+
+  return {
+    prevKey,
+    curKey,
+    prevSum,
+    curSum,
+    sumRevDelta,
+    sumSpendDelta,
+    sumRevChangePct,
+    sumSpendChangePct,
+    sumAchievedRevPct,
+    roasDelta: (curSum.roas != null && prevSum.roas != null) ? curSum.roas - prevSum.roas : null,
+    recoveryGapRev: sumRevDelta < 0 ? Math.abs(sumRevDelta) : 0,
+    roasTargetRevGap: (curSum.roas != null && curSum.roas < cfg.targetRoas && curSum.attributedSpend > 0)
+      ? Math.max(0, curSum.attributedSpend * cfg.targetRoas - (curSum.adRevenue ?? 0))
+      : 0,
+    segments,
+    droppingCampaigns: campPairs.filter(c => c.revDelta < 0 || (c.spendDelta > 0 && (c.curRoas ?? 0) < cfg.breakEvenRoas)).sort((a, b) => a.revDelta - b.revDelta).slice(0, 12),
+  }
+}
+
+export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, config = {}) {
+  const cfg = resolveAdsConfig(config)
+  const baseRows = filterAdsRows(rawRows, { ...filters, dateFrom: '', dateTo: '' })
+  const upperDate = filters?.dateTo || ''
+  const upperMonth = upperDate ? upperDate.slice(0, 7) : ''
+
+  const dailyRows = baseRows.filter(r => r.date && (!upperDate || r.date <= upperDate))
+  const dailyDates = [...new Set(dailyRows.map(r => r.date))].sort()
+  const daily = dailyDates.length >= 2
+    ? buildPeriodPairComparison(dailyRows, 'date', dailyDates[dailyDates.length - 2], dailyDates[dailyDates.length - 1], cfg)
+    : null
+
+  const monthlyRows = baseRows.filter(r => (r.granularity === 'month' || !r.date) && r.month && (!upperMonth || r.month <= upperMonth))
+  const months = [...new Set(monthlyRows.map(r => r.month))].sort()
+  const monthly = months.length >= 2
+    ? buildPeriodPairComparison(monthlyRows, 'month', months[months.length - 2], months[months.length - 1], cfg)
+    : null
+
+  return { daily, monthly }
 }

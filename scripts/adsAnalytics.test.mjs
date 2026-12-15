@@ -16,6 +16,8 @@ import {
   deriveKeywordRecommendations,
   computeWastedSpendAndOpportunities,
   evaluateAdsAlerts,
+  buildPlatformOverviewWithRca,
+  buildLastTwoPeriodsAdsComparison,
 } from '../src/lib/ads/adsInsights.js'
 
 test('cleanAdNumber and standardizeAdDate handle Indian commas, NA, <5%, DD-MM-YYYY days 13-31, and Month-YYYY', () => {
@@ -290,4 +292,121 @@ test('deriveKeywordRecommendations builds ROAS improvement actions and filterAds
   assert.equal(amzKpis.active.ctrFromSheet, true)
   // Harmonic-weighted CTR: (800 + 200) / (800/0.008 + 200/0.002) = 1000 / 200000 = 0.50%
   assert.ok(Math.abs(amzKpis.active.ctr - 0.5) < 1e-6)
+})
+
+test('buildPlatformOverviewWithRca and buildLastTwoPeriodsAdsComparison generate platform RCA and 2-period drop diagnostics', () => {
+  const cfg = resolveAdsConfig({ targetRoas: 5, grossMarginPct: 25, zeroOrderSpendThreshold: 500 })
+  const rows = [
+    {
+      source_sheet: 'Ads - Blinkit Vendor PRODUCT_LISTING',
+      granularity: 'day',
+      date: '2026-12-13',
+      month: '2026-12',
+      period: '2026-12-13',
+      platform: 'Blinkit',
+      account_type: 'Vendor',
+      channel_label: 'Blinkit Vendor',
+      ad_type_detail: 'PRODUCT_LISTING',
+      campaign_id: 'BV1',
+      campaign_name: 'Gem Gold GN',
+      impressions: 10000,
+      add_to_carts: 200,
+      units: 50,
+      spend: 2000, // CPM 200
+      ad_revenue: 12000, // 6.0x ROAS
+    },
+    {
+      source_sheet: 'Ads - Blinkit Vendor PRODUCT_LISTING',
+      granularity: 'day',
+      date: '2026-12-14',
+      month: '2026-12',
+      period: '2026-12-14',
+      platform: 'Blinkit',
+      account_type: 'Vendor',
+      channel_label: 'Blinkit Vendor',
+      ad_type_detail: 'PRODUCT_LISTING',
+      campaign_id: 'BV1',
+      campaign_name: 'Gem Gold GN',
+      impressions: 5000,
+      add_to_carts: 60,
+      units: 20,
+      spend: 2000, // CPM jumped to 400 (+100%)
+      ad_revenue: 4000, // 2.0x ROAS
+    },
+    {
+      source_sheet: 'Ads - Blinkit Seller PRODUCT_LISTING',
+      granularity: 'day',
+      date: '2026-12-14',
+      month: '2026-12',
+      period: '2026-12-14',
+      platform: 'Blinkit',
+      account_type: 'Seller',
+      channel_label: 'Blinkit Seller',
+      ad_type_detail: 'PRODUCT_LISTING',
+      campaign_id: 'BS1',
+      campaign_name: 'NTH Zero',
+      impressions: 3000,
+      add_to_carts: 5,
+      units: 0,
+      spend: 1200,
+      ad_revenue: 0,
+    },
+    {
+      source_sheet: 'Ads - Amazon Vendor',
+      granularity: 'month',
+      date: null,
+      month: '2026-11',
+      period: '2026-11',
+      platform: 'Amazon',
+      account_type: 'Vendor',
+      channel_label: 'Amazon Vendor',
+      ad_type_detail: 'SP',
+      campaign_id: 'A1',
+      campaign_name: 'Amz Main',
+      clicks: 1000,
+      spend: 10000,
+      ad_revenue: 60000,
+      sheet_ctr: 0.01,
+    },
+    {
+      source_sheet: 'Ads - Amazon Vendor',
+      granularity: 'month',
+      date: null,
+      month: '2026-12',
+      period: '2026-12',
+      platform: 'Amazon',
+      account_type: 'Vendor',
+      channel_label: 'Amazon Vendor',
+      ad_type_detail: 'SP',
+      campaign_id: 'A1',
+      campaign_name: 'Amz Main',
+      clicks: 500,
+      spend: 10000,
+      ad_revenue: 25000,
+      sheet_ctr: 0.008,
+    },
+  ]
+
+  const platBreakdown = buildPlatformBreakdown(rows)
+  const campBreakdown = buildCampaignBreakdown(rows).map(c => ({ ...c, ...classifyCampaign(c, cfg) }))
+  const platRca = buildPlatformOverviewWithRca(platBreakdown, campBreakdown, [], cfg)
+  const bs = platRca.find(p => p.key === 'Blinkit Seller')
+  assert.equal(bs.status, 'Critical Bleed')
+  assert.match(bs.rca, /zero-sale spend|Bleeder/i)
+  assert.match(bs.suggestion, /NTH Zero/i)
+
+  const two = buildLastTwoPeriodsAdsComparison(rows, { accountType: 'All', dateTo: '2026-12-14' }, cfg)
+  assert.ok(two.daily)
+  assert.equal(two.daily.prevKey, '2026-12-13')
+  assert.equal(two.daily.curKey, '2026-12-14')
+  assert.equal(two.daily.recoveryGapRev, 8000)
+  const bvSeg = two.daily.segments.find(s => s.channelLabel === 'Blinkit Vendor')
+  assert.ok(bvSeg)
+  assert.match(bvSeg.rca, /CPM jumped/i)
+  assert.match(bvSeg.suggestion, /CPM/i)
+
+  assert.ok(two.monthly)
+  assert.equal(two.monthly.prevKey, '2026-11')
+  assert.equal(two.monthly.curKey, '2026-12')
+  assert.equal(two.monthly.sumRevDelta, -35000)
 })
