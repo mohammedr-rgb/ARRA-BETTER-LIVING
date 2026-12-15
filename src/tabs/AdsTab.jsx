@@ -148,6 +148,10 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     () => ['All', ...[...new Set(platformScopedRows.map(r => r.campaign_name).filter(Boolean))].sort()],
     [platformScopedRows],
   )
+  const keywordCampaignOptions = useMemo(
+    () => ['All', ...[...new Set(platformScopedRows.filter(r => r.keyword_search_term).map(r => r.campaign_name).filter(Boolean))].sort()],
+    [platformScopedRows],
+  )
 
   const filters = useMemo(() => ({
     accountType: 'All',
@@ -662,6 +666,9 @@ export default function AdsTab({ globalPlatform = 'All' }) {
               selectedPlatform={selectedPlatform}
               onSelectPlatform={handleSelectPlatform}
               platformOptions={allChannelOptions}
+              selectedCampaign={selectedCampaign}
+              onSelectCampaign={setSelectedCampaign}
+              campaignOptions={keywordCampaignOptions}
             />
           )}
           {activeView === 'waste' && <AdsWastedSpendView campaigns={activeCampaigns} keywords={activeKeywords} platforms={activePlatforms} cfg={cfg} />}

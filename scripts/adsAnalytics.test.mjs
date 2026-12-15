@@ -461,3 +461,70 @@ test('classifyKeyword computes suggestedSpend, spendDelta, and suggestedCpm bid 
   assert.equal(pauseKw.suggestedSpend, 0)
   assert.equal(pauseKw.suggestedCpm, 0)
 })
+
+test('buildKeywordBreakdown and deriveKeywordRecommendations preserve spend-sorted campaign names', () => {
+  const cfg = resolveAdsConfig({ targetRoas: 5, grossMarginPct: 25, zeroOrderSpendThreshold: 400, minImpressionsThreshold: 500 })
+  const rows = [
+    {
+      platform: 'Blinkit',
+      account_type: 'Vendor',
+      channel_label: 'Blinkit Vendor',
+      campaign_name: 'Oil_product booster_c2',
+      keyword_search_term: 'groundnut oil',
+      match_type: 'EXACT',
+      impressions: 2000,
+      spend: 700,
+      ad_revenue: 1400,
+      units: 3,
+      add_to_carts: 10,
+      orders: null,
+      most_viewed_position: 4,
+    },
+    {
+      platform: 'Blinkit',
+      account_type: 'Vendor',
+      channel_label: 'Blinkit Vendor',
+      campaign_name: 'GN_Generic_Small',
+      keyword_search_term: 'groundnut oil',
+      match_type: 'EXACT',
+      impressions: 400,
+      spend: 150,
+      ad_revenue: 250,
+      units: 1,
+      add_to_carts: 2,
+      orders: null,
+      most_viewed_position: 6,
+    },
+    {
+      platform: 'Blinkit',
+      account_type: 'Vendor',
+      channel_label: 'Blinkit Vendor',
+      campaign_name: 'GN_Winner_Exact',
+      keyword_search_term: 'cold pressed groundnut oil',
+      match_type: 'EXACT',
+      impressions: 1200,
+      spend: 500,
+      ad_revenue: 3500,
+      units: 8,
+      add_to_carts: 20,
+      orders: null,
+      most_viewed_position: 2,
+    },
+  ]
+
+  const kw = buildKeywordBreakdown(rows)
+  const leaky = kw.find(k => k.keyword === 'groundnut oil')
+  assert.deepEqual(leaky.campaignNames, ['Oil_product booster_c2', 'GN_Generic_Small'])
+  assert.equal(leaky.primaryCampaign, 'Oil_product booster_c2')
+  assert.equal(leaky.campaignName, 'Oil_product booster_c2 (+1)')
+  assert.equal(leaky.campaignListText, 'Oil_product booster_c2, GN_Generic_Small')
+
+  const classified = kw.map(k => ({ ...k, ...classifyKeyword(k, cfg) }))
+  const recs = deriveKeywordRecommendations(classified, cfg)
+  assert.equal(recs.roasImprovement.length, 1)
+  assert.equal(recs.roasImprovement[0].campaignName, 'Oil_product booster_c2 (+1)')
+  assert.equal(recs.roasImprovement[0].campaignListText, 'Oil_product booster_c2, GN_Generic_Small')
+  assert.equal(recs.roasImprovement[0].suggestedKeyword, 'cold pressed groundnut oil')
+  assert.equal(recs.roasImprovement[0].matchedWinnerCampaign, 'GN_Winner_Exact')
+  assert.equal(recs.dataBacked[0].campaignName, 'GN_Winner_Exact')
+})

@@ -284,15 +284,19 @@ export function deriveKeywordRecommendations(classifiedKeywords = [], config = {
   for (const w of winners.slice(0, 8)) {
     const base = w.keyword.trim()
     const channel = w.channelLabel || `${w.platform} ${w.accountType}`.trim()
+    const campaignName = w.campaignName || (Array.isArray(w.campaignNames) ? w.campaignNames[0] : '') || '—'
+    const campaignListText = w.campaignListText || campaignName
     dataBacked.push({
       keyword: base,
       channel,
+      campaignName,
+      campaignListText,
       roas: w.roas,
       spend: w.spend,
       adRevenue: w.adRevenue,
       units: w.units ?? 0,
       source: 'Data-backed',
-      basis: `${w.roas.toFixed(2)}x ROAS · ₹${Math.round(w.adRevenue)} rev on ₹${Math.round(w.spend)} spend (${channel})`,
+      basis: `${w.roas.toFixed(2)}x ROAS · ₹${Math.round(w.adRevenue)} rev on ₹${Math.round(w.spend)} spend (${channel} · ${campaignName})`,
       action: `Scale daily budget & lock exact-match bid`,
     })
     if (!/cold pressed|wood pressed|chekku/i.test(base) && /groundnut|sesame|gingelly|mustard|coconut|sunflower|oil/i.test(base)) {
@@ -354,9 +358,16 @@ export function deriveKeywordRecommendations(classifiedKeywords = [], config = {
       ? `Pause/Negative on ${channel} (₹${Math.round(k.spend)}, 0 units); test "${suggestedKeyword}"`
       : `${cpmNote}; reallocate ₹${Math.round(k.spendExcess)} excess into "${suggestedKeyword}"`
 
+    const campaignName = k.campaignName || (Array.isArray(k.campaignNames) ? k.campaignNames[0] : '') || '—'
+    const campaignListText = k.campaignListText || campaignName
+    const matchedWinnerCampaign = matchedWinner?.campaignName || matchedWinner?.campaignListText || null
+
     return {
       keyword: base,
       channel,
+      campaignName,
+      campaignListText,
+      matchedWinnerCampaign,
       platform: k.platform,
       accountType: k.accountType,
       spend: k.spend,

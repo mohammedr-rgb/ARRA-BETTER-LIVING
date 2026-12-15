@@ -10,7 +10,16 @@ import { cardStyle, controlStyle, downloadAdsCsv, formatINR, formatNum, roasTone
 
 const TRACKER_STORAGE_KEY = 'arra_ads_action_tracker_v1'
 
-export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', onSelectPlatform, platformOptions = [] }) {
+export function AdsKeywordsView({
+  keywords = [],
+  cfg,
+  selectedPlatform = 'All',
+  onSelectPlatform,
+  platformOptions = [],
+  selectedCampaign = 'All',
+  onSelectCampaign,
+  campaignOptions = [],
+}) {
   const [kwStatus, setKwStatus] = useState('All')
   const recs = useMemo(() => deriveKeywordRecommendations(keywords, cfg), [keywords, cfg])
 
@@ -18,6 +27,60 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
     const base = platformOptions.length > 0 ? platformOptions : ['All', 'Blinkit', 'Blinkit Vendor', 'Blinkit Seller']
     return base.filter(p => p === 'All' || /blinkit/i.test(p) || p === selectedPlatform)
   }, [platformOptions, selectedPlatform])
+
+  const campaignChoices = useMemo(() => {
+    const base = campaignOptions.length > 0 ? campaignOptions : ['All']
+    return selectedCampaign && !base.includes(selectedCampaign) ? ['All', selectedCampaign, ...base.filter(c => c !== 'All')] : base
+  }, [campaignOptions, selectedCampaign])
+
+  const renderPlatformCampaignControls = () => (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {typeof onSelectPlatform === 'function' && kwChannels.length > 1 && (
+        <div
+          aria-label="Keyword platform filter"
+          style={{ display: 'flex', gap: 4, flexWrap: 'wrap', background: '#0f172a', padding: 3, borderRadius: 10, border: '1px solid #334155' }}
+        >
+          {kwChannels.map(p => {
+            const active = selectedPlatform === p
+            const label = p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'Blinkit (All)' : p
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onSelectPlatform(p)}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 7,
+                  border: 'none',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: active ? '#3b82f6' : 'transparent',
+                  color: active ? '#fff' : '#94a3b8',
+                }}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {typeof onSelectCampaign === 'function' && campaignChoices.length > 1 && (
+        <select
+          aria-label="Keyword campaign filter"
+          value={selectedCampaign}
+          onChange={e => onSelectCampaign(e.target.value)}
+          style={{ ...controlStyle, minWidth: 190, maxWidth: 270, fontSize: 11, padding: '5px 8px' }}
+        >
+          {campaignChoices.map(c => (
+            <option key={c} value={c}>
+              {c === 'All' ? 'All Keyword Campaigns' : c}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  )
 
   const totalExcessSpend = useMemo(
     () => (recs.roasImprovement || []).reduce((s, r) => s + (r.spendExcess || 0), 0),
@@ -29,6 +92,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
       ...(recs.roasImprovement || []).map(r => ({
         bucket: 'ROAS Fix',
         channel: r.channel,
+        campaign: r.campaignListText || r.campaignName || '',
         currentKeyword: r.keyword,
         currentSpend: Math.round(r.spend || 0),
         currentRoas: r.roas != null ? r.roas.toFixed(2) : '',
@@ -40,6 +104,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
       ...(recs.dataBacked || []).map(d => ({
         bucket: 'Scale Winner',
         channel: d.channel || selectedPlatform,
+        campaign: d.campaignListText || d.campaignName || '',
         currentKeyword: d.keyword,
         currentSpend: Math.round(d.spend || 0),
         currentRoas: d.roas != null ? d.roas.toFixed(2) : '',
@@ -51,6 +116,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
       ...(recs.ideasToTest || []).map(d => ({
         bucket: 'New Keyword Test',
         channel: selectedPlatform,
+        campaign: selectedCampaign && selectedCampaign !== 'All' ? selectedCampaign : '',
         currentKeyword: '',
         currentSpend: '',
         currentRoas: '',
@@ -62,6 +128,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
       ...(recs.negatives || []).map(k => ({
         bucket: 'Negative / Pause',
         channel: k.channelLabel || selectedPlatform,
+        campaign: k.campaignListText || k.campaignName || '',
         currentKeyword: k.keyword,
         currentSpend: Math.round(k.spend || 0),
         currentRoas: k.roas != null ? k.roas.toFixed(2) : '0.00',
@@ -76,6 +143,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
       [
         { key: 'bucket', label: 'Bucket' },
         { key: 'channel', label: 'Channel' },
+        { key: 'campaign', label: 'Campaign Name' },
         { key: 'currentKeyword', label: 'Current Keyword' },
         { key: 'currentSpend', label: 'Current Spend (INR)' },
         { key: 'currentRoas', label: 'Current ROAS' },
@@ -102,11 +170,17 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
   const columns = [
     {
       key: 'keyword',
-      label: 'Keyword · Channel',
-      accessor: r => r.keyword,
+      label: 'Keyword · Campaign · Channel',
+      accessor: r => `${r.keyword} ${r.campaignListText || ''}`,
+      exportAccessor: r => `${r.keyword} | Campaign: ${r.campaignListText || '—'} | ${r.channelLabel}`,
       render: r => (
-        <div>
+        <div style={{ whiteSpace: 'normal', maxWidth: 230 }}>
           <div style={{ fontWeight: 700, color: '#f1f5f9' }}>{r.keyword}</div>
+          {r.campaignListText && r.campaignListText !== '—' && (
+            <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 1 }} title={r.campaignListText}>
+              <span style={{ color: '#94a3b8' }}>Campaign:</span> {r.campaignListText}
+            </div>
+          )}
           <div style={{ fontSize: 10, color: '#94a3b8' }}>
             <span style={{ color: '#38bdf8' }}>{r.channelLabel}</span> · {r.matchType}
             {r.avgPosition != null ? ` · Pos #${r.avgPosition.toFixed(1)}` : ''}
@@ -233,6 +307,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f1f5f9' }}>
               Suggested Keywords &amp; ROAS Improvement Playbook
               {selectedPlatform && selectedPlatform !== 'All' ? ` — ${selectedPlatform}` : ''}
+              {selectedCampaign && selectedCampaign !== 'All' ? ` · ${selectedCampaign}` : ''}
             </h2>
             <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
               Target ROAS <strong style={{ color: '#4ade80' }}>{cfg.targetRoas}x</strong> · Reallocates{' '}
@@ -241,33 +316,7 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            {typeof onSelectPlatform === 'function' && kwChannels.length > 1 && (
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', background: '#0f172a', padding: 3, borderRadius: 10, border: '1px solid #334155' }}>
-                {kwChannels.map(p => {
-                  const active = selectedPlatform === p
-                  const label = p === 'All' ? 'All Channels' : p === 'Blinkit' ? 'Blinkit (All)' : p
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => onSelectPlatform(p)}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: 7,
-                        border: 'none',
-                        fontSize: 11,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: active ? '#3b82f6' : 'transparent',
-                        color: active ? '#fff' : '#94a3b8',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+            {renderPlatformCampaignControls()}
             <button
               type="button"
               onClick={handleExportKeywordPlan}
@@ -291,12 +340,17 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 8 }}>
               {recs.roasImprovement.slice(0, 6).map((r, i) => (
                 <div key={i} style={{ background: '#0f172a', padding: 10, borderRadius: 8, border: '1px solid rgba(250,204,21,0.25)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
                     <div>
                       <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{r.keyword}</strong>
                       <span style={{ fontSize: 10, color: '#38bdf8', marginLeft: 6 }}>{r.channel}</span>
+                      {r.campaignListText && r.campaignListText !== '—' && (
+                        <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                          Campaign: <strong style={{ color: '#e2e8f0' }}>{r.campaignListText}</strong>
+                        </div>
+                      )}
                     </div>
-                    <span style={{ fontSize: 11, fontWeight: 800, color: (r.roas ?? 0) < cfg.breakEvenRoas ? '#f87171' : '#facc15' }}>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: (r.roas ?? 0) < cfg.breakEvenRoas ? '#f87171' : '#facc15', whiteSpace: 'nowrap' }}>
                       {(r.roas ?? 0).toFixed(2)}x ROAS
                     </span>
                   </div>
@@ -305,7 +359,8 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
                     {r.targetCpm != null && r.cpm ? ` · CPM ₹${Math.round(r.cpm)} → target ₹${r.targetCpm}` : ''}
                   </div>
                   <div style={{ fontSize: 11, color: '#c084fc', marginTop: 4 }}>
-                    → Try: <strong>{r.suggestedKeyword}</strong>{' '}
+                    → Try: <strong>{r.suggestedKeyword}</strong>
+                    {r.matchedWinnerCampaign ? ` (${r.matchedWinnerCampaign})` : ''}{' '}
                     <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 6, background: r.suggestionSource?.startsWith('Data-backed') ? 'rgba(74,222,128,0.15)' : 'rgba(192,132,252,0.15)', color: r.suggestionSource?.startsWith('Data-backed') ? '#4ade80' : '#c084fc' }}>
                       {r.suggestionSource}
                     </span>
@@ -330,8 +385,13 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
                 {recs.dataBacked.map((d, i) => (
                   <div key={i} style={{ background: '#1e293b', padding: 8, borderRadius: 7 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                      <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
-                      <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 8, background: 'rgba(74,222,128,0.15)', color: '#4ade80', fontWeight: 700 }}>{d.source}</span>
+                      <div>
+                        <strong style={{ color: '#f1f5f9', fontSize: 12 }}>{d.keyword}</strong>
+                        {d.campaignName && d.campaignName !== '—' && (
+                          <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 1 }}>Campaign: {d.campaignName}</div>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 8, background: 'rgba(74,222,128,0.15)', color: '#4ade80', fontWeight: 700, alignSelf: 'flex-start' }}>{d.source}</span>
                     </div>
                     <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{d.basis}</div>
                     <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>{d.action}</div>
@@ -370,8 +430,13 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
                 {recs.negatives.map((k, i) => (
                   <div key={i} style={{ background: '#1e293b', padding: 8, borderRadius: 7, border: '1px solid rgba(248,113,113,0.28)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                      <strong style={{ color: '#fca5a5', fontSize: 12 }}>{k.keyword}</strong>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: '#f87171' }}>{formatINR(k.spend)} wasted</span>
+                      <div>
+                        <strong style={{ color: '#fca5a5', fontSize: 12 }}>{k.keyword}</strong>
+                        {k.campaignListText && k.campaignListText !== '—' && (
+                          <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 1 }}>Campaign: {k.campaignListText}</div>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#f87171', whiteSpace: 'nowrap' }}>{formatINR(k.spend)} wasted</span>
                     </div>
                     <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{k.channelLabel} · {formatNum(k.impressions)} impr · {formatNum(k.addToCarts)} ATC · 0 units</div>
                   </div>
@@ -384,46 +449,51 @@ export function AdsKeywordsView({ keywords = [], cfg, selectedPlatform = 'All', 
 
       {/* KEYWORD PERFORMANCE TABLE */}
       <div style={cardStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f1f5f9' }}>
               Keyword Intelligence ({shownKeywords.length} search terms)
+              {selectedPlatform && selectedPlatform !== 'All' ? ` — ${selectedPlatform}` : ''}
+              {selectedCampaign && selectedCampaign !== 'All' ? ` · ${selectedCampaign}` : ''}
             </h2>
             <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
               Source: <strong>Blinkit Seller &amp; Blinkit Vendor PRODUCT_LISTING</strong> (`Targeting Type = Keyword`). <em>Instamart &amp; Amazon Vendor Ads tabs do not contain keyword columns.</em>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setKwStatus('All')}
-              style={{
-                padding: '4px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                border: `1px solid ${kwStatus === 'All' ? '#38bdf8' : '#334155'}`,
-                background: kwStatus === 'All' ? 'rgba(56,189,248,0.18)' : '#0f172a',
-                color: kwStatus === 'All' ? '#38bdf8' : '#94a3b8',
-              }}
-            >
-              All ({keywords.length})
-            </button>
-            {statusCounts.map(([st, cnt]) => {
-              const active = kwStatus === st
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setKwStatus(active ? 'All' : st)}
-                  style={{
-                    padding: '4px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    border: `1px solid ${active ? '#38bdf8' : '#334155'}`,
-                    background: active ? 'rgba(56,189,248,0.18)' : '#0f172a',
-                    color: active ? '#f1f5f9' : '#94a3b8',
-                  }}
-                >
-                  {st} ({cnt})
-                </button>
-              )
-            })}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+            {renderPlatformCampaignControls()}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setKwStatus('All')}
+                style={{
+                  padding: '4px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                  border: `1px solid ${kwStatus === 'All' ? '#38bdf8' : '#334155'}`,
+                  background: kwStatus === 'All' ? 'rgba(56,189,248,0.18)' : '#0f172a',
+                  color: kwStatus === 'All' ? '#38bdf8' : '#94a3b8',
+                }}
+              >
+                All ({keywords.length})
+              </button>
+              {statusCounts.map(([st, cnt]) => {
+                const active = kwStatus === st
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setKwStatus(active ? 'All' : st)}
+                    style={{
+                      padding: '4px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                      border: `1px solid ${active ? '#38bdf8' : '#334155'}`,
+                      background: active ? 'rgba(56,189,248,0.18)' : '#0f172a',
+                      color: active ? '#f1f5f9' : '#94a3b8',
+                    }}
+                  >
+                    {st} ({cnt})
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </div>
 

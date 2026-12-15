@@ -525,12 +525,19 @@ export function buildKeywordBreakdown(rows = []) {
       accountType: r.account_type,
       matchTypes: new Set(),
       campaigns: new Set(),
+      campaignSpend: new Map(),
       posSum: 0,
       posCount: 0,
       agg: createEmptyAgg(),
     }
     if (r.match_type) entry.matchTypes.add(r.match_type)
-    if (r.campaign_name) entry.campaigns.add(r.campaign_name)
+    if (r.campaign_name) {
+      const camp = String(r.campaign_name).trim()
+      if (camp) {
+        entry.campaigns.add(camp)
+        entry.campaignSpend.set(camp, (entry.campaignSpend.get(camp) || 0) + (r.spend || 0))
+      }
+    }
     if (r.most_viewed_position != null) {
       entry.posSum += r.most_viewed_position
       entry.posCount += 1
@@ -539,17 +546,31 @@ export function buildKeywordBreakdown(rows = []) {
     map.set(key, entry)
   }
   return [...map.values()]
-    .map(e => ({
-      ...computeMetricsFromTotals(e.agg, totalSpend),
-      key: e.key,
-      channelLabel: e.channelLabel,
-      keyword: e.keyword,
-      platform: e.platform,
-      accountType: e.accountType,
-      matchType: [...e.matchTypes].join(', ') || '—',
-      campaignsCount: e.campaigns.size,
-      avgPosition: e.posCount > 0 ? e.posSum / e.posCount : null,
-    }))
+    .map(e => {
+      const campaignNames = [...e.campaignSpend.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name]) => name)
+      const primaryCampaign = campaignNames[0] || ''
+      const campaignName = campaignNames.length > 1
+        ? `${primaryCampaign} (+${campaignNames.length - 1})`
+        : primaryCampaign || '—'
+      const campaignListText = campaignNames.join(', ') || '—'
+      return {
+        ...computeMetricsFromTotals(e.agg, totalSpend),
+        key: e.key,
+        channelLabel: e.channelLabel,
+        keyword: e.keyword,
+        platform: e.platform,
+        accountType: e.accountType,
+        matchType: [...e.matchTypes].join(', ') || '—',
+        campaignsCount: e.campaigns.size,
+        campaignNames,
+        primaryCampaign,
+        campaignName,
+        campaignListText,
+        avgPosition: e.posCount > 0 ? e.posSum / e.posCount : null,
+      }
+    })
     .sort((a, b) => b.spend - a.spend)
 }
 
