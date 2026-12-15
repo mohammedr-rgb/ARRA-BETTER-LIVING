@@ -49,6 +49,7 @@ const SettingsTab = lazyWithRetry(() => import('./tabs/SettingsTab'))
 const SalesTab = lazyWithRetry(() => import('./tabs/SalesTab'))
 const PricingTab = lazyWithRetry(() => import('./tabs/PricingTab'))
 const AdsTab = lazyWithRetry(() => import('./tabs/AdsTab'))
+const AIAgentDrawer = lazyWithRetry(() => import('./components/AIAgentDrawer'))
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyTPATdTTq6ZOUHDyG37foHyVZgTfIfCBxjTSxs3vbbECkeAHUTTUrrOttSpKKCOVqMjA/exec'
 const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/export?format=csv&gid=1664329820'
@@ -108,6 +109,7 @@ function DashboardInner({ authUser, onLogout }) {
   })
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
   const hasDataRef = useRef(data.length > 0)
   useEffect(() => { hasDataRef.current = data.length > 0 }, [data.length])
 
@@ -300,12 +302,15 @@ function DashboardInner({ authUser, onLogout }) {
     return () => clearInterval(interval)
   }, [autoRefresh, loadData])
 
-  // Command palette shortcut (Cmd/Ctrl + K)
+  // Command palette (Cmd/Ctrl + K) and AI Agent Drawer (Cmd/Ctrl + J)
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setCmdOpen(v => !v)
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        setAiOpen(v => !v)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -504,6 +509,14 @@ function DashboardInner({ authUser, onLogout }) {
             <span>🔍 Quick Search</span>
             <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘K</kbd>
           </button>
+          <button
+            type="button"
+            onClick={() => { setAiOpen(true); closeNav() }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(59, 130, 246, 0.14)', border: '1px solid rgba(99, 102, 241, 0.45)', borderRadius: 8, color: '#e0e7ff', padding: '7px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+          >
+            <span>✨ Ask AARA AI</span>
+            <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘J</kbd>
+          </button>
           <div>
             <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
             <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: '#1e293b', border: '1px solid #475569', borderRadius: 6, color: '#f1f5f9', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
@@ -680,6 +693,19 @@ function DashboardInner({ authUser, onLogout }) {
         data={data}
         onOpenPO={openPOByNumber}
       />
+
+      <Suspense fallback={null}>
+        <ErrorBoundary key="ai-drawer" onReset={() => setAiOpen(false)}>
+          <AIAgentDrawer
+            open={aiOpen}
+            onOpenChange={setAiOpen}
+            masterPoRows={data}
+            globalPlatform={globalPlatform}
+            onSelectTab={handleTabChange}
+            onOpenPO={openPOByNumber}
+          />
+        </ErrorBoundary>
+      </Suspense>
     </>
   )
 }

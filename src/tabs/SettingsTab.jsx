@@ -5,6 +5,8 @@ import { EMPTY_JIOMART_CONFIG, JIOMART_DATASETS, loadJioMartConfig, saveJioMartC
 import { parseCSVRaw, recordsToObjects } from '../lib/utils'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { autoDetectMapping } from '../lib/v2/salesAnalytics'
+import { GEMINI_MODELS, loadAiConfig, saveAiConfig, clearAiConfig } from '../lib/ai/aiConfig'
+import { testGeminiConnection } from '../lib/ai/geminiAgent'
 
 const inputStyle = { width: '100%', boxSizing: 'border-box', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '10px 12px', fontSize: 13 }
 
@@ -29,6 +31,53 @@ export default function SettingsTab() {
   const [qcSkuDraft, setQcSkuDraft] = useState(() => JSON.stringify(feed?.config?.skuMaster || {}, null, 2))
   const [qcMessage, setQcMessage] = useState('')
   const [qcError, setQcError] = useState('')
+  const [aiCfg, setAiCfg] = useState(loadAiConfig)
+  const [aiKeyDraft, setAiKeyDraft] = useState('')
+  const [aiModelDraft, setAiModelDraft] = useState(() => loadAiConfig().model)
+  const [aiMessage, setAiMessage] = useState('')
+  const [aiError, setAiError] = useState('')
+  const [aiTesting, setAiTesting] = useState(false)
+
+  const handleSaveAi = () => {
+    const next = saveAiConfig({
+      geminiApiKey: aiKeyDraft.trim() || aiCfg.geminiApiKey,
+      model: aiModelDraft,
+    })
+    setAiCfg(next)
+    setAiKeyDraft('')
+    setAiError('')
+    setAiMessage(next.geminiApiKey ? 'Saved Gemini AI configuration in this browser.' : 'Saved AI model preference (Local Smart Engine active).')
+  }
+
+  const handleTestAi = async () => {
+    const key = aiKeyDraft.trim() || aiCfg.geminiApiKey
+    if (!key) {
+      setAiError('Enter a Gemini API key first.')
+      setAiMessage('')
+      return
+    }
+    setAiTesting(true)
+    setAiError('')
+    setAiMessage('Testing Gemini connection…')
+    try {
+      await testGeminiConnection(key, aiModelDraft)
+      setAiMessage(`Connected successfully to ${aiModelDraft}.`)
+    } catch (err) {
+      setAiError(err?.message || 'Gemini connection test failed.')
+      setAiMessage('')
+    } finally {
+      setAiTesting(false)
+    }
+  }
+
+  const handleClearAi = () => {
+    const next = clearAiConfig()
+    setAiCfg(next)
+    setAiKeyDraft('')
+    setAiModelDraft(next.model)
+    setAiError('')
+    setAiMessage('Removed Gemini API key from this browser. Instant Local Smart Analyst remains active.')
+  }
 
   useEffect(() => {
     if (!feed?.config) return
@@ -130,6 +179,7 @@ export default function SettingsTab() {
           ['profile', 'User Profile'],
           ['sources', 'JioMart Data Sources'],
           ['qcommerce', 'Q-Commerce & Master PO Feeds'],
+          ['ai', '✨ AI Agent (Gemini)'],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -308,6 +358,57 @@ export default function SettingsTab() {
             <button type="button" onClick={saveQcMappings} style={{ background: '#059669', border: 0, borderRadius: 8, color: 'white', padding: '10px 16px', cursor: 'pointer', fontWeight: 700 }}>
               Save Q-Commerce mappings
             </button>
+          </div>
+        </div>
+      )}
+
+      {section === 'ai' && (
+        <div className="section" style={{ maxWidth: 680 }}>
+          <h3 style={{ marginTop: 0, color: '#f8fafc' }}>Ask AARA AI Agent Configuration</h3>
+          <p style={{ color: '#94a3b8', fontSize: 13, lineHeight: 1.5 }}>
+            The floating <strong>✨ Ask AARA AI</strong> drawer (<code style={{ color: '#38bdf8' }}>⌘J</code>) works offline immediately using the built-in deterministic analyst across all tabs. Adding a <strong>Google Gemini API Key</strong> unlocks free-form conversational reasoning &amp; live multi-tab tool calling. Your key stays strictly in this browser&apos;s <code style={{ color: '#38bdf8' }}>localStorage</code> and is never stored on GitHub.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+            <label style={{ color: '#94a3b8', fontSize: 12 }}>
+              Google Gemini API Key {aiCfg.geminiApiKey ? <span style={{ color: '#4ade80' }}>· Key configured</span> : <span style={{ color: '#fbbf24' }}>· Optional (Local Analyst active)</span>}
+              <input
+                type="password"
+                value={aiKeyDraft}
+                onChange={e => setAiKeyDraft(e.target.value)}
+                placeholder={aiCfg.geminiApiKey ? '•••••••••••••••••••• (paste new key to replace)' : 'AIza... (from Google AI Studio)'}
+                style={{ ...inputStyle, marginTop: 5 }}
+              />
+            </label>
+            <label style={{ color: '#94a3b8', fontSize: 12 }}>
+              Gemini Model
+              <select
+                value={aiModelDraft}
+                onChange={e => setAiModelDraft(e.target.value)}
+                style={{ ...inputStyle, marginTop: 5 }}
+              >
+                {GEMINI_MODELS.map(m => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {aiError && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>{aiError}</div>}
+          {aiMessage && <div style={{ color: '#4ade80', fontSize: 12, marginTop: 10 }}>{aiMessage}</div>}
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
+            <button type="button" onClick={handleSaveAi} style={{ background: '#2563eb', border: 0, borderRadius: 8, color: 'white', padding: '10px 16px', cursor: 'pointer', fontWeight: 700 }}>
+              Save AI Settings
+            </button>
+            <button type="button" onClick={handleTestAi} disabled={aiTesting} style={{ background: '#334155', border: 0, borderRadius: 8, color: 'white', padding: '10px 16px', cursor: 'pointer', fontWeight: 600 }}>
+              {aiTesting ? 'Testing…' : 'Test Gemini Key'}
+            </button>
+            {aiCfg.geminiApiKey && (
+              <button type="button" onClick={handleClearAi} style={{ background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 8, color: '#fca5a5', padding: '10px 16px', cursor: 'pointer', fontWeight: 600 }}>
+                Clear Saved Key
+              </button>
+            )}
           </div>
         </div>
       )}
