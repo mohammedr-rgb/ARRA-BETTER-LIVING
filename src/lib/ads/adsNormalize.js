@@ -58,6 +58,55 @@ function cleanAdStr(raw) {
 }
 
 /**
+ * Parses a month-first date string (M/D/YYYY or YYYY-MM-DD) into an ISO YYYY-MM-DD string.
+ */
+export function parseMonthFirstIsoDate(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s || /^n\/?a$/i.test(s)) return null
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)
+  if (iso) {
+    const y = Number(iso[1])
+    const m = Number(iso[2])
+    const d = Number(iso[3])
+    const dt = new Date(Date.UTC(y, m - 1, d))
+    if (m >= 1 && m <= 12 && dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    }
+    return null
+  }
+  const mdy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/)
+  if (!mdy) return null
+  let mon = Number(mdy[1])
+  let day = Number(mdy[2])
+  const yrRaw = Number(mdy[3])
+  const yr = yrRaw < 100 ? 2000 + yrRaw : yrRaw
+  if (mon > 12 && day <= 12) {
+    day = Number(mdy[1])
+    mon = Number(mdy[2])
+  }
+  const dt = new Date(Date.UTC(yr, mon - 1, day))
+  if (mon >= 1 && mon <= 12 && dt.getUTCFullYear() === yr && dt.getUTCMonth() === mon - 1 && dt.getUTCDate() === day) {
+    return `${yr}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  }
+  return null
+}
+
+/**
+ * Resolves a YYYY-MM month from campaign start & end ISO dates (midpoint when both are present).
+ */
+export function resolveCampaignPeriodMonth(startIso, endIso) {
+  if (startIso && endIso) {
+    const startMs = Date.parse(`${startIso}T00:00:00Z`)
+    const endMs = Date.parse(`${endIso}T00:00:00Z`)
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      return new Date(Math.round((startMs + endMs) / 2)).toISOString().slice(0, 7)
+    }
+  }
+  const chosen = startIso || endIso
+  return chosen ? chosen.slice(0, 7) : null
+}
+
+/**
  * Standardizes dates across DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, and Month-YYYY into ISO strings.
  */
 export function standardizeAdDate(raw, granularity = 'day') {
@@ -203,9 +252,17 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     const rawDateCell = obj['Date'] ?? obj['DATE'] ?? obj['date']
     const dailyParsed = rawDateCell ? standardizeAdDate(rawDateCell, 'day') : null
     const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : rawDateCell)
-    const parsedDt = (dailyParsed && dailyParsed.date)
+    const startIso = isInstamart ? parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE']) : null
+    const endIso = isInstamart ? parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE']) : null
+    let parsedDt = (dailyParsed && dailyParsed.date)
       ? dailyParsed
       : standardizeAdDate(rawPeriod, tabCfg.granularity)
+    if (!parsedDt.period && isInstamart) {
+      const resolvedMonth = resolveCampaignPeriodMonth(startIso, endIso)
+      if (resolvedMonth) {
+        parsedDt = { date: null, month: resolvedMonth, period: resolvedMonth, warning: null }
+      }
+    }
     if (!parsedDt.period) {
       missingDateCount += 1
       continue
@@ -329,6 +386,8 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       campaign_id: campaignId,
       campaign_name: campaignName,
       campaign_status: campaignStatus,
+      campaign_start_date: startIso,
+      campaign_end_date: endIso,
       ad_group: adGroup,
       sku_product: null, // Explicitly null: none of the 7 Ads sheets include a SKU/ASIN column
       keyword_search_term: keywordSearchTerm,

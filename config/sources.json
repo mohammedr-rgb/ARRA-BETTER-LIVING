@@ -192,9 +192,11 @@
       "subChannel": "Swiggy Instamart",
       "adType": "INSTAMART_CAMPAIGNS",
       "granularity": "month",
-      "dateFormat": "month-name-year",
+      "dateFormat": "month-first",
       "mapping": {
         "month": "Month",
+        "startDate": "CAMPAIGN_START_DATE",
+        "endDate": "CAMPAIGN_END_DATE",
         "campaignId": "CAMPAIGN_ID",
         "campaignName": "CAMPAIGN_NAME",
         "brand": "BRAND_NAME",

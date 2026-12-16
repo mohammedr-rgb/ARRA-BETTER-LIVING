@@ -230,6 +230,19 @@ test('normalizes monthly & daily Ads sheets, splits Blinkit Seller (N.t.h) vs Ve
   assert.equal(instamartAds.rows[0].month, '2026-01')
   assert.equal(instamartAds.totalSpend, 6200)
 
+  // Also verify updated Ads - Instamart schema (no Month column, M/D/YYYY CAMPAIGN_START_DATE / CAMPAIGN_END_DATE)
+  const instamartCampaignDates = normalizeAdsSource(
+    { id: 'ads-instamart', platform: 'Swiggy Instamart', subChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', granularity: 'month', dateFormat: 'month-first' },
+    [
+      { CAMPAIGN_NAME: 'Dec Collection', CAMPAIGN_START_DATE: '12/3/2026', CAMPAIGN_END_DATE: '12/31/2026', TOTAL_BUDGET_BURNT: '22575', TOTAL_GMV: '90360' },
+      { CAMPAIGN_NAME: 'Sep Plan', CAMPAIGN_START_DATE: '8/29/2026', CAMPAIGN_END_DATE: '9/13/2026', TOTAL_BUDGET_BURNT: '13816', TOTAL_GMV: '7245' },
+    ],
+    { month: 'Month', startDate: 'CAMPAIGN_START_DATE', endDate: 'CAMPAIGN_END_DATE', campaignName: 'CAMPAIGN_NAME', spend: 'TOTAL_BUDGET_BURNT', attributedGmv: 'TOTAL_GMV' },
+  )
+  assert.equal(instamartCampaignDates.rows.length, 2)
+  assert.equal(instamartCampaignDates.rows[0].month, '2026-12')
+  assert.equal(instamartCampaignDates.rows[1].month, '2026-09')
+
   const sellerListingAds = normalizeAdsSource(
     { id: 'ads-blinkit-seller-listing', platform: 'Blinkit', subChannel: 'Blinkit Seller', adType: 'PRODUCT_LISTING', granularity: 'day', dateFormat: 'day-first' },
     [{ Date: '10-01-2026', 'Campaign Name': 'NTH Olive Oil', Impressions: '500', 'Estimated Budget Consumed': '1200', 'Direct Sales': '2000', 'Indirect Sales': '500' }],

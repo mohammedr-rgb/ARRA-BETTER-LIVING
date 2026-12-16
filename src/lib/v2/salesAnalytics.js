@@ -286,6 +286,18 @@ export function parseAdsMonth(value) {
   return `${y}-${String(m).padStart(2, '0')}`
 }
 
+function resolveAdsCampaignMonth(startIso, endIso) {
+  if (startIso && endIso) {
+    const startMs = Date.parse(`${startIso}T00:00:00Z`)
+    const endMs = Date.parse(`${endIso}T00:00:00Z`)
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      return new Date(Math.round((startMs + endMs) / 2)).toISOString().slice(0, 7)
+    }
+  }
+  const chosen = startIso || endIso
+  return chosen ? chosen.slice(0, 7) : null
+}
+
 export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}) {
   const accepted = []
   let totalSpend = 0
@@ -294,12 +306,22 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     if (!rowHasContent(raw) || isTotalRow(raw, mapping)) continue
     let date = null
     let month = null
+    let campaignStartDate = null
+    let campaignEndDate = null
     if (source?.granularity === 'day' || (mapping.date && !mapping.month)) {
       date = salesDate(raw[mapping.date || 'Date'], source?.dateFormat || 'day-first')
       if (!date) continue
       month = date.slice(0, 7)
     } else {
       month = parseAdsMonth(raw[mapping.month || 'Month'])
+      const rawStart = raw[mapping.startDate || 'CAMPAIGN_START_DATE']
+      const rawEnd = raw[mapping.endDate || 'CAMPAIGN_END_DATE']
+      const campaignFmt = source?.dateFormat && source.dateFormat !== 'month-name-year' ? source.dateFormat : 'month-first'
+      campaignStartDate = rawStart ? salesDate(rawStart, campaignFmt) : null
+      campaignEndDate = rawEnd ? salesDate(rawEnd, campaignFmt) : null
+      if (!month) {
+        month = resolveAdsCampaignMonth(campaignStartDate, campaignEndDate)
+      }
       if (!month) continue
     }
     const spend = salesNumber(raw[mapping.spend])
@@ -335,6 +357,8 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       granularity: date ? 'day' : 'month',
       date,
       month,
+      campaignStartDate,
+      campaignEndDate,
       spend,
       attributedSales,
       impressions,

@@ -658,3 +658,34 @@ test('buildTrendSeries weekly granularity and buildLastTwoPeriodsAdsComparison w
   assert.equal(cmp.weekly.segments[0].periodGranularity, 'Weekly')
   assert.equal(cmp.weekly.segments[0].paceRevChangePct, -20)
 })
+
+test('normalizeAdsTabRows parses Ads - Instamart CAMPAIGN_START_DATE / CAMPAIGN_END_DATE (M/D/YYYY) when Month column is absent', () => {
+  const tabCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'month',
+  }
+  const grid = [
+    ['CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE', 'CAMPAIGN_STATUS', 'BIDDING_TYPE', 'BUDGET_TYPE', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_A2C', 'TOTAL_GMV', 'TOTAL_CONVERSIONS', 'TOTAL_DIRECT_GMV_7_DAYS', 'TOTAL_DIRECT_GMV_14_DAYS'],
+    ['c1', 'Incremental ads - Collection ads', 'NA', '12/3/2026', '12/31/2026', 'CAMPAIGN_STATUS_BOOKED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', '30000', '2000', '22575.15', '400', '80', '90360', '240', '78000', '90360'],
+    ['c2', 'Kerela- Sep - Plan', 'NA', '8/29/2026', '9/13/2026', 'CAMPAIGN_STATUS_PAUSED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', '15000', '1000', '13816.30', '120', '30', '7245', '20', '6000', '7245'],
+    ['c3', 'ItemAds_15Dec_0442PM', 'NA', '12/15/2026', '', 'CAMPAIGN_STATUS_BOOKED', 'BIDDING_STRATEGY_TYPE_CPC', 'Daily', '1200', '500', '1636.02', '25', '5', '260', '1', '260', '260'],
+  ]
+
+  const res = normalizeAdsTabRows(tabCfg, grid)
+  assert.equal(res.health.acceptedRows, 3)
+  assert.equal(res.health.warnings.length, 0)
+  // 12/3/2026 must parse as Dec 3 (2026-12), NOT Mar 12 (2026-03)
+  assert.equal(res.rows[0].month, '2026-12')
+  assert.equal(res.rows[0].campaign_start_date, '2026-12-03')
+  assert.equal(res.rows[0].campaign_end_date, '2026-12-31')
+  assert.equal(res.rows[0].granularity, 'month')
+  // Midpoint of 8/29/2026 -> 9/13/2026 resolves to Sep 2026
+  assert.equal(res.rows[1].month, '2026-09')
+  // Open-ended campaign falls back to start date month
+  assert.equal(res.rows[2].month, '2026-12')
+  assert.equal(res.rows[2].campaign_end_date, null)
+})
