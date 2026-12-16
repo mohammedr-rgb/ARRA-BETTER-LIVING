@@ -368,6 +368,44 @@ test('builds last 2 days sales comparison, drop %, achieved %, and recovery sugg
   assert.equal(imTopSku.prevNet, 10000)
   assert.equal(imTopSku.curNet, 7000)
   assert.equal(imTopSku.gmvDelta, -3600)
+  assert.equal(l2.summary.hasProdCost, false)
+  assert.equal(l2.summary.hasGemCost, false)
+  assert.equal(l2.summary.prodCostDelta, null)
+})
+
+test('last 2 days comparison computes Production Cost and GEM Cost drop/change metrics and drivers', () => {
+  const dash = calculateQCommerceDashboard({
+    from: '2026-01-11',
+    to: '2026-01-11',
+    sales: [
+      { platform: 'Blinkit', sku: 'BL:GEM', itemCode: 'GEM', productName: 'Gem Groundnut 1L', city: 'Chennai', date: '2026-01-10', units: 10, grossValue: 4000, netSales: 3000, purchaseCost: 2000, gemCost: 2200 },
+      { platform: 'Blinkit', sku: 'BL:GEM', itemCode: 'GEM', productName: 'Gem Groundnut 1L', city: 'Bangalore', date: '2026-01-10', units: 10, grossValue: 4000, netSales: 3000, purchaseCost: 2000, gemCost: 2200 },
+      { platform: 'Blinkit', sku: 'BL:GEM', itemCode: 'GEM', productName: 'Gem Groundnut 1L', city: 'Chennai', date: '2026-01-11', units: 8, grossValue: 3200, netSales: 2400, purchaseCost: 1600, gemCost: 1760 },
+      { platform: 'Blinkit', sku: 'BL:GEM', itemCode: 'GEM', productName: 'Gem Groundnut 1L', city: 'Bangalore', date: '2026-01-11', units: 2, grossValue: 800, netSales: 600, purchaseCost: 400, gemCost: 440 },
+    ],
+  })
+
+  const l2 = dash.lastTwoDays
+  assert.equal(l2.summary.hasProdCost, true)
+  assert.equal(l2.summary.hasGemCost, true)
+  assert.equal(l2.summary.prevProdCost, 4000)
+  assert.equal(l2.summary.curProdCost, 2000)
+  assert.equal(l2.summary.prodCostDelta, -2000)
+  assert.equal(l2.summary.prodCostChangePct, -50)
+  assert.equal(l2.summary.recoveryGapProdCost, 2000)
+  assert.equal(l2.summary.prevGemCost, 4400)
+  assert.equal(l2.summary.curGemCost, 2200)
+  assert.equal(l2.summary.gemCostDelta, -2200)
+  assert.equal(l2.summary.gemCostChangePct, -50)
+
+  const bv = l2.channels.find(c => c.channel === 'Blinkit Vendor')
+  assert.ok(bv)
+  assert.equal(bv.prodCostDropPct, 50)
+  assert.equal(bv.gemCostDropPct, 50)
+  assert.equal(bv.topDropProdCostCities[0].city, 'Bangalore')
+  assert.equal(bv.topDropGemCostCities[0].city, 'Bangalore')
+  assert.equal(l2.topDroppingSkus[0].prodCostDelta, -2000)
+  assert.equal(l2.topDroppingSkus[0].gemCostDelta, -2200)
 })
 
 test('Blinkit sales normalization uses Col O (Net) and Col P/Q (GEM Cost / Gem Sold) separately from PRD', () => {

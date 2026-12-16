@@ -34,9 +34,70 @@ const FOCUS_BADGE = {
   Watch: { bg: 'rgba(100, 116, 139, 0.16)', color: '#94a3b8', border: 'rgba(100, 116, 139, 0.3)' },
 }
 
+const TWO_DAY_METRIC_SPEC = {
+  net: {
+    id: 'net',
+    title: 'Net Revenue',
+    shortLabel: 'Net',
+    prevKey: 'prevNet',
+    curKey: 'curNet',
+    deltaKey: 'netDelta',
+    pctKey: 'netChangePct',
+    achKey: 'achievedPct',
+    gapKey: 'recoveryGapNet',
+    citiesKey: 'topDropCities',
+    skusKey: 'topDropSkus',
+  },
+  gmv: {
+    id: 'gmv',
+    title: 'GMV',
+    shortLabel: 'GMV',
+    prevKey: 'prevGmv',
+    curKey: 'curGmv',
+    deltaKey: 'gmvDelta',
+    pctKey: 'gmvChangePct',
+    achKey: 'gmvAchievedPct',
+    gapKey: 'recoveryGapGmv',
+    citiesKey: 'topDropGmvCities',
+    skusKey: 'topDropGmvSkus',
+  },
+  prod: {
+    id: 'prod',
+    title: 'Production Cost',
+    shortLabel: 'Prod Cost',
+    prevKey: 'prevProdCost',
+    curKey: 'curProdCost',
+    deltaKey: 'prodCostDelta',
+    pctKey: 'prodCostChangePct',
+    achKey: 'prodCostAchievedPct',
+    gapKey: 'recoveryGapProdCost',
+    citiesKey: 'topDropProdCostCities',
+    skusKey: 'topDropProdCostSkus',
+  },
+  gem: {
+    id: 'gem',
+    title: 'GEM Cost',
+    shortLabel: 'GEM Cost',
+    prevKey: 'prevGemCost',
+    curKey: 'curGemCost',
+    deltaKey: 'gemCostDelta',
+    pctKey: 'gemCostChangePct',
+    achKey: 'gemCostAchievedPct',
+    gapKey: 'recoveryGapGemCost',
+    citiesKey: 'topDropGemCostCities',
+    skusKey: 'topDropGemCostSkus',
+  },
+}
+
+function formatCompactChange(label, pct, delta) {
+  if (pct == null || !Number.isFinite(pct)) return null
+  const color = delta < 0 ? '#fca5a5' : '#86efac'
+  return { label, text: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`, color }
+}
+
 function ToggleGroup({ options, value, onChange }) {
   return (
-    <div style={{ display: 'inline-flex', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: 2, gap: 2 }}>
+    <div style={{ display: 'inline-flex', flexWrap: 'wrap', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: 2, gap: 2 }}>
       {options.map(opt => {
         const active = value === opt.value
         return (
@@ -103,7 +164,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
 
   // Zone-specific controls
   const [trendMetric, setTrendMetric] = useState('net') // 'net' | 'gmv' | 'orders' | 'tonnage'
-  const [twoDayMetric, setTwoDayMetric] = useState('net') // 'net' | 'gmv'
+  const [twoDayMetric, setTwoDayMetric] = useState('net') // 'net' | 'gmv' | 'prod' | 'gem'
   const [trendChartType, setTrendChartType] = useState('area') // 'area' | 'line'
   const [geoMode, setGeoMode] = useState('city') // 'city' | 'cluster'
   const [geoMetric, setGeoMetric] = useState('netRevenue') // 'netRevenue' | 'orders' | 'tonnageKg'
@@ -548,7 +609,14 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
   ]
 
   const lastTwoDays = dashboard.lastTwoDays
-  const isTwoDayGmv = twoDayMetric === 'gmv'
+  const twoDaySpec = TWO_DAY_METRIC_SPEC[twoDayMetric] || TWO_DAY_METRIC_SPEC.net
+  const buildSecondaryChangeBadges = (row) => [
+    twoDayMetric !== 'net' ? formatCompactChange('Net', row.netChangePct, row.netDelta) : null,
+    twoDayMetric !== 'gmv' ? formatCompactChange('GMV', row.gmvChangePct, row.gmvDelta) : null,
+    twoDayMetric !== 'prod' ? formatCompactChange('Prod', row.prodCostChangePct, row.prodCostDelta) : null,
+    twoDayMetric !== 'gem' ? formatCompactChange('GEM', row.gemCostChangePct, row.gemCostDelta) : null,
+  ].filter(Boolean)
+
   const lastTwoDaysColumns = [
     {
       key: 'channel',
@@ -571,57 +639,93 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       },
     },
     {
-      key: isTwoDayGmv ? 'prevGmv' : 'prevNet',
-      label: `Prev Day ${isTwoDayGmv ? 'GMV' : 'Net'} (${lastTwoDays?.prevDate || 'Day -1'})`,
+      key: twoDaySpec.prevKey,
+      label: `Prev Day ${twoDaySpec.shortLabel} (${lastTwoDays?.prevDate || 'Day -1'})`,
       align: 'right',
-      accessor: r => (isTwoDayGmv ? r.prevGmv : r.prevNet),
-      exportAccessor: r => Math.round(isTwoDayGmv ? r.prevGmv : r.prevNet),
-      render: r => (
-        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{currency(isTwoDayGmv ? r.prevGmv : r.prevNet)}</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>
-            {isTwoDayGmv ? `Net ${currency(r.prevNet)}` : `GMV ${currency(r.prevGmv)}`} · {number(r.prevUnits)}u
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: isTwoDayGmv ? 'curGmv' : 'curNet',
-      label: `Latest Day ${isTwoDayGmv ? 'GMV' : 'Net'} (${lastTwoDays?.latestDate || 'Latest'})`,
-      align: 'right',
-      accessor: r => (isTwoDayGmv ? r.curGmv : r.curNet),
-      exportAccessor: r => Math.round(isTwoDayGmv ? r.curGmv : r.curNet),
+      accessor: r => r[twoDaySpec.prevKey] ?? -1,
+      exportAccessor: r => (r[twoDaySpec.prevKey] != null ? Math.round(r[twoDaySpec.prevKey]) : ''),
       render: r => {
-        const ach = isTwoDayGmv ? r.gmvAchievedPct : r.achievedPct
+        const primary = r[twoDaySpec.prevKey]
         return (
           <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            <div style={{ fontWeight: 700, color: '#38bdf8' }}>{currency(isTwoDayGmv ? r.curGmv : r.curNet)}</div>
-            <div style={{ fontSize: 10, color: ach >= 100 ? '#4ade80' : '#facc15', fontWeight: 600 }}>
-              {ach.toFixed(1)}% achieved · {number(r.curUnits)}u
+            <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{primary != null ? currency(primary) : 'N/A'}</div>
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              {twoDayMetric !== 'gmv' ? `GMV ${currency(r.prevGmv)}` : `Net ${currency(r.prevNet)}`} · {number(r.prevUnits)}u
             </div>
+            {(r.prevProdCost != null || r.prevGemCost != null) && twoDayMetric !== 'prod' && twoDayMetric !== 'gem' && (
+              <div style={{ fontSize: 10, color: '#64748b' }}>
+                {r.prevProdCost != null ? `Prod ${currency(r.prevProdCost)}` : ''}
+                {r.prevProdCost != null && r.prevGemCost != null ? ' · ' : ''}
+                {r.prevGemCost != null ? `GEM ${currency(r.prevGemCost)}` : ''}
+              </div>
+            )}
           </div>
         )
       },
     },
     {
-      key: isTwoDayGmv ? 'gmvChangePct' : 'netChangePct',
-      label: `${isTwoDayGmv ? 'GMV' : 'Net'} Drop / Change %`,
+      key: twoDaySpec.curKey,
+      label: `Latest Day ${twoDaySpec.shortLabel} (${lastTwoDays?.latestDate || 'Latest'})`,
       align: 'right',
-      accessor: r => (isTwoDayGmv ? r.gmvChangePct : r.netChangePct),
-      exportAccessor: r => Number((isTwoDayGmv ? r.gmvChangePct : r.netChangePct).toFixed(1)),
+      accessor: r => r[twoDaySpec.curKey] ?? -1,
+      exportAccessor: r => (r[twoDaySpec.curKey] != null ? Math.round(r[twoDaySpec.curKey]) : ''),
       render: r => {
-        const delta = isTwoDayGmv ? r.gmvDelta : r.netDelta
-        const pct = isTwoDayGmv ? r.gmvChangePct : r.netChangePct
-        const isDrop = delta < 0
-        const tone = pct <= -20 ? '#ef4444' : isDrop ? '#f59e0b' : '#22c55e'
+        const primary = r[twoDaySpec.curKey]
+        const ach = r[twoDaySpec.achKey]
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 700, color: '#38bdf8' }}>{primary != null ? currency(primary) : 'N/A'}</div>
+            <div style={{ fontSize: 10, color: ach != null && ach >= 100 ? '#4ade80' : '#facc15', fontWeight: 600 }}>
+              {ach != null ? `${ach.toFixed(1)}% achieved` : 'Cost N/A'} · {number(r.curUnits)}u
+            </div>
+            {(r.curProdCost != null || r.curGemCost != null) && twoDayMetric !== 'prod' && twoDayMetric !== 'gem' && (
+              <div style={{ fontSize: 10, color: '#64748b' }}>
+                {r.curProdCost != null ? `Prod ${currency(r.curProdCost)}` : ''}
+                {r.curProdCost != null && r.curGemCost != null ? ' · ' : ''}
+                {r.curGemCost != null ? `GEM ${currency(r.curGemCost)}` : ''}
+              </div>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: twoDaySpec.pctKey,
+      label: `${twoDaySpec.shortLabel} Drop / Change %`,
+      align: 'right',
+      accessor: r => r[twoDaySpec.pctKey] ?? -999999,
+      exportAccessor: r => {
+        const p = r[twoDaySpec.pctKey]
+        const parts = [p != null ? `${twoDaySpec.shortLabel} ${p.toFixed(1)}%` : `${twoDaySpec.shortLabel} N/A`]
+        if (r.gmvChangePct != null && twoDayMetric !== 'gmv') parts.push(`GMV ${r.gmvChangePct.toFixed(1)}%`)
+        if (r.prodCostChangePct != null && twoDayMetric !== 'prod') parts.push(`Prod ${r.prodCostChangePct.toFixed(1)}%`)
+        if (r.gemCostChangePct != null && twoDayMetric !== 'gem') parts.push(`GEM ${r.gemCostChangePct.toFixed(1)}%`)
+        return parts.join(' | ')
+      },
+      render: r => {
+        const delta = r[twoDaySpec.deltaKey]
+        const pct = r[twoDaySpec.pctKey]
+        const isDrop = delta != null && delta < 0
+        const tone = pct == null ? '#64748b' : pct <= -20 ? '#ef4444' : isDrop ? '#f59e0b' : '#22c55e'
+        const secondary = buildSecondaryChangeBadges(r)
         return (
           <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 800, background: `${tone}20`, color: tone, border: `1px solid ${tone}44` }}>
-              {pct >= 0 ? '▲' : '▼'} {Math.abs(pct).toFixed(1)}% {isDrop ? 'drop' : 'up'}
+              {pct != null ? `${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(1)}% ${isDrop ? 'drop' : 'up'}` : 'N/A'}
             </span>
             <div style={{ fontSize: 10, color: isDrop ? '#fca5a5' : '#86efac', marginTop: 3 }}>
-              {delta >= 0 ? '+' : ''}{currency(delta)} ({r.unitsDelta >= 0 ? '+' : ''}{number(r.unitsDelta)}u)
+              {delta != null ? `${delta >= 0 ? '+' : ''}${currency(delta)}` : '—'} ({r.unitsDelta >= 0 ? '+' : ''}{number(r.unitsDelta)}u)
             </div>
+            {secondary.length > 0 && (
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                {secondary.map((b, idx) => (
+                  <span key={b.label}>
+                    {idx > 0 ? ' · ' : ''}
+                    {b.label}: <strong style={{ color: b.color }}>{b.text}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )
       },
@@ -629,19 +733,19 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     {
       key: 'topDrivers',
       label: 'Drop Drivers (Cities & SKUs)',
-      accessor: r => (isTwoDayGmv ? r.topDropGmvCities?.[0]?.delta : r.topDropCities?.[0]?.delta) ?? 0,
-      exportAccessor: r => (isTwoDayGmv ? r.topDropGmvCities : r.topDropCities).map(c => `${c.city}: ${Math.round(c.delta)}`).join('; '),
+      accessor: r => r[twoDaySpec.citiesKey]?.[0]?.delta ?? 0,
+      exportAccessor: r => (r[twoDaySpec.citiesKey] || []).map(c => `${c.city}: ${Math.round(c.delta)}`).join('; '),
       render: r => {
-        const cities = isTwoDayGmv ? r.topDropGmvCities : r.topDropCities
-        const skus = isTwoDayGmv ? r.topDropGmvSkus : r.topDropSkus
+        const cities = r[twoDaySpec.citiesKey] || []
+        const skus = r[twoDaySpec.skusKey] || []
         return (
           <div style={{ maxWidth: 260, fontSize: 11, lineHeight: 1.4 }}>
-            {cities?.length > 0 && (
+            {cities.length > 0 && (
               <div style={{ color: '#fca5a5' }}>
                 <strong>Cities:</strong> {cities.map(c => `${c.city} (${currency(c.delta)})`).join(', ')}
               </div>
             )}
-            {skus?.length > 0 ? (
+            {skus.length > 0 ? (
               <div style={{ color: '#cbd5e1', marginTop: 2 }}>
                 <strong>SKUs:</strong> {skus.map(s => `${s.productName} (${number(s.unitsDelta)}u)`).join(', ')}
               </div>
@@ -657,7 +761,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       label: 'Suggestion for Recovery',
       accessor: r => r.recoverySuggestion,
       render: r => (
-        <div style={{ maxWidth: 340, fontSize: 11, lineHeight: 1.45, color: (isTwoDayGmv ? r.gmvDelta : r.netDelta) < 0 ? '#4ade80' : '#94a3b8' }}>
+        <div style={{ maxWidth: 340, fontSize: 11, lineHeight: 1.45, color: (r[twoDaySpec.deltaKey] ?? 0) < 0 ? '#4ade80' : '#94a3b8' }}>
           → {r.recoverySuggestion}
         </div>
       ),
@@ -677,41 +781,54 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       ),
     },
     {
-      key: isTwoDayGmv ? 'prevGmv' : 'prevNet',
-      label: `Prev ${isTwoDayGmv ? 'GMV' : 'Net'} (${lastTwoDays?.prevDate || ''})`,
+      key: twoDaySpec.prevKey,
+      label: `Prev ${twoDaySpec.shortLabel} (${lastTwoDays?.prevDate || ''})`,
       align: 'right',
-      accessor: r => (isTwoDayGmv ? r.prevGmv : r.prevNet),
-      exportAccessor: r => Math.round(isTwoDayGmv ? r.prevGmv : r.prevNet),
+      accessor: r => r[twoDaySpec.prevKey] ?? -1,
+      exportAccessor: r => (r[twoDaySpec.prevKey] != null ? Math.round(r[twoDaySpec.prevKey]) : ''),
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {currency(isTwoDayGmv ? r.prevGmv : r.prevNet)} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.prevUnits)}u)</span>
+          {r[twoDaySpec.prevKey] != null ? currency(r[twoDaySpec.prevKey]) : 'N/A'} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.prevUnits)}u)</span>
         </div>
       ),
     },
     {
-      key: isTwoDayGmv ? 'curGmv' : 'curNet',
-      label: `Latest ${isTwoDayGmv ? 'GMV' : 'Net'} (${lastTwoDays?.latestDate || ''})`,
+      key: twoDaySpec.curKey,
+      label: `Latest ${twoDaySpec.shortLabel} (${lastTwoDays?.latestDate || ''})`,
       align: 'right',
-      accessor: r => (isTwoDayGmv ? r.curGmv : r.curNet),
-      exportAccessor: r => Math.round(isTwoDayGmv ? r.curGmv : r.curNet),
+      accessor: r => r[twoDaySpec.curKey] ?? -1,
+      exportAccessor: r => (r[twoDaySpec.curKey] != null ? Math.round(r[twoDaySpec.curKey]) : ''),
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', color: '#38bdf8' }}>
-          {currency(isTwoDayGmv ? r.curGmv : r.curNet)} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.curUnits)}u)</span>
+          {r[twoDaySpec.curKey] != null ? currency(r[twoDaySpec.curKey]) : 'N/A'} <span style={{ fontSize: 10, color: '#94a3b8' }}>({number(r.curUnits)}u)</span>
         </div>
       ),
     },
     {
-      key: isTwoDayGmv ? 'gmvDelta' : 'netDelta',
-      label: `${isTwoDayGmv ? 'GMV' : 'Net'} Drop % & Gap`,
+      key: twoDaySpec.deltaKey,
+      label: `${twoDaySpec.shortLabel} Drop % & Gap`,
       align: 'right',
-      accessor: r => (isTwoDayGmv ? r.gmvDelta : r.netDelta),
-      exportAccessor: r => Math.round(isTwoDayGmv ? r.gmvDelta : r.netDelta),
+      accessor: r => r[twoDaySpec.deltaKey] ?? 0,
+      exportAccessor: r => (r[twoDaySpec.deltaKey] != null ? Math.round(r[twoDaySpec.deltaKey]) : ''),
       render: r => {
-        const pct = isTwoDayGmv ? r.gmvChangePct : r.netChangePct
-        const delta = isTwoDayGmv ? r.gmvDelta : r.netDelta
+        const pct = r[twoDaySpec.pctKey]
+        const delta = r[twoDaySpec.deltaKey]
+        const secondary = buildSecondaryChangeBadges(r)
         return (
-          <div style={{ fontVariantNumeric: 'tabular-nums', color: '#f87171', fontWeight: 700 }}>
-            {pct != null ? `${pct.toFixed(1)}%` : '—'} ({currency(delta)})
+          <div style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ color: delta != null && delta < 0 ? '#f87171' : '#4ade80', fontWeight: 700 }}>
+              {pct != null ? `${pct.toFixed(1)}%` : '—'} ({delta != null ? currency(delta) : 'N/A'})
+            </div>
+            {secondary.length > 0 && (
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                {secondary.map((b, idx) => (
+                  <span key={b.label}>
+                    {idx > 0 ? ' · ' : ''}
+                    {b.label}: <span style={{ color: b.color }}>{b.text}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )
       },
@@ -1538,11 +1655,11 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
             <div className="orders-title">
-              Last 2 Days Sales Comparison, Drop % &amp; Recovery Plan ({isTwoDayGmv ? 'GMV' : 'Net Revenue'})
+              Last 2 Days Sales Comparison, Drop % &amp; Recovery Plan ({twoDaySpec.title})
               {lastTwoDays?.hasTwoDays ? ` · ${lastTwoDays.latestDate} vs ${lastTwoDays.prevDate}` : ''}
             </div>
             <div className="chart-period">
-              Compares the latest day achieved against the immediately preceding sales day — switch between Net Revenue &amp; GMV views
+              Compares the latest day achieved against the immediately preceding sales day — switch across Net Revenue, GMV, Production Cost &amp; GEM Cost
             </div>
           </div>
           <ToggleGroup
@@ -1551,6 +1668,8 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
             options={[
               { value: 'net', label: 'Net Revenue View' },
               { value: 'gmv', label: 'GMV View' },
+              { value: 'prod', label: 'Production Cost View' },
+              { value: 'gem', label: 'GEM Cost View' },
             ]}
           />
         </div>
@@ -1561,43 +1680,56 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           </div>
         ) : (() => {
           const s = lastTwoDays.summary
-          const prevVal = isTwoDayGmv ? s.prevGmv : s.prevNet
-          const curVal = isTwoDayGmv ? s.curGmv : s.curNet
-          const achPct = isTwoDayGmv ? s.gmvAchievedPct : s.achievedPct
-          const chgPct = isTwoDayGmv ? s.gmvChangePct : s.netChangePct
-          const valDelta = isTwoDayGmv ? s.gmvDelta : s.netDelta
-          const gapVal = isTwoDayGmv ? s.recoveryGapGmv : s.recoveryGapNet
+          const prevVal = s[twoDaySpec.prevKey]
+          const curVal = s[twoDaySpec.curKey]
+          const achPct = s[twoDaySpec.achKey]
+          const chgPct = s[twoDaySpec.pctKey]
+          const valDelta = s[twoDaySpec.deltaKey]
+          const gapVal = s[twoDaySpec.gapKey]
+          const secondarySummary = buildSecondaryChangeBadges(s)
+          const sortedDroppingSkus = [...(lastTwoDays.topDroppingSkus || [])].sort(
+            (a, b) => (a[twoDaySpec.deltaKey] ?? 0) - (b[twoDaySpec.deltaKey] ?? 0),
+          )
           return (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
                 <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Day {isTwoDayGmv ? 'GMV' : 'Net'} ({lastTwoDays.prevDate})</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{currency(prevVal)}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Day {twoDaySpec.shortLabel} ({lastTwoDays.prevDate})</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{prevVal != null ? currency(prevVal) : 'N/A'}</div>
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                    {isTwoDayGmv ? `Net ${currency(s.prevNet)}` : `GMV ${currency(s.prevGmv)}`} · {number(s.prevUnits)} units
+                    {twoDayMetric !== 'gmv' ? `GMV ${currency(s.prevGmv)}` : `Net ${currency(s.prevNet)}`} · {number(s.prevUnits)} units
                   </div>
                 </div>
                 <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
                   <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Latest Day Achieved ({lastTwoDays.latestDate})</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{currency(curVal)}</div>
-                  <div style={{ fontSize: 11, color: achPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
-                    {achPct.toFixed(1)}% of prev day · {number(s.curUnits)} units
+                  <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{curVal != null ? currency(curVal) : 'N/A'}</div>
+                  <div style={{ fontSize: 11, color: achPct != null && achPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
+                    {achPct != null ? `${achPct.toFixed(1)}% of prev day` : 'Cost N/A'} · {number(s.curUnits)} units
                   </div>
                 </div>
                 <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Day-over-Day {isTwoDayGmv ? 'GMV' : 'Net'} Drop / Growth</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: valDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
-                    {chgPct >= 0 ? '▲ +' : '▼ '}
-                    {chgPct.toFixed(1)}%
+                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Day-over-Day {twoDaySpec.shortLabel} Drop / Growth</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: valDelta == null ? '#94a3b8' : valDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
+                    {chgPct != null ? `${chgPct >= 0 ? '▲ +' : '▼ '}${chgPct.toFixed(1)}%` : 'N/A'}
                   </div>
                   <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                    {valDelta >= 0 ? '+' : ''}{currency(valDelta)} · {s.unitsDelta >= 0 ? '+' : ''}{number(s.unitsDelta)} units
+                    {valDelta != null ? `${valDelta >= 0 ? '+' : ''}${currency(valDelta)}` : '—'} · {s.unitsDelta >= 0 ? '+' : ''}{number(s.unitsDelta)} units
                   </div>
+                  {secondarySummary.length > 0 && (
+                    <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
+                      {secondarySummary.map((b, idx) => (
+                        <span key={b.label}>
+                          {idx > 0 ? ' · ' : ''}
+                          {b.label}: <strong style={{ color: b.color }}>{b.text}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Daily {isTwoDayGmv ? 'GMV' : 'Net'} Recovery Target</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: gapVal > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
-                    {gapVal > 0 ? `+${currency(gapVal)}` : 'On Track'}
+                  <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Daily {twoDaySpec.shortLabel} Recovery Target</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: gapVal != null && gapVal > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
+                    {gapVal == null ? 'N/A' : gapVal > 0 ? `+${currency(gapVal)}` : 'On Track'}
                   </div>
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
                     {s.recoveryGapUnits > 0
@@ -1615,15 +1747,15 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                 emptyMessage="No channel data for the last 2 days."
               />
 
-              {lastTwoDays.topDroppingSkus?.length > 0 && (
+              {sortedDroppingSkus.length > 0 && (
                 <details style={{ marginTop: 14, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
                   <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#fca5a5' }}>
-                    📉 Top {lastTwoDays.topDroppingSkus.length} Dropping SKUs ({lastTwoDays.prevDate} → {lastTwoDays.latestDate}) &amp; SKU Recovery Actions
+                    📉 Top {sortedDroppingSkus.length} Dropping SKUs ({lastTwoDays.prevDate} → {lastTwoDays.latestDate}) &amp; SKU Recovery Actions
                   </summary>
                   <div style={{ marginTop: 12 }}>
                     <DataTable
                       columns={droppingSku2dColumns}
-                      rows={[...lastTwoDays.topDroppingSkus].sort((a, b) => (isTwoDayGmv ? a.gmvDelta - b.gmvDelta : a.netDelta - b.netDelta))}
+                      rows={sortedDroppingSkus}
                       pageSize={10}
                       filename={`qcommerce_last_2_days_dropping_skus_${twoDayMetric}.csv`}
                       emptyMessage="No dropping SKUs between the last 2 days."
