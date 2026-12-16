@@ -1,21 +1,24 @@
+import { useState } from 'react'
 import { DataTable } from '../DataTable'
 import { cardStyle, formatINR, formatNum, roasTone } from './adsUiUtils'
 
 export function AdsOverviewTables({
   platformRcaRows = [],
-  twoPeriods = { daily: null },
+  twoPeriods = { daily: null, weekly: null },
   novVsMtdSummary = null,
   novMtdScope = 'mtd',
   onChangeNovMtdScope,
   selectedPlatform = 'All',
   cfg,
 }) {
-  const dailyPair = twoPeriods?.daily || null
-  const dailySegments = dailyPair?.segments || []
-  const dailyCampaigns = dailyPair?.droppingCampaigns || []
+  const [cmpMode, setCmpMode] = useState('daily')
+  const isWeeklyCmp = cmpMode === 'weekly'
+  const activePair = isWeeklyCmp ? (twoPeriods?.weekly || null) : (twoPeriods?.daily || null)
+  const activeSegments = activePair?.segments || []
+  const activeCampaigns = activePair?.droppingCampaigns || []
 
-  const hasInstamartDaily = dailySegments.some(s => /instamart/i.test(s.channelLabel))
-  const hasAmazonDaily = dailySegments.some(s => /amazon/i.test(s.channelLabel))
+  const hasInstamartDaily = activeSegments.some(s => /instamart/i.test(s.channelLabel))
+  const hasAmazonDaily = activeSegments.some(s => /amazon/i.test(s.channelLabel))
   const missingDailyChannels = []
   if ((selectedPlatform === 'All' || /instamart/i.test(selectedPlatform)) && !hasInstamartDaily) {
     missingDailyChannels.push('Swiggy Instamart (Ads - Instamart)')
@@ -129,6 +132,13 @@ export function AdsOverviewTables({
     },
   ]
 
+  const prevPeriodTag = isWeeklyCmp
+    ? (activePair?.prevLabel ? `${activePair.prevLabel} (${activePair.prevDays}d)` : 'Prev Week')
+    : (activePair?.prevKey || 'Day -1')
+  const curPeriodTag = isWeeklyCmp
+    ? (activePair?.curLabel ? `${activePair.curLabel} (${activePair.curDays}d)` : 'Latest Week')
+    : (activePair?.curKey || 'Latest')
+
   const twoDayColumns = [
     {
       key: 'channelLabel',
@@ -143,7 +153,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'prevRev',
-      label: `Prev Day (${dailyPair?.prevKey || 'Day -1'})`,
+      label: `${isWeeklyCmp ? 'Prev Week' : 'Prev Day'} (${prevPeriodTag})`,
       align: 'right',
       accessor: r => r.prevRev,
       exportAccessor: r => Math.round(r.prevRev),
@@ -154,12 +164,17 @@ export function AdsOverviewTables({
             Spend {formatINR(r.prevSpend)} · {r.prevRoas != null ? `${r.prevRoas.toFixed(2)}x` : 'N/A'}
             {r.prevUnits > 0 ? ` · ${formatNum(r.prevUnits)}u` : r.prevClicks != null ? ` · ${formatNum(r.prevClicks)} clk` : ''}
           </div>
+          {isWeeklyCmp && r.prevDailyAvgRev != null && (
+            <div style={{ fontSize: 10, color: '#64748b' }}>
+              {formatINR(r.prevDailyAvgRev)}/d rev · {formatINR(r.prevDailyAvgSpend)}/d spend
+            </div>
+          )}
         </div>
       ),
     },
     {
       key: 'curRev',
-      label: `Latest Day (${dailyPair?.curKey || 'Latest'})`,
+      label: `${isWeeklyCmp ? 'Latest Week' : 'Latest Day'} (${curPeriodTag})`,
       align: 'right',
       accessor: r => r.curRev,
       exportAccessor: r => Math.round(r.curRev),
@@ -169,6 +184,12 @@ export function AdsOverviewTables({
           <div style={{ fontSize: 10, color: r.achievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600 }}>
             {r.achievedRevPct.toFixed(1)}% achieved · Spend {formatINR(r.curSpend)} · {r.curRoas != null ? `${r.curRoas.toFixed(2)}x` : 'N/A'}
           </div>
+          {isWeeklyCmp && r.curDailyAvgRev != null && (
+            <div style={{ fontSize: 10, color: (r.paceRevChangePct ?? 0) >= 0 ? '#4ade80' : '#fca5a5' }}>
+              {formatINR(r.curDailyAvgRev)}/d rev
+              {r.paceRevChangePct != null ? ` (${r.paceRevChangePct >= 0 ? '+' : ''}${r.paceRevChangePct.toFixed(1)}% pace/d)` : ''}
+            </div>
+          )}
         </div>
       ),
     },
@@ -231,7 +252,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'prevRev',
-      label: `Prev (${dailyPair?.prevKey || ''})`,
+      label: `Prev (${prevPeriodTag})`,
       align: 'right',
       accessor: r => r.prevRev,
       exportAccessor: r => Math.round(r.prevRev),
@@ -239,7 +260,7 @@ export function AdsOverviewTables({
     },
     {
       key: 'curRev',
-      label: `Latest (${dailyPair?.curKey || ''})`,
+      label: `Latest (${curPeriodTag})`,
       align: 'right',
       accessor: r => r.curRev,
       exportAccessor: r => Math.round(r.curRev),
@@ -550,86 +571,124 @@ export function AdsOverviewTables({
         </div>
       )}
 
-      {/* TABLE 2: LAST 2 DAYS ADS COMPARISON VIEW + RCA & FIX SUGGESTIONS */}
+      {/* TABLE 2: LAST 2 DAYS / WEEK-ON-WEEK ADS COMPARISON VIEW + RCA & FIX SUGGESTIONS */}
       <div style={cardStyle}>
-        <div style={{ marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
-            Last 2 Days Ads Performance, RCA &amp; Improvement Suggestion
-            {dailyPair ? ` (${dailyPair.curKey} vs ${dailyPair.prevKey})` : ''}
-          </h3>
-          <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-            Day-over-day comparison across active channels with daily `Date` rows, drop root cause, and exact action to fix ROAS.
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
+              {isWeeklyCmp
+                ? 'Week-on-Week (WoW) Ads Performance, RCA & Improvement Suggestion'
+                : 'Last 2 Days Ads Performance, RCA & Improvement Suggestion'}
+              {activePair ? ` (${curPeriodTag} vs ${prevPeriodTag})` : ''}
+            </h3>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
+              {isWeeklyCmp
+                ? 'Week-over-week (Mon–Sun) comparison across active channels with daily `Date` rows, daily run-rate pace, drop root cause, and ROAS action.'
+                : 'Day-over-day comparison across active channels with daily `Date` rows, drop root cause, and exact action to fix ROAS.'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 4, background: '#0f172a', padding: 3, borderRadius: 10, border: '1px solid #334155' }}>
+            {[
+              { id: 'daily', label: 'Last 2 Days (DoD)' },
+              { id: 'weekly', label: 'Week-on-Week (WoW)' },
+            ].map(opt => {
+              const active = cmpMode === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCmpMode(opt.id)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 7,
+                    border: 'none',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: active ? '#3b82f6' : 'transparent',
+                    color: active ? '#fff' : '#94a3b8',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
           </div>
         </div>
 
         {missingDailyChannels.length > 0 && (
           <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(250,204,21,0.08)', border: '1px solid rgba(250,204,21,0.28)', color: '#fde68a', fontSize: 11, lineHeight: 1.45 }}>
-            <strong>Daily Sheet Data Needed for {missingDailyChannels.join(' & ')}:</strong> Currently these sheets only contain monthly rows (<code>Month</code> / <code>Month-Year</code>). Add a <code>Date</code> column with daily rows in those sheets and click <strong>↻ Refresh Ads Sheets</strong> to show them right inside this Last 2 Days table.
+            <strong>Daily Sheet Data Needed for {missingDailyChannels.join(' & ')}:</strong> Currently these sheets only contain monthly rows (<code>Month</code> / <code>Month-Year</code>). Add a <code>Date</code> column with daily rows in those sheets and click <strong>↻ Refresh Ads Sheets</strong> to show them right inside this {isWeeklyCmp ? 'Week-on-Week' : 'Last 2 Days'} table.
           </div>
         )}
 
-        {!dailyPair ? (
+        {!activePair ? (
           <div style={{ background: '#0f172a', padding: 14, borderRadius: 8, fontSize: 12, color: '#94a3b8', border: '1px solid #334155' }}>
-            No daily `Date` rows found under the current platform filter (at least 2 distinct daily dates are required for Last 2 Days comparison).
+            {isWeeklyCmp
+              ? 'Not enough weekly `Date` rows under the current platform filter (at least 2 distinct calendar weeks are required for Week-on-Week comparison).'
+              : 'No daily `Date` rows found under the current platform filter (at least 2 distinct daily dates are required for Last 2 Days comparison).'}
           </div>
         ) : (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
               <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Prev Day ({dailyPair.prevKey})</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{formatINR(dailyPair.prevSum.adRevenue)}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>{isWeeklyCmp ? 'Prev Week' : 'Prev Day'} ({prevPeriodTag})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#f1f5f9', marginTop: 2 }}>{formatINR(activePair.prevSum.adRevenue)}</div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                  Spend {formatINR(dailyPair.prevSum.spend)} · ROAS {dailyPair.prevSum.roas != null ? `${dailyPair.prevSum.roas.toFixed(2)}x` : 'N/A'}
+                  Spend {formatINR(activePair.prevSum.spend)} · ROAS {activePair.prevSum.roas != null ? `${activePair.prevSum.roas.toFixed(2)}x` : 'N/A'}
+                  {isWeeklyCmp && activePair.prevDailyAvgRev != null ? ` · ${formatINR(activePair.prevDailyAvgRev)}/d` : ''}
                 </div>
               </div>
               <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Latest Day Achieved ({dailyPair.curKey})</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{formatINR(dailyPair.curSum.adRevenue)}</div>
-                <div style={{ fontSize: 11, color: dailyPair.sumAchievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
-                  {dailyPair.sumAchievedRevPct.toFixed(1)}% of prev · Spend {formatINR(dailyPair.curSum.spend)} · {dailyPair.curSum.roas != null ? `${dailyPair.curSum.roas.toFixed(2)}x` : 'N/A'}
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>{isWeeklyCmp ? 'Latest Week Achieved' : 'Latest Day Achieved'} ({curPeriodTag})</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{formatINR(activePair.curSum.adRevenue)}</div>
+                <div style={{ fontSize: 11, color: activePair.sumAchievedRevPct >= 100 ? '#4ade80' : '#facc15', fontWeight: 600, marginTop: 2 }}>
+                  {activePair.sumAchievedRevPct.toFixed(1)}% of prev · Spend {formatINR(activePair.curSum.spend)} · {activePair.curSum.roas != null ? `${activePair.curSum.roas.toFixed(2)}x` : 'N/A'}
+                  {isWeeklyCmp && activePair.curDailyAvgRev != null ? ` · ${formatINR(activePair.curDailyAvgRev)}/d` : ''}
                 </div>
               </div>
               <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
-                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Ad Rev &amp; ROAS Shift</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: dailyPair.sumRevDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
-                  {dailyPair.sumRevChangePct != null ? `${dailyPair.sumRevChangePct >= 0 ? '▲ +' : '▼ '}${dailyPair.sumRevChangePct.toFixed(1)}%` : '—'}
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Ad Rev &amp; ROAS {isWeeklyCmp ? 'WoW Shift' : 'Shift'}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: activePair.sumRevDelta < 0 ? '#f87171' : '#4ade80', marginTop: 2 }}>
+                  {activePair.sumRevChangePct != null ? `${activePair.sumRevChangePct >= 0 ? '▲ +' : '▼ '}${activePair.sumRevChangePct.toFixed(1)}%` : '—'}
                 </div>
                 <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                  Rev {dailyPair.sumRevDelta >= 0 ? '+' : ''}{formatINR(dailyPair.sumRevDelta)}
-                  {dailyPair.roasDelta != null ? ` · ROAS ${dailyPair.roasDelta >= 0 ? '+' : ''}${dailyPair.roasDelta.toFixed(2)}x` : ''}
+                  Rev {activePair.sumRevDelta >= 0 ? '+' : ''}{formatINR(activePair.sumRevDelta)}
+                  {activePair.roasDelta != null ? ` · ROAS ${activePair.roasDelta >= 0 ? '+' : ''}${activePair.roasDelta.toFixed(2)}x` : ''}
+                  {isWeeklyCmp && activePair.paceRevChangePct != null ? ` · ${activePair.paceRevChangePct >= 0 ? '+' : ''}${activePair.paceRevChangePct.toFixed(1)}% pace/d` : ''}
                 </div>
               </div>
               <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
                 <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>Gap to Prev / {cfg.targetRoas}x Target</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: dailyPair.recoveryGapRev > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
-                  {dailyPair.recoveryGapRev > 0 ? `+${formatINR(dailyPair.recoveryGapRev)}` : 'On Track'}
+                <div style={{ fontSize: 18, fontWeight: 800, color: activePair.recoveryGapRev > 0 ? '#fbbf24' : '#4ade80', marginTop: 2 }}>
+                  {activePair.recoveryGapRev > 0 ? `+${formatINR(activePair.recoveryGapRev)}` : 'On Track'}
                 </div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                  {dailyPair.roasTargetRevGap > 0 ? `${formatINR(dailyPair.roasTargetRevGap)} gap to ${cfg.targetRoas}x ROAS` : `Above ${cfg.targetRoas}x target`}
+                  {activePair.roasTargetRevGap > 0 ? `${formatINR(activePair.roasTargetRevGap)} gap to ${cfg.targetRoas}x ROAS` : `Above ${cfg.targetRoas}x target`}
                 </div>
               </div>
             </div>
 
             <DataTable
               columns={twoDayColumns}
-              rows={dailySegments}
+              rows={activeSegments}
               pageSize={10}
-              filename="ads_last_2_days_rca.csv"
-              emptyMessage="No 2-day Ads comparison rows available."
+              filename={isWeeklyCmp ? 'ads_week_on_week_rca.csv' : 'ads_last_2_days_rca.csv'}
+              emptyMessage={isWeeklyCmp ? 'No Week-on-Week Ads comparison rows available.' : 'No 2-day Ads comparison rows available.'}
             />
 
-            {dailyCampaigns.length > 0 && (
+            {activeCampaigns.length > 0 && (
               <details style={{ marginTop: 14, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '10px 14px' }}>
                 <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#fca5a5' }}>
-                  🔍 Top {dailyCampaigns.length} Dropping Campaigns ({dailyPair.prevKey} → {dailyPair.curKey}) — RCA &amp; Fix Suggestions
+                  🔍 Top {activeCampaigns.length} Dropping Campaigns ({prevPeriodTag} → {curPeriodTag}) — RCA &amp; Fix Suggestions
                 </summary>
                 <div style={{ marginTop: 12 }}>
                   <DataTable
                     columns={campColumns}
-                    rows={dailyCampaigns}
+                    rows={activeCampaigns}
                     pageSize={10}
-                    filename="ads_last_2_days_campaigns_rca.csv"
-                    emptyMessage="No dropping campaigns in these 2 days."
+                    filename={isWeeklyCmp ? 'ads_week_on_week_campaigns_rca.csv' : 'ads_last_2_days_campaigns_rca.csv'}
+                    emptyMessage={isWeeklyCmp ? 'No dropping campaigns in these 2 weeks.' : 'No dropping campaigns in these 2 days.'}
                   />
                 </div>
               </details>

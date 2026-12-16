@@ -401,31 +401,110 @@ export function computeComparisonKPIs(allRows = [], filters = {}) {
   }
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * Returns the Monday ISO date (YYYY-MM-DD) for the calendar week containing `iso`.
+ */
+export function getWeekStartIso(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ''
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (!Number.isFinite(dt.getTime())) return ''
+  const dow = dt.getUTCDay() || 7
+  dt.setUTCDate(dt.getUTCDate() - (dow - 1))
+  return dt.toISOString().slice(0, 10)
+}
+
+/**
+ * Formats a Monday ISO week start into a compact label (e.g. "Dec 07–13" or "Nov 30–Dec 06").
+ */
+export function formatWeekShortLabel(weekStartIso) {
+  if (!weekStartIso || !/^\d{4}-\d{2}-\d{2}/.test(weekStartIso)) return weekStartIso || '—'
+  const weekEndIso = shiftIsoDate(weekStartIso, 6)
+  const [, sm, sd] = weekStartIso.split('-').map(Number)
+  const [, em, ed] = weekEndIso.split('-').map(Number)
+  const sMon = SHORT_MONTHS[sm - 1] || ''
+  const eMon = SHORT_MONTHS[em - 1] || ''
+  const sdStr = String(sd).padStart(2, '0')
+  const edStr = String(ed).padStart(2, '0')
+  return sm === em ? `${sMon} ${sdStr}–${edStr}` : `${sMon} ${sdStr}–${eMon} ${edStr}`
+}
+
 export function buildTrendSeries(rows = [], { granularity = 'auto' } = {}) {
   const hasDaily = rows.some(r => Boolean(r.date))
   const mode = granularity === 'auto' ? (hasDaily && rows.every(r => r.granularity === 'day') ? 'day' : 'month') : granularity
   const map = new Map()
   for (const r of rows) {
-    const key = mode === 'day' ? (r.date || r.month) : (r.month || (r.date ? r.date.slice(0, 7) : ''))
+    let key = ''
+    if (mode === 'week') {
+      if (!r.date) continue
+      key = getWeekStartIso(r.date)
+    } else if (mode === 'day') {
+      key = r.date || r.month
+    } else {
+      key = r.month || (r.date ? r.date.slice(0, 7) : '')
+    }
     if (!key) continue
-    const agg = map.get(key) || createEmptyAgg()
-    addRowToAgg(agg, r)
-    map.set(key, agg)
+    let entry = map.get(key)
+    if (!entry) {
+      entry = { agg: createEmptyAgg(), dates: new Set() }
+      map.set(key, entry)
+    }
+    addRowToAgg(entry.agg, r)
+    if (r.date) entry.dates.add(r.date)
   }
-  return [...map.entries()]
+
+  const points = [...map.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([period, agg]) => {
-      const m = computeMetricsFromTotals(agg)
+    .map(([key, entry]) => {
+      const m = computeMetricsFromTotals(entry.agg)
+      const sortedDates = [...entry.dates].sort()
+      const activeDays = mode === 'week' ? sortedDates.length : (mode === 'day' ? 1 : sortedDates.length || null)
+      const spend = Math.round(m.spend * 100) / 100
+      const adRevenue = m.adRevenue != null ? Math.round(m.adRevenue * 100) / 100 : null
+      const roas = m.roas != null ? Number(m.roas.toFixed(2)) : null
+      const dailyAvgSpend = mode === 'week' && activeDays > 0 ? Math.round((spend / activeDays) * 100) / 100 : null
+      const dailyAvgAdRevenue = mode === 'week' && activeDays > 0 && adRevenue != null ? Math.round((adRevenue / activeDays) * 100) / 100 : null
       return {
-        period,
-        spend: Math.round(m.spend * 100) / 100,
-        adRevenue: m.adRevenue != null ? Math.round(m.adRevenue * 100) / 100 : null,
-        roas: m.roas != null ? Number(m.roas.toFixed(2)) : null,
+        period: mode === 'week' ? formatWeekShortLabel(key) : key,
+        periodKey: key,
+        granularity: mode,
+        weekStart: mode === 'week' ? key : null,
+        weekEnd: mode === 'week' ? shiftIsoDate(key, 6) : null,
+        minDate: sortedDates[0] || null,
+        maxDate: sortedDates[sortedDates.length - 1] || null,
+        activeDays,
+        spend,
+        adRevenue,
+        roas,
+        dailyAvgSpend,
+        dailyAvgAdRevenue,
         impressions: m.impressions,
         clicks: m.clicks,
         ordersOrUnits: m.conversionsCount,
       }
     })
+
+  return points.map((pt, idx) => {
+    const prev = idx > 0 ? points[idx - 1] : null
+    return {
+      ...pt,
+      prevPeriod: prev ? prev.period : null,
+      prevSpend: prev ? prev.spend : null,
+      prevAdRevenue: prev ? prev.adRevenue : null,
+      prevRoas: prev ? prev.roas : null,
+      spendWowPct: prev ? pctDelta(pt.spend, prev.spend) : null,
+      revWowPct: prev ? pctDelta(pt.adRevenue, prev.adRevenue) : null,
+      roasWowDelta: (prev && pt.roas != null && prev.roas != null) ? Number((pt.roas - prev.roas).toFixed(2)) : null,
+      roasWowPct: prev ? pctDelta(pt.roas, prev.roas) : null,
+      paceSpendWowPct: (prev && pt.dailyAvgSpend != null && prev.dailyAvgSpend != null) ? pctDelta(pt.dailyAvgSpend, prev.dailyAvgSpend) : null,
+      paceRevWowPct: (prev && pt.dailyAvgAdRevenue != null && prev.dailyAvgAdRevenue != null) ? pctDelta(pt.dailyAvgAdRevenue, prev.dailyAvgAdRevenue) : null,
+      imprWowPct: prev ? pctDelta(pt.impressions, prev.impressions) : null,
+      clicksWowPct: prev ? pctDelta(pt.clicks, prev.clicks) : null,
+      convWowPct: prev ? pctDelta(pt.ordersOrUnits, prev.ordersOrUnits) : null,
+    }
+  })
 }
 
 export function buildPlatformBreakdown(rows = []) {

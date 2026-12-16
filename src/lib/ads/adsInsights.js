@@ -5,6 +5,8 @@ import {
   computeMetricsFromTotals,
   filterAdsRows,
   pctDelta,
+  getWeekStartIso,
+  formatWeekShortLabel,
 } from './adsMetrics.js'
 import { classifySalesChannel } from '../v2/salesAnalytics.js'
 
@@ -775,10 +777,18 @@ export function buildPlatformOverviewWithRca(platforms = [], campaigns = [], key
   })
 }
 
-function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = '', curKey = '', cfg = {}) {
+function buildPeriodPairComparison(rows = [], periodSpec = 'date', prevKey = '', curKey = '', cfg = {}) {
   if (!prevKey || !curKey) return null
-  const prevRows = rows.filter(r => r[periodField] === prevKey)
-  const curRows = rows.filter(r => r[periodField] === curKey)
+  const opts = typeof periodSpec === 'string'
+    ? {
+        getKey: r => r[periodSpec],
+        splitByAdType: periodSpec === 'date',
+        periodGranularity: periodSpec === 'date' ? 'Daily' : 'Monthly',
+      }
+    : periodSpec
+  const { getKey, splitByAdType, periodGranularity } = opts
+  const prevRows = rows.filter(r => getKey(r) === prevKey)
+  const curRows = rows.filter(r => getKey(r) === curKey)
 
   const prevTotAgg = createEmptyAgg()
   const curTotAgg = createEmptyAgg()
@@ -794,7 +804,7 @@ function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = ''
   const feedRows = (list, side) => {
     for (const r of list) {
       const ch = r.channel_label || `${r.platform} ${r.account_type}`.trim()
-      const rowKey = periodField === 'date' ? `${ch}|${r.ad_type_detail || 'ALL'}` : ch
+      const rowKey = splitByAdType ? `${ch}|${r.ad_type_detail || 'ALL'}` : ch
       let entry = pairMap.get(rowKey)
       if (!entry) {
         entry = {
@@ -802,7 +812,7 @@ function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = ''
           channelLabel: ch,
           platform: r.platform,
           accountType: r.account_type,
-          adType: periodField === 'date' ? (r.ad_type_detail || 'ALL') : 'ALL FORMATS',
+          adType: splitByAdType ? (r.ad_type_detail || 'ALL') : 'ALL FORMATS',
           prevAgg: createEmptyAgg(),
           curAgg: createEmptyAgg(),
         }
@@ -895,7 +905,7 @@ function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = ''
     const revChangePct = pctDelta(cm.adRevenue ?? 0, pm.adRevenue ?? 0)
     const achievedRevPct = (pm.adRevenue ?? 0) > 0 ? ((cm.adRevenue ?? 0) / pm.adRevenue) * 100 : ((cm.adRevenue ?? 0) > 0 ? 100 : 0)
 
-    const segCamps = campPairs.filter(cp => cp.channelLabel === e.channelLabel && (periodField !== 'date' || cp.adType === e.adType))
+    const segCamps = campPairs.filter(cp => cp.channelLabel === e.channelLabel && (!splitByAdType || cp.adType === e.adType))
     const worstCamp = [...segCamps].filter(c => c.revDelta < 0).sort((a, b) => a.revDelta - b.revDelta)[0]
     const bestCamp = [...segCamps].filter(c => (c.curRoas ?? 0) >= cfg.targetRoas).sort((a, b) => b.curRev - a.curRev)[0]
 
@@ -932,7 +942,7 @@ function buildPeriodPairComparison(rows = [], periodField = 'date', prevKey = ''
       channelLabel: e.channelLabel,
       platform: e.platform,
       adType: e.adType,
-      periodGranularity: periodField === 'date' ? 'Daily' : 'Monthly',
+      periodGranularity,
       prevPeriodLabel: prevKey,
       curPeriodLabel: curKey,
       prevSpend: pm.spend,
@@ -999,6 +1009,61 @@ export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, con
     ? buildPeriodPairComparison(dailyRows, 'date', dailyDates[dailyDates.length - 2], dailyDates[dailyDates.length - 1], cfg)
     : null
 
+  const weekStarts = [...new Set(dailyRows.map(r => getWeekStartIso(r.date)).filter(Boolean))].sort()
+  const weeklyRaw = weekStarts.length >= 2
+    ? buildPeriodPairComparison(
+        dailyRows,
+        { getKey: r => getWeekStartIso(r.date), splitByAdType: true, periodGranularity: 'Weekly' },
+        weekStarts[weekStarts.length - 2],
+        weekStarts[weekStarts.length - 1],
+        cfg,
+      )
+    : null
+
+  let weekly = null
+  if (weeklyRaw) {
+    const prevWeekDates = new Set(dailyRows.filter(r => getWeekStartIso(r.date) === weeklyRaw.prevKey).map(r => r.date))
+    const curWeekDates = new Set(dailyRows.filter(r => getWeekStartIso(r.date) === weeklyRaw.curKey).map(r => r.date))
+    const prevDays = Math.max(1, prevWeekDates.size)
+    const curDays = Math.max(1, curWeekDates.size)
+    const prevLabel = formatWeekShortLabel(weeklyRaw.prevKey)
+    const curLabel = formatWeekShortLabel(weeklyRaw.curKey)
+    const prevDailyAvgRev = (weeklyRaw.prevSum.adRevenue ?? 0) / prevDays
+    const curDailyAvgRev = (weeklyRaw.curSum.adRevenue ?? 0) / curDays
+    const prevDailyAvgSpend = weeklyRaw.prevSum.spend / prevDays
+    const curDailyAvgSpend = weeklyRaw.curSum.spend / curDays
+    weekly = {
+      ...weeklyRaw,
+      prevLabel,
+      curLabel,
+      prevDays,
+      curDays,
+      prevDailyAvgRev,
+      curDailyAvgRev,
+      prevDailyAvgSpend,
+      curDailyAvgSpend,
+      paceRevChangePct: pctDelta(curDailyAvgRev, prevDailyAvgRev),
+      paceSpendChangePct: pctDelta(curDailyAvgSpend, prevDailyAvgSpend),
+      segments: weeklyRaw.segments.map(s => {
+        const sPrevAvgRev = s.prevRev / prevDays
+        const sCurAvgRev = s.curRev / curDays
+        const sPrevAvgSpend = s.prevSpend / prevDays
+        const sCurAvgSpend = s.curSpend / curDays
+        return {
+          ...s,
+          prevPeriodLabel: prevLabel,
+          curPeriodLabel: curLabel,
+          prevDailyAvgRev: sPrevAvgRev,
+          curDailyAvgRev: sCurAvgRev,
+          prevDailyAvgSpend: sPrevAvgSpend,
+          curDailyAvgSpend: sCurAvgSpend,
+          paceRevChangePct: pctDelta(sCurAvgRev, sPrevAvgRev),
+          paceSpendChangePct: pctDelta(sCurAvgSpend, sPrevAvgSpend),
+        }
+      }),
+    }
+  }
+
   const monthlyRows = baseRows.filter(r => (r.granularity === 'month' || !r.date) && r.month && (!upperMonth || r.month <= upperMonth))
   const months = [...new Set(monthlyRows.map(r => r.month))].sort()
   const monthlyRaw = months.length >= 2
@@ -1038,7 +1103,7 @@ export function buildLastTwoPeriodsAdsComparison(rawRows = [], filters = {}, con
     ...(monthly?.droppingCampaigns || []).map(c => ({ ...c, periodGranularity: 'Monthly', prevPeriodLabel: monthly.prevKey, curPeriodLabel: monthly.curKey })),
   ].sort((a, b) => a.revDelta - b.revDelta)
 
-  return { daily, monthly, combinedSegments, combinedDroppingCampaigns }
+  return { daily, weekly, monthly, combinedSegments, combinedDroppingCampaigns }
 }
 
 const NOV_MTD_CHANNEL_SPECS = [

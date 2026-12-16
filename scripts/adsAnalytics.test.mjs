@@ -5,6 +5,9 @@ import {
   resolveAdsConfig,
   filterAdsRows,
   computeComparisonKPIs,
+  buildTrendSeries,
+  getWeekStartIso,
+  formatWeekShortLabel,
   buildPlatformBreakdown,
   buildCampaignBreakdown,
   buildKeywordBreakdown,
@@ -599,4 +602,59 @@ test('buildNovVsMtdOrganicWeekdaySummary compares Nov vs Current MTD spend, Orga
   assert.equal(bv.wkAds.wkndGmvRoas, 15)
   assert.equal(bv.wkAds.wkdyRoas, 2.5)
   assert.equal(bv.wkAds.wkndRoas, 5)
+})
+
+test('buildTrendSeries weekly granularity and buildLastTwoPeriodsAdsComparison weekly compute Week-on-Week (WoW) metrics and daily pace', () => {
+  assert.equal(getWeekStartIso('2026-12-06'), '2026-11-30') // Sunday -> prior Monday
+  assert.equal(getWeekStartIso('2026-12-07'), '2026-12-07') // Monday -> itself
+  assert.equal(formatWeekShortLabel('2026-11-30'), 'Nov 30–Dec 06')
+  assert.equal(formatWeekShortLabel('2026-12-07'), 'Dec 07–13')
+
+  const rows = [
+    // Monthly-only row should be excluded from weekly buckets
+    { platform: 'Swiggy Instamart', account_type: 'Seller', channel_label: 'Swiggy Instamart', granularity: 'month', month: '2026-12', date: null, spend: 50000, ad_revenue: 250000 },
+    // Week 1 (Nov 30 - Dec 06): 2 active days, spend 2000, rev 8000 (4.0x), 10 units
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', ad_type_detail: 'PRODUCT_LISTING', campaign_id: 'C1', campaign_name: 'GN 1L', granularity: 'day', date: '2026-12-01', month: '2026-12', impressions: 4000, units: 5, spend: 1000, ad_revenue: 4000 },
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', ad_type_detail: 'PRODUCT_LISTING', campaign_id: 'C1', campaign_name: 'GN 1L', granularity: 'day', date: '2026-12-05', month: '2026-12', impressions: 4000, units: 5, spend: 1000, ad_revenue: 4000 },
+    // Week 2 (Dec 07 - Dec 13): 2 active days, spend 3000 (+50% WoW), rev 15000 (+87.5% WoW), 20 units (+100% WoW), ROAS 5.0x (+1.0x WoW)
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', ad_type_detail: 'PRODUCT_LISTING', campaign_id: 'C1', campaign_name: 'GN 1L', granularity: 'day', date: '2026-12-08', month: '2026-12', impressions: 5000, units: 10, spend: 1500, ad_revenue: 7500 },
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', ad_type_detail: 'PRODUCT_LISTING', campaign_id: 'C1', campaign_name: 'GN 1L', granularity: 'day', date: '2026-12-12', month: '2026-12', impressions: 5000, units: 10, spend: 1500, ad_revenue: 7500 },
+    // Week 3 (Dec 14 - Dec 20, partial 1 day): spend 1000 (-66.7% total WoW), rev 6000 (-60% total WoW, but daily avg 6000 vs 7500 = -20% pace/d), ROAS 6.0x (+1.0x WoW)
+    { platform: 'Blinkit', account_type: 'Vendor', channel_label: 'Blinkit Vendor', ad_type_detail: 'PRODUCT_LISTING', campaign_id: 'C1', campaign_name: 'GN 1L', granularity: 'day', date: '2026-12-14', month: '2026-12', impressions: 3000, units: 8, spend: 1000, ad_revenue: 6000 },
+  ]
+
+  const weeklyTrend = buildTrendSeries(rows, { granularity: 'week' })
+  assert.equal(weeklyTrend.length, 3)
+  assert.equal(weeklyTrend[0].period, 'Nov 30–Dec 06')
+  assert.equal(weeklyTrend[0].spendWowPct, null)
+
+  assert.equal(weeklyTrend[1].period, 'Dec 07–13')
+  assert.equal(weeklyTrend[1].spend, 3000)
+  assert.equal(weeklyTrend[1].adRevenue, 15000)
+  assert.equal(weeklyTrend[1].roas, 5)
+  assert.equal(weeklyTrend[1].spendWowPct, 50)
+  assert.equal(weeklyTrend[1].revWowPct, 87.5)
+  assert.equal(weeklyTrend[1].roasWowDelta, 1)
+  assert.equal(weeklyTrend[1].convWowPct, 100)
+
+  assert.equal(weeklyTrend[2].period, 'Dec 14–20')
+  assert.equal(weeklyTrend[2].activeDays, 1)
+  assert.equal(weeklyTrend[2].dailyAvgAdRevenue, 6000)
+  assert.equal(weeklyTrend[2].revWowPct, -60)
+  assert.equal(weeklyTrend[2].paceRevWowPct, -20)
+  assert.equal(weeklyTrend[2].roasWowDelta, 1)
+
+  const cmp = buildLastTwoPeriodsAdsComparison(rows, { accountType: 'All' }, resolveAdsConfig())
+  assert.ok(cmp.weekly)
+  assert.equal(cmp.weekly.prevKey, '2026-12-07')
+  assert.equal(cmp.weekly.curKey, '2026-12-14')
+  assert.equal(cmp.weekly.prevLabel, 'Dec 07–13')
+  assert.equal(cmp.weekly.curLabel, 'Dec 14–20')
+  assert.equal(cmp.weekly.prevDays, 2)
+  assert.equal(cmp.weekly.curDays, 1)
+  assert.equal(cmp.weekly.sumRevChangePct, -60)
+  assert.equal(cmp.weekly.paceRevChangePct, -20)
+  assert.equal(cmp.weekly.segments.length, 1)
+  assert.equal(cmp.weekly.segments[0].periodGranularity, 'Weekly')
+  assert.equal(cmp.weekly.segments[0].paceRevChangePct, -20)
 })

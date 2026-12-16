@@ -64,6 +64,67 @@ const SUB_VIEWS = [
   { id: 'consultant', label: '9. Consultant' },
 ]
 
+const TREND_GRANULARITIES = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'day', label: 'Daily' },
+  { id: 'week', label: 'Weekly' },
+  { id: 'month', label: 'Monthly' },
+]
+
+function formatWowBadge(pct, { invertGood = false, suffix = 'WoW' } = {}) {
+  if (pct == null || !Number.isFinite(pct)) return null
+  const sign = pct > 0 ? '+' : ''
+  const good = invertGood ? pct <= 0 : pct >= 0
+  return {
+    text: `${pct >= 0 ? '▲' : '▼'} ${sign}${pct.toFixed(1)}%${suffix ? ` ${suffix}` : ''}`,
+    color: good ? '#4ade80' : '#f87171',
+  }
+}
+
+function AdsTrendTooltip({ active, payload, label, isWeekly }) {
+  if (!active || !payload || payload.length === 0) return null
+  const pt = payload[0]?.payload || {}
+  const spendWow = formatWowBadge(pt.spendWowPct, { invertGood: true, suffix: isWeekly ? 'WoW' : 'prev' })
+  const revWow = formatWowBadge(pt.revWowPct, { suffix: isWeekly ? 'WoW' : 'prev' })
+  const paceRevWow = isWeekly && pt.activeDays < 7
+    ? formatWowBadge(pt.paceRevWowPct, { suffix: 'pace/d' })
+    : null
+  const roasDiff = pt.roasWowDelta
+  return (
+    <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '8px 11px', fontSize: 12, color: '#f1f5f9', minWidth: 210 }}>
+      <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+        {label}
+        {pt.weekStart && (
+          <span style={{ fontWeight: 500, fontSize: 10, color: '#94a3b8', marginLeft: 6 }}>
+            ({pt.minDate || pt.weekStart} → {pt.maxDate || pt.weekEnd} · {pt.activeDays}d)
+          </span>
+        )}
+      </div>
+      {pt.adRevenue != null && (
+        <div style={{ color: '#4ade80', marginTop: 2 }}>
+          Ad Revenue (₹): <strong>{formatINR(pt.adRevenue)}</strong>
+          {revWow && <span style={{ color: revWow.color, fontSize: 10, marginLeft: 6 }}>({revWow.text})</span>}
+          {paceRevWow && <div style={{ color: paceRevWow.color, fontSize: 10 }}>Daily avg: {formatINR(pt.dailyAvgAdRevenue)}/d ({paceRevWow.text})</div>}
+        </div>
+      )}
+      {pt.roas != null && (
+        <div style={{ color: '#facc15', marginTop: 2 }}>
+          ROAS: <strong>{pt.roas.toFixed(2)}x</strong>
+          {roasDiff != null && (
+            <span style={{ color: roasDiff >= 0 ? '#4ade80' : '#f87171', fontSize: 10, marginLeft: 6 }}>
+              ({roasDiff >= 0 ? '+' : ''}{roasDiff.toFixed(2)}x {isWeekly ? 'WoW' : 'prev'})
+            </span>
+          )}
+        </div>
+      )}
+      <div style={{ color: '#60a5fa', marginTop: 2 }}>
+        Spend (₹): <strong>{formatINR(pt.spend)}</strong>
+        {spendWow && <span style={{ color: spendWow.color, fontSize: 10, marginLeft: 6 }}>({spendWow.text})</span>}
+      </div>
+    </div>
+  )
+}
+
 export default function AdsTab({ globalPlatform = 'All' }) {
   const salesFeed = useSalesFeed()
   const salesRows = useMemo(() => salesFeed?.sourceData?.sales || [], [salesFeed])
@@ -189,6 +250,10 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const trendData = useMemo(
     () => buildTrendSeries(kpis.activeRows, { granularity: trendGranularity }),
     [kpis.activeRows, trendGranularity],
+  )
+  const monthlyOnlyChannelsInScope = useMemo(
+    () => [...new Set(kpis.activeRows.filter(r => !r.date).map(r => r.channel_label || r.platform).filter(Boolean))],
+    [kpis.activeRows],
   )
 
   const platformRcaRows = useMemo(
@@ -560,48 +625,155 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                     Spend vs Ad Revenue &amp; ROAS Trend (Target = {cfg.targetRoas}x · Break-Even = {cfg.breakEvenRoas.toFixed(1)}x)
                   </h3>
                   <div style={{ display: 'flex', gap: 4 }}>
-                    {['auto', 'day', 'month'].map(g => (
+                    {TREND_GRANULARITIES.map(g => (
                       <button
-                        key={g}
+                        key={g.id}
                         type="button"
-                        onClick={() => setTrendGranularity(g)}
+                        onClick={() => setTrendGranularity(g.id)}
                         style={{
                           ...controlStyle,
                           padding: '4px 10px',
                           fontSize: 11,
                           cursor: 'pointer',
-                          borderColor: trendGranularity === g ? '#38bdf8' : '#334155',
-                          color: trendGranularity === g ? '#38bdf8' : '#94a3b8',
+                          borderColor: trendGranularity === g.id ? '#38bdf8' : '#334155',
+                          color: trendGranularity === g.id ? '#38bdf8' : '#94a3b8',
                         }}
                       >
-                        {g === 'auto' ? 'Auto' : g === 'day' ? 'Daily' : 'Monthly'}
+                        {g.label}
                       </button>
                     ))}
                   </div>
                 </div>
-                {trendData.length === 0 ? (
-                  <ChartEmpty icon="📈" message="No trend points for selected filter" />
-                ) : (
-                  <div style={{ height: 300 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 10 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                        <XAxis dataKey="period" stroke="#94a3b8" fontSize={11} />
-                        <YAxis yAxisId="left" stroke="#94a3b8" fontSize={11} tickFormatter={v => formatINR(v, { compact: true })} />
-                        <YAxis yAxisId="right" orientation="right" stroke="#facc15" fontSize={11} tickFormatter={v => `${v}x`} />
-                        <ReTooltip
-                          contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, fontSize: 12 }}
-                          formatter={(val, name) => (name === 'ROAS' ? [`${val}x`, name] : [formatINR(val), name])}
-                        />
-                        <Legend wrapperStyle={{ fontSize: 11 }} />
-                        <ReferenceLine yAxisId="right" y={cfg.targetRoas} stroke="#4ade80" strokeDasharray="4 4" label={{ value: `Target ${cfg.targetRoas}x`, fill: '#4ade80', fontSize: 10, position: 'right' }} />
-                        <ReferenceLine yAxisId="right" y={cfg.breakEvenRoas} stroke="#f87171" strokeDasharray="2 3" />
-                        <Bar yAxisId="left" dataKey="spend" name="Spend (₹)" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                        <Bar yAxisId="left" dataKey="adRevenue" name="Ad Revenue (₹)" fill="#10b981" radius={[4, 4, 0, 0]} />
-                        <Line yAxisId="right" type="monotone" dataKey="roas" name="ROAS" stroke="#facc15" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
-                      </ComposedChart>
-                    </ResponsiveContainer>
+                {trendGranularity === 'week' && monthlyOnlyChannelsInScope.length > 0 && (
+                  <div style={{ marginBottom: 10, padding: '6px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
+                    Weekly view buckets daily <code>Date</code> rows (Mon–Sun) with Week-on-Week (WoW) % deltas. Monthly-only channels ({monthlyOnlyChannelsInScope.join(', ')}) are included under <strong>Monthly</strong>.
                   </div>
+                )}
+                {trendData.length === 0 ? (
+                  <ChartEmpty
+                    icon="📈"
+                    message={
+                      trendGranularity === 'week'
+                        ? 'Weekly trend requires daily Date rows (switch to Monthly for Swiggy Instamart / Amazon Vendor)'
+                        : 'No trend points for selected filter'
+                    }
+                  />
+                ) : (
+                  <>
+                    <div style={{ height: 300 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <ComposedChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 10 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                          <XAxis dataKey="period" stroke="#94a3b8" fontSize={11} />
+                          <YAxis yAxisId="left" stroke="#94a3b8" fontSize={11} tickFormatter={v => formatINR(v, { compact: true })} />
+                          <YAxis yAxisId="right" orientation="right" stroke="#facc15" fontSize={11} tickFormatter={v => `${v}x`} />
+                          <ReTooltip content={<AdsTrendTooltip isWeekly={trendGranularity === 'week'} />} />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <ReferenceLine yAxisId="right" y={cfg.targetRoas} stroke="#4ade80" strokeDasharray="4 4" label={{ value: `Target ${cfg.targetRoas}x`, fill: '#4ade80', fontSize: 10, position: 'right' }} />
+                          <ReferenceLine yAxisId="right" y={cfg.breakEvenRoas} stroke="#f87171" strokeDasharray="2 3" />
+                          <Bar yAxisId="left" dataKey="spend" name="Spend (₹)" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                          <Bar yAxisId="left" dataKey="adRevenue" name="Ad Revenue (₹)" fill="#10b981" radius={[4, 4, 0, 0]} />
+                          <Line yAxisId="right" type="monotone" dataKey="roas" name="ROAS" stroke="#facc15" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
+                        </ComposedChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    {trendGranularity === 'week' && (() => {
+                      const latestWk = trendData[trendData.length - 1]
+                      const prevWk = trendData.length >= 2 ? trendData[trendData.length - 2] : null
+                      const spendWow = formatWowBadge(latestWk?.spendWowPct, { invertGood: true })
+                      const revWow = formatWowBadge(latestWk?.revWowPct)
+                      const paceRevWow = latestWk?.activeDays < 7 ? formatWowBadge(latestWk?.paceRevWowPct, { suffix: 'pace/d' }) : null
+                      const convWow = formatWowBadge(latestWk?.convWowPct)
+                      return (
+                        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #334155', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                          {prevWk && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 10 }}>
+                              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '9px 12px' }}>
+                                <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>Latest Week Spend ({latestWk.period} · {latestWk.activeDays}d)</div>
+                                <div style={{ fontSize: 16, fontWeight: 800, color: '#60a5fa', marginTop: 2 }}>{formatINR(latestWk.spend)}</div>
+                                <div style={{ fontSize: 11, marginTop: 2, color: spendWow ? spendWow.color : '#94a3b8' }}>
+                                  {spendWow ? spendWow.text : '—'} vs {prevWk.period} ({formatINR(prevWk.spend)})
+                                </div>
+                              </div>
+                              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '9px 12px' }}>
+                                <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>Latest Week Ad Revenue</div>
+                                <div style={{ fontSize: 16, fontWeight: 800, color: '#4ade80', marginTop: 2 }}>{formatINR(latestWk.adRevenue)}</div>
+                                <div style={{ fontSize: 11, marginTop: 2, color: revWow ? revWow.color : '#94a3b8' }}>
+                                  {revWow ? revWow.text : '—'} vs {prevWk.period} ({formatINR(prevWk.adRevenue)})
+                                  {paceRevWow && <span style={{ color: paceRevWow.color }}> · {paceRevWow.text}</span>}
+                                </div>
+                              </div>
+                              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '9px 12px' }}>
+                                <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>Latest Week ROAS (WoW)</div>
+                                <div style={{ fontSize: 16, fontWeight: 800, color: roasTone(latestWk.roas, cfg).color, marginTop: 2 }}>
+                                  {latestWk.roas != null ? `${latestWk.roas.toFixed(2)}x` : 'N/A'}
+                                </div>
+                                <div style={{ fontSize: 11, marginTop: 2, color: latestWk.roasWowDelta == null ? '#94a3b8' : latestWk.roasWowDelta >= 0 ? '#4ade80' : '#f87171' }}>
+                                  {latestWk.roasWowDelta != null ? `${latestWk.roasWowDelta >= 0 ? '+' : ''}${latestWk.roasWowDelta.toFixed(2)}x WoW` : '—'} vs {prevWk.roas != null ? `${prevWk.roas.toFixed(2)}x` : 'N/A'}
+                                </div>
+                              </div>
+                              <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '9px 12px' }}>
+                                <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>Orders / Units Sold (WoW)</div>
+                                <div style={{ fontSize: 16, fontWeight: 800, color: '#c084fc', marginTop: 2 }}>{formatNum(latestWk.ordersOrUnits)}</div>
+                                <div style={{ fontSize: 11, marginTop: 2, color: convWow ? convWow.color : '#94a3b8' }}>
+                                  {convWow ? convWow.text : '—'} vs {prevWk.period} ({formatNum(prevWk.ordersOrUnits)})
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="table-scroll">
+                            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                              <thead>
+                                <tr style={{ color: '#94a3b8' }}>
+                                  <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Week (Mon–Sun)</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Days</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Spend</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Spend WoW</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Ad Revenue</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Rev WoW</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Rev / Day (Pace)</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>ROAS</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>ROAS WoW</th>
+                                  <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid #334155' }}>Units / Ord</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {[...trendData].reverse().map(w => {
+                                  const sBadge = formatWowBadge(w.spendWowPct, { invertGood: true, suffix: '' })
+                                  const rBadge = formatWowBadge(w.revWowPct, { suffix: '' })
+                                  const pBadge = w.activeDays < 7 ? formatWowBadge(w.paceRevWowPct, { suffix: '/d' }) : null
+                                  return (
+                                    <tr key={w.weekStart || w.period}>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', fontWeight: 700, color: '#f1f5f9', whiteSpace: 'nowrap' }}>
+                                        {w.period}
+                                        <div style={{ fontSize: 10, fontWeight: 400, color: '#64748b' }}>{w.minDate || w.weekStart} → {w.maxDate || w.weekEnd}</div>
+                                      </td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: w.activeDays < 7 ? '#facc15' : '#94a3b8' }}>{w.activeDays}d</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: '#60a5fa', fontWeight: 600 }}>{formatINR(w.spend)}</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: sBadge ? sBadge.color : '#64748b', fontWeight: 600 }}>{sBadge ? sBadge.text : '—'}</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: '#4ade80', fontWeight: 700 }}>{formatINR(w.adRevenue)}</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: rBadge ? rBadge.color : '#64748b', fontWeight: 700 }}>{rBadge ? rBadge.text : '—'}</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: '#cbd5e1' }}>
+                                        {formatINR(w.dailyAvgAdRevenue)}/d
+                                        {pBadge && <div style={{ fontSize: 10, color: pBadge.color }}>{pBadge.text}</div>}
+                                      </td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', fontWeight: 700, color: roasTone(w.roas, cfg).color }}>{w.roas != null ? `${w.roas.toFixed(2)}x` : 'N/A'}</td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', fontWeight: 600, color: w.roasWowDelta == null ? '#64748b' : w.roasWowDelta >= 0 ? '#4ade80' : '#f87171' }}>
+                                        {w.roasWowDelta != null ? `${w.roasWowDelta >= 0 ? '+' : ''}${w.roasWowDelta.toFixed(2)}x` : '—'}
+                                      </td>
+                                      <td style={{ padding: '6px 8px', borderBottom: '1px solid #1e293b', textAlign: 'right', color: '#e2e8f0' }}>{formatNum(w.ordersOrUnits)}</td>
+                                    </tr>
+                                  )
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )
+                    })()}
+                  </>
                 )}
               </div>
 
