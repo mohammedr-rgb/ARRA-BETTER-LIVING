@@ -44,11 +44,37 @@ export function cleanAdNumber(raw) {
     return null
   }
   const neg = /^\(.*\)$/.test(s)
-  const cleaned = s.replace(/[₹,\s%]/g, '').replace(/[()]/g, '')
+  let cleaned = s.replace(/[₹\s%]/g, '').replace(/[()]/g, '')
+  if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+    cleaned = cleaned.replace(',', '.')
+  } else {
+    cleaned = cleaned.replace(/,/g, '')
+  }
   if (!cleaned || cleaned === '-' || cleaned === '.') return null
   const val = Number(cleaned)
   if (!Number.isFinite(val)) return null
   return neg && val > 0 ? -val : val
+}
+
+/**
+ * Corrects Google-Sheets-locale-scaled Instamart spend (e.g. EU decimal "5000,4442" misread as 50,004,442)
+ * using eCPC * clicks or eCPM * impressions when rawSpend is >50x higher than expected.
+ */
+export function sanitizeInstamartSpend({ rawSpend, clicks, ecpc, impressions, ecpm }) {
+  if (rawSpend == null) return { spend: null, corrected: false }
+  const expected = (ecpc > 0 && clicks > 0)
+    ? ecpc * clicks
+    : (ecpm > 0 && impressions > 0 ? ecpm * impressions : null)
+  if (expected != null && expected > 0 && rawSpend > expected * 50) {
+    for (const div of [100, 1000, 10000]) {
+      const cand = rawSpend / div
+      if (cand >= expected * 0.7 && cand <= expected * 1.3) {
+        return { spend: Math.round(cand * 100) / 100, corrected: true }
+      }
+    }
+    return { spend: Math.round(expected * 100) / 100, corrected: true }
+  }
+  return { spend: rawSpend, corrected: false }
 }
 
 function cleanAdStr(raw) {
@@ -231,6 +257,8 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
   const rows = []
   let missingDateCount = 0
   let missingSpendCount = 0
+  let scaledSpendCount = 0
+  let rollupDateCount = 0
 
   for (const obj of objs) {
     if (isTotalOrRepeatedHeader(obj, headerRow)) continue
@@ -252,8 +280,12 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     const rawDateCell = obj['Date'] ?? obj['DATE'] ?? obj['date']
     const dailyParsed = rawDateCell ? standardizeAdDate(rawDateCell, 'day') : null
     const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : rawDateCell)
-    const startIso = isInstamart ? parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE']) : null
-    const endIso = isInstamart ? parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE']) : null
+    const startIso = isInstamart
+      ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_START_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE']))
+      : null
+    const endIso = isInstamart
+      ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_END_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE']))
+      : null
     let parsedDt = (dailyParsed && dailyParsed.date)
       ? dailyParsed
       : standardizeAdDate(rawPeriod, tabCfg.granularity)
@@ -297,16 +329,42 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     let pacingType = ''
     let sheetCtr = null
     let tosImpShare = null
+    let brandName = ''
+    let cityCount = null
+    let keywordCount = null
+    let productCount = null
+    let a2cRate = null
+    let ecpm = null
+    let ecpc = null
 
     if (isInstamart) {
       campaignId = cleanAdStr(obj['CAMPAIGN_ID'])
       campaignName = cleanAdStr(obj['CAMPAIGN_NAME'])
       campaignStatus = cleanAdStr(obj['CAMPAIGN_STATUS'])
       adGroup = cleanAdStr(obj['GOAL']) || null
+      brandName = cleanAdStr(obj['BRAND_NAME'])
+      cityCount = cleanAdNumber(obj['CITY_COUNT'])
+      keywordCount = cleanAdNumber(obj['KEYWORD_COUNT'])
+      productCount = cleanAdNumber(obj['PRODUCT_COUNT'])
+      ecpm = cleanAdNumber(obj['eCPM'])
+      ecpc = cleanAdNumber(obj['eCPC'])
       impressions = cleanAdNumber(obj['TOTAL_IMPRESSIONS'])
       clicks = cleanAdNumber(obj['TOTAL_CLICKS'])
       addToCarts = cleanAdNumber(obj['TOTAL_A2C'])
-      spend = cleanAdNumber(obj['TOTAL_BUDGET_BURNT'])
+      sheetCtr = cleanAdNumber(obj['TOTAL_CTR'])
+      a2cRate = cleanAdNumber(obj['A2C_RATE'])
+      const spendCheck = sanitizeInstamartSpend({
+        rawSpend: cleanAdNumber(obj['TOTAL_BUDGET_BURNT']),
+        clicks,
+        ecpc,
+        impressions,
+        ecpm,
+      })
+      spend = spendCheck.spend
+      if (spendCheck.corrected) scaledSpendCount += 1
+      if (parsedDt.date && endIso && endIso.slice(0, 7) < parsedDt.date.slice(0, 7)) {
+        rollupDateCount += 1
+      }
       orders = cleanAdNumber(obj['TOTAL_CONVERSIONS'])
       adRevenue = cleanAdNumber(obj['TOTAL_GMV'])
       directSales = cleanAdNumber(obj['TOTAL_DIRECT_GMV_7_DAYS'])
@@ -412,12 +470,21 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       budget_daily: budgetDaily,
       sheet_ctr: sheetCtr,
       tos_impression_share: tosImpShare,
+      brand_name: brandName || null,
+      city_count: cityCount,
+      keyword_count: keywordCount,
+      product_count: productCount,
+      a2c_rate: a2cRate,
+      ecpm,
+      ecpc,
       extra_fields: Object.keys(extra_fields).length ? extra_fields : null,
     })
   }
 
   if (missingDateCount > 0) health.warnings.push(`${missingDateCount} row(s) skipped due to missing/unparseable date`)
   if (missingSpendCount > 0) health.warnings.push(`${missingSpendCount} row(s) had missing/blank spend values`)
+  if (scaledSpendCount > 0) health.warnings.push(`${scaledSpendCount} row(s) had locale-scaled TOTAL_BUDGET_BURNT normalized via eCPC/eCPM`)
+  if (rollupDateCount > 0) health.warnings.push(`${rollupDateCount} row(s) have Date in a month after CAMPAIGN_END_DATE (possible prior-month rollup)`)
   if (health.duplicatesDropped > 0) health.warnings.push(`${health.duplicatesDropped} exact duplicate rows dropped`)
   health.acceptedRows = rows.length
 

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanAdNumber, standardizeAdDate, normalizeAdsTabRows } from '../src/lib/ads/adsNormalize.js'
+import { normalizeAdsSource } from '../src/lib/v2/salesAnalytics.js'
 import {
   resolveAdsConfig,
   filterAdsRows,
@@ -28,6 +29,9 @@ test('cleanAdNumber and standardizeAdDate handle Indian commas, NA, <5%, DD-MM-Y
   assert.equal(cleanAdNumber('1,31,033.83'), 131033.83)
   assert.equal(cleanAdNumber('₹2,450.50'), 2450.5)
   assert.equal(cleanAdNumber('32.82%'), 32.82)
+  assert.equal(cleanAdNumber('2252,39'), 2252.39)
+  assert.equal(cleanAdNumber('0,5'), 0.5)
+  assert.equal(cleanAdNumber('1,34%'), 1.34)
   assert.equal(cleanAdNumber('NA'), null)
   assert.equal(cleanAdNumber('<5%'), null)
   assert.equal(cleanAdNumber(''), null)
@@ -688,4 +692,61 @@ test('normalizeAdsTabRows parses Ads - Instamart CAMPAIGN_START_DATE / CAMPAIGN_
   // Open-ended campaign falls back to start date month
   assert.equal(res.rows[2].month, '2026-12')
   assert.equal(res.rows[2].campaign_end_date, null)
+})
+
+test('normalizeAdsTabRows and normalizeAdsSource handle daily Ads - Instamart Date, DD/MM/YYYY starts, comma-decimals & scaled spend', () => {
+  const tabCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+  }
+  const grid = [
+    ['Date', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE', 'CAMPAIGN_STATUS', 'BIDDING_TYPE', 'BUDGET_TYPE', 'BRAND_NAME', 'eCPM', 'eCPC', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_CTR', 'TOTAL_A2C', 'TOTAL_GMV', 'TOTAL_CONVERSIONS'],
+    ['2026-12-16', 'c1', 'Incremental ads - Collection ads', 'NA', '03/12/2026', '31/12/2026', 'CAMPAIGN_STATUS_BOOKED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', 'GEM EDIBLE OILS PVT LIMITED', '0.65', 'NA', '2,324', '100', '1,502.15', '19', '0.82%', '0', '3,872', '13'],
+    ['2026-08-31', 'c2', 'ItemAds_06Aug_CHENNAI', 'NA', '06/08/2026', '', 'CAMPAIGN_STATUS_PAUSED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', "GEM'S GOLD", '3,72', 'NA', '1,344', '4,961', '50,004,442.00', '22', '1,64%', '11', '3,405', '8'],
+    ['2026-08-01', 'c3', 'ItemAds_CPC_01Aug_COIMBATORE', 'NA', '01/08/2026', '', 'CAMPAIGN_STATUS_STOPPED', 'BIDDING_STRATEGY_TYPE_CPC', 'Daily', "GEM'S GOLD", 'NA', '132,49', '796', '1,500', '2252,39', '17', '2,14%', '10', '2,560', '7'],
+  ]
+
+  const res = normalizeAdsTabRows(tabCfg, grid)
+  assert.equal(res.rows.length, 3)
+  assert.equal(res.rows[0].date, '2026-12-16')
+  assert.equal(res.rows[0].granularity, 'day')
+  assert.equal(res.rows[0].campaign_start_date, '2026-12-03')
+  assert.equal(res.rows[0].sheet_ctr, 0.82)
+  assert.equal(res.rows[0].spend, 1502.15)
+  // 50,004,442.00 scaled down by 10,000 -> 5000.44 matching eCPM 3.72 * 1344 = 4999.68
+  assert.equal(res.rows[1].spend, 5000.44)
+  // Comma-decimal 2252,39 -> 2252.39
+  assert.equal(res.rows[2].spend, 2252.39)
+
+  // Verify SalesFeed normalizeAdsSource handles the same rows cleanly
+  const objs = grid.slice(1).map(row => Object.fromEntries(grid[0].map((h, i) => [h, row[i]])))
+  const v2 = normalizeAdsSource({
+    id: 'ads-instamart',
+    platform: 'Swiggy Instamart',
+    subChannel: 'Swiggy Instamart',
+    adType: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+    dateFormat: 'year-first',
+  }, objs, {
+    date: 'Date',
+    startDate: 'CAMPAIGN_START_DATE',
+    endDate: 'CAMPAIGN_END_DATE',
+    campaignId: 'CAMPAIGN_ID',
+    campaignName: 'CAMPAIGN_NAME',
+    brand: 'BRAND_NAME',
+    impressions: 'TOTAL_IMPRESSIONS',
+    clicks: 'TOTAL_CLICKS',
+    spend: 'TOTAL_BUDGET_BURNT',
+    attributedGmv: 'TOTAL_GMV',
+    conversions: 'TOTAL_CONVERSIONS',
+    ecpm: 'eCPM',
+    ecpc: 'eCPC',
+  })
+  assert.equal(v2.rows.length, 3)
+  assert.equal(v2.latestPeriod, '2026-12-16')
+  assert.equal(Math.round(v2.totalSpend * 100) / 100, 8754.98)
 })

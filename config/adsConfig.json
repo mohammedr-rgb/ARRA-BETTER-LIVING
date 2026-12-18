@@ -25,7 +25,7 @@
       "platform": "Swiggy Instamart",
       "account_type": "Seller",
       "ad_type": "INSTAMART_CAMPAIGNS",
-      "granularity": "month"
+      "granularity": "day"
     },
     {
       "id": "ads-blinkit-seller-listing",

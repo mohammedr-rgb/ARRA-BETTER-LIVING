@@ -7,6 +7,7 @@ import {
   resolveSaleSheetEconomics,
 } from './masterPoAnalytics.js'
 import { normalizeMasterPoForPlanning } from './demandPlanning.js'
+import { sanitizeInstamartSpend } from '../ads/adsNormalize.js'
 
 export { normalizeAlias, salesDate, salesNumber }
 
@@ -308,8 +309,17 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     let month = null
     let campaignStartDate = null
     let campaignEndDate = null
-    if (source?.granularity === 'day' || (mapping.date && !mapping.month)) {
-      date = salesDate(raw[mapping.date || 'Date'], source?.dateFormat || 'day-first')
+    const rawDateCell = raw[mapping.date || 'Date'] ?? raw['Date'] ?? raw['DATE']
+    const parsedDaily = rawDateCell ? salesDate(rawDateCell, source?.dateFormat || 'day-first') : null
+    if (parsedDaily && (source?.granularity === 'day' || mapping.date || source?.id === 'ads-instamart')) {
+      date = parsedDaily
+      month = date.slice(0, 7)
+      const rawStart = raw[mapping.startDate || 'CAMPAIGN_START_DATE']
+      const rawEnd = raw[mapping.endDate || 'CAMPAIGN_END_DATE']
+      campaignStartDate = rawStart ? salesDate(rawStart, 'day-first-auto') : null
+      campaignEndDate = rawEnd ? salesDate(rawEnd, 'day-first-auto') : null
+    } else if (source?.granularity === 'day' || (mapping.date && !mapping.month)) {
+      date = parsedDaily
       if (!date) continue
       month = date.slice(0, 7)
     } else {
@@ -324,7 +334,7 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       }
       if (!month) continue
     }
-    const spend = salesNumber(raw[mapping.spend])
+    const rawSpend = salesNumber(raw[mapping.spend])
       ?? (mapping.spendFallback ? salesNumber(raw[mapping.spendFallback]) : null)
       ?? 0
     const directSales = mapping.directSales ? (salesNumber(raw[mapping.directSales]) ?? 0) : 0
@@ -333,6 +343,11 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     const attributedSales = attributedGmv > 0 ? attributedGmv : (directSales + indirectSales)
     const impressions = mapping.impressions ? (salesNumber(raw[mapping.impressions]) ?? 0) : 0
     const clicks = mapping.clicks ? (salesNumber(raw[mapping.clicks]) ?? 0) : 0
+    const ecpm = salesNumber(raw[mapping.ecpm || 'eCPM'])
+    const ecpc = salesNumber(raw[mapping.ecpc || 'eCPC'])
+    const spend = (source?.platform === 'Swiggy Instamart' || source?.id === 'ads-instamart')
+      ? (sanitizeInstamartSpend({ rawSpend, clicks, ecpc, impressions, ecpm }).spend ?? 0)
+      : rawSpend
     const directUnits = mapping.directUnits ? (salesNumber(raw[mapping.directUnits]) ?? 0) : 0
     const indirectUnits = mapping.indirectUnits ? (salesNumber(raw[mapping.indirectUnits]) ?? 0) : 0
     const convField = mapping.conversions ? (salesNumber(raw[mapping.conversions]) ?? 0) : 0

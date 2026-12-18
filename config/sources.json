@@ -191,10 +191,10 @@
       "platform": "Swiggy Instamart",
       "subChannel": "Swiggy Instamart",
       "adType": "INSTAMART_CAMPAIGNS",
-      "granularity": "month",
-      "dateFormat": "month-first",
+      "granularity": "day",
+      "dateFormat": "year-first",
       "mapping": {
-        "month": "Month",
+        "date": "Date",
         "startDate": "CAMPAIGN_START_DATE",
         "endDate": "CAMPAIGN_END_DATE",
         "campaignId": "CAMPAIGN_ID",
@@ -205,7 +205,9 @@
         "spend": "TOTAL_BUDGET_BURNT",
         "attributedGmv": "TOTAL_GMV",
         "conversions": "TOTAL_CONVERSIONS",
-        "roi": "TOTAL_ROI"
+        "roi": "TOTAL_ROI",
+        "ecpm": "eCPM",
+        "ecpc": "eCPC"
       }
     },
     {

@@ -22,6 +22,10 @@ export function readSalesFeedConfig() {
       skuMaster: saved.skuMaster || {},
       sources: defaultConfig.sources.map(source => {
         const override = saved.sources?.find(row => row.id === source.id) || {}
+        // Upgrade legacy monthly ads-instamart cache when defaultConfig switched to daily Date schema
+        if (source.id === 'ads-instamart' && source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') {
+          return structuredClone(source)
+        }
         return {
           ...source,
           ...override,

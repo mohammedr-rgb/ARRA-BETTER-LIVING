@@ -2,7 +2,12 @@ export function salesNumber(value) {
   if (value == null || String(value).trim() === '' || /^(-|na|n\/a)$/i.test(String(value).trim())) return null
   const text = String(value).trim()
   const negative = /^\(.*\)$/.test(text)
-  const cleaned = text.replace(/[₹%]/g, '').replace(/\b(?:rs|inr)\b\.?/gi, '').replace(/[(),\s]/g, '')
+  let cleaned = text.replace(/[₹%]/g, '').replace(/\b(?:rs|inr)\b\.?/gi, '').replace(/[()\s]/g, '')
+  if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+    cleaned = cleaned.replace(',', '.')
+  } else {
+    cleaned = cleaned.replace(/,/g, '')
+  }
   const parsed = Number(cleaned.replace(/[^0-9.+-]/g, ''))
   return Number.isFinite(parsed) ? parsed * (negative ? -1 : 1) : null
 }
