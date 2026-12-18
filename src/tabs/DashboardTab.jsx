@@ -14,6 +14,7 @@ import { FulfillmentMetrics } from '../components/FulfillmentMetrics'
 import { BoardReport } from '../components/BoardReport'
 import { UniversalSearch } from '../components/UniversalSearch'
 import { InsightsPanel } from '../components/InsightsPanel'
+import { ExecutiveOverview } from '../components/ExecutiveOverview'
 
 const PIE_COLORS = {
   Delivered: '#22c55e',
@@ -24,7 +25,19 @@ const PIE_COLORS = {
   Unknown: '#64748b',
 }
 
-export default function DashboardTab({ data, allData, metrics, recentOrders, platformFilter, onOpenPO, onSearchPO }) {
+export default function DashboardTab({
+  data,
+  allData,
+  metrics,
+  recentOrders,
+  platformFilter,
+  onOpenPO,
+  onSearchPO,
+  extraData = null,
+  onSelectTab,
+  onRefreshSupplemental,
+  isRefreshingSupplemental = false,
+}) {
   const [hoverPlatform, setHoverPlatform] = useState(null)
   const [drill, setDrill] = useState(null)
   const [cityMetric, setCityMetric] = useState('orders')
@@ -445,6 +458,15 @@ export default function DashboardTab({ data, allData, metrics, recentOrders, pla
 </header>
 
       <UniversalSearch data={allData || data} onSelect={onSearchPO} />
+
+      <ExecutiveOverview
+        masterPoRows={allData || data}
+        extraData={extraData}
+        globalPlatform={platformFilter}
+        onSelectTab={onSelectTab}
+        onRefresh={onRefreshSupplemental}
+        isRefreshing={isRefreshingSupplemental}
+      />
 
       <InsightsPanel periodData={periodData} data={data} onOpenPO={onOpenPO} monthData={monthData} />
 

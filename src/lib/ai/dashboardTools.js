@@ -1,5 +1,6 @@
 import { uniqueByPO, num, isClosedPOStatus, parseMMDDDate, MONTH_NAMES } from '../utils.js'
 import { buildOilDispatchSummary } from '../oilSummary.js'
+import { buildExecutiveRulebook, buildDataHealthAudit, METRIC_DEFINITIONS } from '../rulebook.js'
 
 const inr = v => (v == null || !Number.isFinite(v) ? '—' : `₹${Math.round(v).toLocaleString('en-IN')}`)
 const pct = v => (v == null || !Number.isFinite(v) ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`)
@@ -101,6 +102,14 @@ export const AI_TOOL_DECLARATIONS = [
       properties: {
         query: { type: 'STRING', description: 'Free-text search term (PO number, SKU, product, city, campaign, keyword, or "jiomart")' },
       },
+    },
+  },
+  {
+    name: 'audit_data_health',
+    description: 'Audit sheet freshness, date lag across channels, missing COGS/cost coverage, and Ad-vs-Sales revenue discrepancies.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
     },
   },
 ]
@@ -719,8 +728,58 @@ function rowMatchesMonth(row, target) {
       }
     }
 
+    case 'audit_data_health': {
+      const pseudoFeed = {
+        sourceData: {
+          sales: snapshot.salesRows || [],
+          ads: [],
+          health: snapshot.dataHealth?.feedHealth || [],
+        },
+      }
+      const pseudoExtra = {
+        adsRows: snapshot.dataHealth?.detailedAdsRows || [],
+        adsError: snapshot.dataHealth?.adsError || '',
+        jiomart: snapshot.jiomart || null,
+      }
+      const rulebook = buildExecutiveRulebook({
+        masterPoRows: snapshot.masterPoRows || [],
+        salesFeed: pseudoFeed,
+        extraData: pseudoExtra,
+        snapshot,
+        globalPlatform: snapshot.globalPlatform || 'All',
+        preset: '7d',
+      })
+      return buildDataHealthAudit({
+        masterPoRows: snapshot.masterPoRows || [],
+        salesFeed: pseudoFeed,
+        extraData: pseudoExtra,
+        rulebook,
+      })
+    }
+
     default:
       return { error: `Unknown tool: ${toolName}` }
+  }
+}
+
+const TOOL_PROVENANCE_MAP = {
+  get_executive_overview: `${METRIC_DEFINITIONS.contribution_margin.formula} | Sources: Master PO_Data, Raw Sales, Ads (7 tabs), JioMart`,
+  query_sales_and_drop: `${METRIC_DEFINITIONS.net_sales.formula} | Sources: Raw Sales (Amazon, Instamart, Blinkit), Ads`,
+  query_ads_and_keywords: `${METRIC_DEFINITIONS.ad_spend.formula} · ROAS = Ad Revenue ÷ Spend | Sources: Ads (7 tabs)`,
+  query_orders_dispatch_po: `Unique PO totals by PO Number; Fill Rate = Delivered Qty ÷ PO Qty × 100 | Source: Master PO_Data`,
+  query_logistics_freight: `${METRIC_DEFINITIONS.logistics_pct.formula} | Sources: Master PO_Data + Carrier Rules`,
+  query_pricing_margins: `Unit P&L = Billing/ASP − (Prod + Ads/u + Freight/u + ₹5 Office + ₹5 Return) | Sources: Pricing Details, Sales, Inventory`,
+  query_inventory_stock: `DOI = Current Stock ÷ Daily Run Rate (DRR); <7d DOI = Critical | Sources: Channel Inventory + Raw Sales`,
+  query_jiomart_and_lookup: `JioMart Net = Unique shipment Net Payable (Main Data ∩ Payment Data) | Sources: JioMart + All Sheets`,
+  audit_data_health: `Compares max date per feed vs newest active date; flags >1d lag, missing COGS, and Ad-vs-Net discrepancy`,
+}
+
+function withProvenance(res) {
+  const unique = [...new Set(res?.usedTools || [])]
+  const lines = unique.map(t => TOOL_PROVENANCE_MAP[t]).filter(Boolean)
+  return {
+    ...res,
+    provenance: lines[0] || TOOL_PROVENANCE_MAP.get_executive_overview,
   }
 }
 
@@ -735,11 +794,38 @@ function detectPlatform(ql) {
 }
 
 export function runLocalSmartQuery(question = '', snapshot = {}) {
+  const res = runLocalSmartQueryCore(question, snapshot)
+  return withProvenance(res)
+}
+
+function runLocalSmartQueryCore(question = '', snapshot = {}) {
   const q = String(question || '').trim()
   const ql = q.toLowerCase()
   const platform = detectPlatform(ql)
   const actions = []
   const usedTools = []
+
+  // 0. Data health, sheet lag, missing cost, or discrepancy audit
+  if (/data\s*health|sheet\s*lag|freshness|discrepanc|audit|missing\s*cost|unmapped|stale/i.test(ql)) {
+    usedTools.push('audit_data_health')
+    const audit = executeDashboardTool('audit_data_health', {}, snapshot)
+    actions.push({ type: 'tab', label: 'Dashboard Overview', tab: 'dashboard' })
+    actions.push({ type: 'tab', label: 'Settings & Sources', tab: 'settings' })
+    const lines = [
+      `### Data Health & Reconciliation Audit (${audit.overallStatus.toUpperCase()})`,
+      `- **Reference Date:** ${audit.referenceIso || '—'} · **Lagging Feeds:** ${audit.laggingFeeds.length} · **Discrepancies:** ${audit.discrepancies.length}`,
+      '',
+      '**Feed Freshness:**',
+      ...audit.feeds.map(f => `- **${f.label}:** ${f.rows.toLocaleString('en-IN')} rows · Latest **${f.latestDate || '—'}** (${f.status}${f.lagDays ? `, -${f.lagDays}d` : ''})`),
+    ]
+    if (audit.discrepancies.length > 0) {
+      lines.push('', '**Discrepancies & Cost Gaps:**')
+      for (const d of audit.discrepancies) {
+        lines.push(`- **${d.title}:** ${d.detail}`)
+      }
+    }
+    return { markdown: lines.join('\n'), actions, usedTools }
+  }
 
   // 1. Direct PO number lookup
   const poMatch = q.match(/\b(PO[-/\w\d]{3,}|\d{7,})\b/i)

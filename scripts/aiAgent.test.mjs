@@ -210,7 +210,8 @@ test('runGeminiDashboardAgent executes function calling roundtrip cleanly with m
     callCount += 1
     const body = JSON.parse(init.body)
     if (callCount === 1) {
-      assert.equal(body.tools[0].functionDeclarations.length, 8)
+      assert.equal(body.tools[0].functionDeclarations.length, 9)
+      assert.ok(body.tools[0].functionDeclarations.some(d => d.name === 'audit_data_health'))
       return {
         ok: true,
         json: async () => ({

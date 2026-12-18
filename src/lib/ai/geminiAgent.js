@@ -13,12 +13,14 @@ You receive a verified LIVE SNAPSHOT DIGEST below AND real-time drill-down tool 
 - query_pricing_margins: Unit economics (Prod + Ads + Logs + ₹5 Office + ₹5 Return), competitor prices, Suggested NLC/Inv/ASP/MRP & Safe Promo %
 - query_inventory_stock: Channel stockouts, DOI, OOS nodes (Amazon Vendor only for inventory)
 - query_jiomart_and_lookup: JioMart orders/payouts + cross-tab search
+- audit_data_health: Sheet freshness, date lag, missing COGS coverage & Ad-vs-Sales mismatches
 
 STRICT RULES:
 1. If the LIVE SNAPSHOT DIGEST already contains the exact numbers needed to answer the question cleanly, answer IMMEDIATELY in one response without unnecessary tool roundtrips.
 2. Only call a tool when you need deeper drill-down details (e.g. specific PO#, month breakdown, campaign keywords, loss SKUs, or OOS rows) not in the digest.
 3. Quote ONLY numbers, SKUs, PO numbers, campaign names, and statuses present in the digest or tool outputs (format currency in ₹ INR using Indian comma grouping).
-4. If a sheet/module shows unavailable or 0 rows, state that gap honestly. Keep answers crisp, structured with bullet points and clear next actions.`
+4. If a sheet/module shows unavailable or 0 rows, state that gap honestly. Keep answers crisp, structured with bullet points and clear next actions.
+5. End numeric answers with a short 1-line "Definition & Sources:" footer stating the formula and sheets used.`
 
 const TOOL_TO_ACTIONS = {
   get_executive_overview: [{ type: 'tab', label: 'Dashboard', tab: 'dashboard' }, { type: 'tab', label: 'Q-Commerce Sales', tab: 'sales' }],
@@ -29,6 +31,7 @@ const TOOL_TO_ACTIONS = {
   query_pricing_margins: [{ type: 'tab', label: 'Open Pricing & MRP', tab: 'pricing' }],
   query_inventory_stock: [{ type: 'tab', label: 'Open Channel Stock', tab: 'stock' }, { type: 'tab', label: 'Open Q-Commerce Sales', tab: 'sales' }],
   query_jiomart_and_lookup: [{ type: 'tab', label: 'Open Jio Mart', tab: 'jiomart' }],
+  audit_data_health: [{ type: 'tab', label: 'Dashboard Overview', tab: 'dashboard' }, { type: 'tab', label: 'Settings', tab: 'settings' }],
 }
 
 function dedupeActions(actions) {

@@ -10,6 +10,7 @@ import { toast } from './lib/toast'
 import { PODetailsPage } from './components/PODetailsPage'
 import { AuthGate, UserBadge } from './components/AuthGate'
 import { CommandPalette } from './components/CommandPalette'
+import { fetchAllSupplementalSheets } from './lib/ai/dashboardDataHub'
 import aaraLogo from './assets/aara_logo_clean.png'
 
 // Auto-reload once when a stale cached index.html tries to fetch a deleted chunk after a fresh deploy
@@ -110,8 +111,30 @@ function DashboardInner({ authUser, onLogout }) {
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
   const [cmdOpen, setCmdOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  const [extraData, setExtraData] = useState(null)
+  const [syncingSupplemental, setSyncingSupplemental] = useState(false)
   const hasDataRef = useRef(data.length > 0)
   useEffect(() => { hasDataRef.current = data.length > 0 }, [data.length])
+
+  const refreshSupplemental = useCallback(async (force = false) => {
+    if (syncingSupplemental || (extraData && !force)) return extraData
+    setSyncingSupplemental(true)
+    try {
+      const res = await fetchAllSupplementalSheets()
+      setExtraData(res)
+      return res
+    } finally {
+      setSyncingSupplemental(false)
+    }
+  }, [syncingSupplemental, extraData])
+
+  useEffect(() => {
+    let active = true
+    fetchAllSupplementalSheets()
+      .then((res) => { if (active) setExtraData(res) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
   // URL deep linking
   const updateURL = useCallback((newTab, newPlatform, newPO = undefined) => {
@@ -525,14 +548,14 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
         </div>
         <nav>
-          <div className="sidebar-nav-group-label">Operations &amp; Dispatch</div>
+          <div className="sidebar-nav-group-label">Executive &amp; Operations</div>
           {navItem('dashboard', '📈', 'Dashboard')}
           {navItem('orders', '📦', 'Orders')}
           {navItem('dispatch', '📤', 'Dispatch')}
           {navItem('inventory', '🏭', 'Inventory & Plan')}
           {navItem('logistics', '🚚', 'Logistics')}
 
-          <div className="sidebar-nav-group-label">Online Sales Channels</div>
+          <div className="sidebar-nav-group-label">Growth, Profit &amp; Stock</div>
           {navItem('sales', '📊', 'Q-Commerce Sales')}
           {navItem('ads', '📣', 'Ads')}
           {navItem('pricing', '🏷️', 'Pricing & MRP')}
@@ -540,7 +563,7 @@ function DashboardInner({ authUser, onLogout }) {
           {navItem('stock', '🗃️', 'Channel Stock')}
           {navItem('performance', '🔬', 'Performance')}
 
-          <div className="sidebar-nav-group-label">Finance &amp; Admin</div>
+          <div className="sidebar-nav-group-label">Finance &amp; Governance</div>
           {navItem('finance', '💰', 'Finance')}
           {navItem('reports', '📋', 'Reports')}
           {navItem('settings', '⚙️', 'Settings')}
@@ -600,8 +623,8 @@ function DashboardInner({ authUser, onLogout }) {
           }} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
             📂 Load CSV File
           </button>
-          <button onClick={() => { loadData(true); salesFeed?.refresh?.() }} disabled={isRefreshing || salesFeed?.loading} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: (isRefreshing || salesFeed?.loading) ? 0.6 : 1 }}>
-            ↻ {isRefreshing || salesFeed?.loading ? 'Refreshing...' : 'Refresh Data'}
+          <button onClick={() => { loadData(true); salesFeed?.refresh?.(); refreshSupplemental(true) }} disabled={isRefreshing || salesFeed?.loading || syncingSupplemental} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: (isRefreshing || salesFeed?.loading || syncingSupplemental) ? 0.6 : 1 }}>
+            ↻ {isRefreshing || salesFeed?.loading || syncingSupplemental ? 'Refreshing...' : 'Refresh Data'}
           </button>
           <div style={{ fontSize: 11, color: '#64748b', marginTop: 10, textAlign: 'center', lineHeight: 1.5 }}>
             {lastUpdated ? <>Last updated<br />{lastUpdated.toLocaleString()}</> : 'Last updated: —'}
@@ -632,7 +655,19 @@ function DashboardInner({ authUser, onLogout }) {
               <Suspense fallback={<DashboardSkeleton />}>
                 <ErrorBoundary key="dashboard">
                   {tab === 'dashboard' && renderOrderDataTab(() => (
-                    <DashboardTab data={filteredData} allData={data} metrics={metrics} recentOrders={recentOrders} platformFilter={globalPlatform} onOpenPO={openPO} onSearchPO={openPOByNumber} />
+                    <DashboardTab
+                      data={filteredData}
+                      allData={data}
+                      metrics={metrics}
+                      recentOrders={recentOrders}
+                      platformFilter={globalPlatform}
+                      onOpenPO={openPO}
+                      onSearchPO={openPOByNumber}
+                      extraData={extraData}
+                      onSelectTab={handleTabChange}
+                      onRefreshSupplemental={() => { salesFeed?.refresh?.(); refreshSupplemental(true) }}
+                      isRefreshingSupplemental={syncingSupplemental}
+                    />
                   ))}
                 </ErrorBoundary>
                 <ErrorBoundary key="orders">
@@ -703,6 +738,9 @@ function DashboardInner({ authUser, onLogout }) {
             globalPlatform={globalPlatform}
             onSelectTab={handleTabChange}
             onOpenPO={openPOByNumber}
+            sharedExtraData={extraData}
+            onSyncSupplemental={refreshSupplemental}
+            syncingShared={syncingSupplemental}
           />
         </ErrorBoundary>
       </Suspense>

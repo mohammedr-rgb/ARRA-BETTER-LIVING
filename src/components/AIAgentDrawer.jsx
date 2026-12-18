@@ -13,6 +13,7 @@ import { runGeminiDashboardAgent } from '../lib/ai/geminiAgent'
 
 const STARTER_PROMPTS = [
   'Give me an executive summary across all tabs & sheets',
+  'Audit data health & sheet lag',
   'Why did Q-Commerce sales drop in the last 2 days?',
   'Which SKUs are losing money & need MRP / promo fixes?',
   'Show Blinkit keywords & campaigns wasting ad spend',
@@ -73,6 +74,9 @@ export default function AIAgentDrawer({
   globalPlatform = 'All',
   onSelectTab,
   onOpenPO,
+  sharedExtraData = null,
+  onSyncSupplemental,
+  syncingShared = false,
 }) {
   const salesFeed = useSalesFeed()
   const [aiCfg, setAiCfg] = useState(loadAiConfig)
@@ -81,8 +85,10 @@ export default function AIAgentDrawer({
   const [keyDraft, setKeyDraft] = useState('')
   const [modelDraft, setModelDraft] = useState(() => loadAiConfig().model)
 
-  const [extraData, setExtraData] = useState(null)
-  const [syncingSheets, setSyncingSheets] = useState(false)
+  const [localExtraData, setLocalExtraData] = useState(null)
+  const [localSyncingSheets, setLocalSyncingSheets] = useState(false)
+  const extraData = sharedExtraData || localExtraData
+  const syncingSheets = syncingShared || localSyncingSheets
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [messages, setMessages] = useState(() => [
@@ -110,16 +116,19 @@ export default function AIAgentDrawer({
   }, [])
 
   const syncSupplemental = useCallback(async (force = false) => {
-    if (syncingSheets || (extraData && !force)) return extraData
-    setSyncingSheets(true)
+    if (typeof onSyncSupplemental === 'function') {
+      return onSyncSupplemental(force)
+    }
+    if (localSyncingSheets || (extraData && !force)) return extraData
+    setLocalSyncingSheets(true)
     try {
       const res = await fetchAllSupplementalSheets()
-      setExtraData(res)
+      setLocalExtraData(res)
       return res
     } finally {
-      setSyncingSheets(false)
+      setLocalSyncingSheets(false)
     }
-  }, [syncingSheets, extraData])
+  }, [onSyncSupplemental, localSyncingSheets, extraData])
 
   useEffect(() => {
     if (open) {
@@ -188,10 +197,11 @@ export default function AIAgentDrawer({
               role: 'assistant',
               mode: 'local-fallback',
               errorNote: `Gemini unavailable (${err?.message || 'request failed'}) — answered using Local Smart Analyst:`,
-              text: fallback.markdown,
-              actions: fallback.actions || [],
-              usedTools: fallback.usedTools || [],
-            },
+            text: fallback.markdown,
+            actions: fallback.actions || [],
+            usedTools: fallback.usedTools || [],
+            provenance: fallback.provenance || '',
+          },
           ])
           return
         }
@@ -207,6 +217,7 @@ export default function AIAgentDrawer({
           text: local.markdown,
           actions: local.actions || [],
           usedTools: local.usedTools || [],
+          provenance: local.provenance || '',
         },
       ])
     } finally {
@@ -441,24 +452,31 @@ export default function AIAgentDrawer({
                     </div>
                   )}
                   <FormattedMarkdown text={m.text} />
-                  {((m.actions?.length || 0) > 0 || (m.usedTools?.length || 0) > 0) && (
-                    <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #334155', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {(m.actions || []).map((act, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => handleActionClick(act)}
-                            style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#38bdf8', borderRadius: 6, padding: '4px 9px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            {act.label} →
-                          </button>
-                        ))}
+                  {((m.actions?.length || 0) > 0 || (m.usedTools?.length || 0) > 0 || m.provenance) && (
+                    <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #334155', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {(m.actions || []).map((act, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => handleActionClick(act)}
+                              style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#38bdf8', borderRadius: 6, padding: '4px 9px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              {act.label} →
+                            </button>
+                          ))}
+                        </div>
+                        {(m.usedTools?.length || 0) > 0 && (
+                          <span style={{ fontSize: 10, color: '#64748b' }}>
+                            Data: {[...new Set(m.usedTools)].join(', ')}
+                          </span>
+                        )}
                       </div>
-                      {(m.usedTools?.length || 0) > 0 && (
-                        <span style={{ fontSize: 10, color: '#64748b' }}>
-                          Data: {[...new Set(m.usedTools)].join(', ')}
-                        </span>
+                      {m.provenance && (
+                        <div style={{ fontSize: 10.5, color: '#94a3b8', background: '#0b1220', padding: '5px 8px', borderRadius: 6, border: '1px solid #1e293b' }}>
+                          <strong style={{ color: '#38bdf8' }}>Definition:</strong> {m.provenance}
+                        </div>
                       )}
                     </div>
                   )}

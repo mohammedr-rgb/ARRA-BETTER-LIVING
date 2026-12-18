@@ -315,6 +315,8 @@ export function buildDashboardSnapshot({ masterPoRows = [], salesFeed = null, ex
     pricingError: extraData?.pricingError || '',
     jiomartError: extraData?.jiomart?.error || '',
     syncedAt: extraData?.syncedAt || null,
+    feedHealth: sourceData.health || [],
+    detailedAdsRows,
   }
 
   return {
