@@ -367,6 +367,51 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
 
   const priorityPOs = useMemo(() => buildPriorityPOs(priorityDispatchRows), [priorityDispatchRows])
 
+  const priorityProductSummary = useMemo(() => {
+    const products = new Map()
+    for (const row of priorityDispatchRows) {
+      const product = (row['Product'] || 'Unknown').trim()
+      if (!products.has(product)) {
+        products.set(product, {
+          product,
+          tag: getLineProductTag(row),
+          qty: 0,
+          boxes: 0,
+          tonnage: 0,
+        })
+      }
+      const summary = products.get(product)
+      if (!summary.tag) summary.tag = getLineProductTag(row)
+      summary.qty += num(row['PO Qty'])
+      summary.boxes += num(row['Box Count'])
+      summary.tonnage += num(row['Tonnage'])
+    }
+    return [...products.values()].sort((a, b) => b.tonnage - a.tonnage)
+  }, [priorityDispatchRows])
+
+  const priorityProductCSVRows = useCallback(() => {
+    const out = [
+      ['Product', 'Product Tag', 'Qty', 'Box Count', 'Tonnage (KG)'].map(csvEscape).join(','),
+    ]
+    for (const r of priorityProductSummary) {
+      out.push([
+        csvEscape(r.product),
+        csvEscape(r.tag || '—'),
+        Math.round(r.qty),
+        Math.round(r.boxes),
+        Math.round(r.tonnage),
+      ].join(','))
+    }
+    out.push([
+      'TOTAL',
+      '',
+      Math.round(priorityProductSummary.reduce((s, r) => s + r.qty, 0)),
+      Math.round(priorityProductSummary.reduce((s, r) => s + r.boxes, 0)),
+      Math.round(priorityProductSummary.reduce((s, r) => s + r.tonnage, 0)),
+    ].join(','))
+    return out
+  }, [priorityProductSummary])
+
   const oilScopedRows = useMemo(() => {
     let base
     if (oilStatusScope === 'dispatched') {
@@ -907,6 +952,53 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
           onRowClick={onOpenPO}
           emptyMessage="No open dispatch POs"
         />
+        <div style={{ marginTop: 20 }}>
+          <div className="orders-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <div className="orders-title">Unique Product Summary</div>
+              <div className="chart-period">
+                {priorityProductSummary.length} products • follows stage, platform, Swiggy product, and period filters
+              </div>
+            </div>
+            {priorityProductSummary.length > 0 && (
+              <CSVButton makeRows={priorityProductCSVRows} filename="unique_product_summary.csv" />
+            )}
+          </div>
+          <div className="table-scroll">
+            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 620 }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', padding: '12px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>PRODUCT</th>
+                  <th style={{ textAlign: 'left', padding: '12px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>PRODUCT TAG</th>
+                  <th style={{ textAlign: 'right', padding: '12px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>QTY</th>
+                  <th style={{ textAlign: 'right', padding: '12px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>BOX COUNT</th>
+                  <th style={{ textAlign: 'right', padding: '12px 10px', fontSize: 11, color: '#64748b', borderBottom: '1px solid #334155' }}>TONNAGE (KG)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {priorityProductSummary.length === 0 ? (
+                  <tr><td colSpan={5} style={{ padding: 16, textAlign: 'center', color: '#64748b' }}>No dispatch products for these filters</td></tr>
+                ) : priorityProductSummary.map(row => (
+                  <tr key={row.product}>
+                    <td style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.product}</td>
+                    <td style={{ padding: '12px 10px', fontSize: 12, borderBottom: '1px solid #1e293b' }}><SwiggyProductTagPill tag={row.tag} /></td>
+                    <td style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{Math.round(row.qty).toLocaleString()}</td>
+                    <td style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{Math.round(row.boxes).toLocaleString()}</td>
+                    <td style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{Math.round(row.tonnage).toLocaleString()}</td>
+                  </tr>
+                ))}
+                {priorityProductSummary.length > 0 && (
+                  <tr style={{ fontWeight: 700, borderTop: '2px solid #334155' }}>
+                    <td style={{ padding: '12px 10px' }} colSpan={2}>TOTAL</td>
+                    <td style={{ padding: '12px 10px', textAlign: 'right' }}>{Math.round(priorityProductSummary.reduce((sum, row) => sum + row.qty, 0)).toLocaleString()}</td>
+                    <td style={{ padding: '12px 10px', textAlign: 'right' }}>{Math.round(priorityProductSummary.reduce((sum, row) => sum + row.boxes, 0)).toLocaleString()}</td>
+                    <td style={{ padding: '12px 10px', textAlign: 'right' }}>{Math.round(priorityProductSummary.reduce((sum, row) => sum + row.tonnage, 0)).toLocaleString()}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <div className="recent-orders" style={{ marginTop: 0, marginBottom: 20 }}>
