@@ -154,18 +154,18 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     setSelectedPlatform(p)
     setSelectedAdType('All')
     setSelectedCampaign('All')
-    setSelectedBrand('All')
+    setSelectedBrand(/instamart|swiggy/i.test(p || '') ? "GEM'S GOLD" : 'All')
   }, [])
 
   useEffect(() => {
     if (!globalPlatform || globalPlatform === 'All') {
-      setSelectedPlatform('All')
+      handleSelectPlatform('All')
     } else if (globalPlatform.toLowerCase().includes('swiggy')) {
       handleSelectPlatform('Swiggy Instamart')
     } else if (globalPlatform.toLowerCase().includes('amazon')) {
       handleSelectPlatform('Amazon Vendor')
     } else if (globalPlatform.toLowerCase().includes('blinkit')) {
-      setSelectedPlatform('Blinkit')
+      handleSelectPlatform('Blinkit')
     }
   }, [globalPlatform, handleSelectPlatform])
 
