@@ -61,12 +61,16 @@ export const METRIC_DEFINITIONS = {
   },
 }
 
-const CHANNEL_CODE = {
-  'Swiggy Instamart': 'SW',
-  Blinkit: 'BL',
-  'Amazon Vendor': 'AMZ',
-  JioMart: 'JM',
-  'Master PO': 'PO',
+function normalizeChannelCode(name) {
+  const raw = String(name || '').trim()
+  if (!raw) return ''
+  const lower = raw.toLowerCase()
+  if (lower.includes('swiggy') || lower.includes('instamart')) return 'SW'
+  if (lower.includes('blinkit')) return 'BL'
+  if (lower.includes('amazon')) return 'AMZ'
+  if (lower.includes('jiomart') || lower.includes('jio')) return 'JM'
+  if (lower.includes('master po') || lower === 'po') return 'PO'
+  return raw.slice(0, 3).toUpperCase()
 }
 
 function toIsoDate(d) {
@@ -117,7 +121,24 @@ function matchGlobalPlatform(platformName, globalPlatform) {
 }
 
 function collectChannelCodes(set) {
-  return [...set].map(name => CHANNEL_CODE[name] || name.slice(0, 3).toUpperCase())
+  return [...new Set([...set].map(normalizeChannelCode).filter(Boolean))]
+}
+
+function buildJioMartSettlementMap(jiomart) {
+  const map = new Map()
+  for (const p of jiomart?.payments || []) {
+    const id = String(p?.orderItemId || '').trim()
+    const iso = toUtcIsoDate(parseSheetDate(p?.settlementDate))
+    if (id && iso && !map.has(id)) map.set(id, iso)
+  }
+  return map
+}
+
+function resolveJioMartOrderIso(order, settlementById) {
+  const ordIso = toUtcIsoDate(parseSheetDate(order?.orderDate))
+  if (ordIso) return ordIso
+  const id = String(order?.orderId || order?.orderItemId || '').trim()
+  return (id && settlementById?.get(id)) || ''
 }
 
 function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows = [], jiomartOrders = [] }) {
@@ -138,9 +159,9 @@ function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows = [], ji
     }
   }
   if (!maxIso) {
+    const jmSettlement = buildJioMartSettlementMap({ orders: jiomartOrders, payments: [] })
     for (const r of jiomartOrders) {
-      const d = parseSheetDate(r?.orderDate)
-      const iso = toUtcIsoDate(d)
+      const iso = resolveJioMartOrderIso(r, jmSettlement)
       if (iso && iso > maxIso) maxIso = iso
     }
   }
@@ -241,6 +262,7 @@ function summarizeWindowSlice({
   // JioMart integration when matching platform filter
   const jmOrders = jiomart?.orders || []
   if (jmOrders.length > 0 && matchGlobalPlatform('JioMart', globalPlatform)) {
+    const jmSettlementMap = buildJioMartSettlementMap(jiomart)
     const costBySku = new Map(
       (jiomart?.costs || [])
         .filter(c => String(c?.sku || '').trim())
@@ -248,7 +270,7 @@ function summarizeWindowSlice({
     )
     const seenOrders = new Set()
     for (const o of jmOrders) {
-      const iso = toUtcIsoDate(parseSheetDate(o?.orderDate))
+      const iso = resolveJioMartOrderIso(o, jmSettlementMap)
       if (!iso || iso < from || iso > to) continue
       channels.add('JioMart')
       const orderId = String(o.orderId || o.orderItemId || '').trim()
@@ -652,9 +674,10 @@ export function buildDataHealthAudit({
   })
 
   // 5. JioMart
+  const jmSettlementMap = buildJioMartSettlementMap(jiomart)
   let jmMax = ''
   for (const o of jiomart?.orders || []) {
-    const iso = toUtcIsoDate(parseSheetDate(o?.orderDate))
+    const iso = resolveJioMartOrderIso(o, jmSettlementMap)
     if (iso && iso > jmMax) jmMax = iso
   }
   feeds.push({

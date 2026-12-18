@@ -126,3 +126,36 @@ test('buildUnifiedActionAlerts and runLocalSmartQuery expose audit_data_health a
   assert.ok(res.provenance.length > 10)
   assert.match(res.markdown, /Data Health & Reconciliation Audit/)
 })
+
+test('buildExecutiveRulebook filters cleanly by platform, normalizes AMZ chip, and supports JioMart settlement dates', () => {
+  const salesFeed = {
+    sourceData: {
+      sales: [
+        { platform: 'Swiggy Instamart', date: '2026-12-18', units: 20, orders: 10, netSales: 5000, purchaseCost: 2500 },
+        { platform: 'Amazon Vendor', date: '2026-12-18', units: 30, orders: 15, netSales: 9000, purchaseCost: 4500 },
+      ],
+      ads: [],
+      health: [],
+    },
+  }
+  const extraData = {
+    adsRows: [
+      { platform: 'Amazon', date: '2026-12-18', spend: 1000, adRevenue: 4000 },
+      { platform: 'Swiggy Instamart', date: '2026-12-18', spend: 500, adRevenue: 2000 },
+    ],
+    jiomart: {
+      orders: [{ orderId: 'JM-99', netSalesAmount: '2500', grossAmount: '2600', qty: '4', sku: 'S1', status: 'Delivered' }],
+      payments: [{ orderItemId: 'JM-99', settlementDate: '18/12/2026' }],
+      costs: [{ sku: 'S1', costPrice: '300' }],
+    },
+  }
+
+  const amz = buildExecutiveRulebook({ salesFeed, extraData, globalPlatform: 'Amazon Vendor', preset: '7d' })
+  assert.equal(amz.tiles.find(t => t.id === 'net_sales').value, 9000)
+  assert.equal(amz.tiles.find(t => t.id === 'ad_spend').value, 1000)
+  assert.deepEqual(amz.tiles.find(t => t.id === 'contribution_margin').channels, ['AMZ'])
+
+  const jm = buildExecutiveRulebook({ salesFeed, extraData, globalPlatform: 'JioMart', preset: '7d' })
+  assert.equal(jm.tiles.find(t => t.id === 'net_sales').value, 2500)
+  assert.deepEqual(jm.tiles.find(t => t.id === 'net_sales').channels, ['JM'])
+})

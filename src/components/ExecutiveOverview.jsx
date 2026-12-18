@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
 import { buildDashboardSnapshot } from '../lib/ai/dashboardDataHub'
 import {
@@ -29,6 +29,14 @@ const PRESET_OPTIONS = [
   { id: '7d', label: 'Last 7D vs Prev 7D' },
   { id: 'mtd', label: 'MTD vs Prev Month' },
   { id: '30d', label: 'Last 30D vs Prev 30D' },
+]
+
+const PLATFORM_FILTER_OPTIONS = [
+  { id: 'All', label: 'All Platforms' },
+  { id: 'Swiggy Instamart', label: 'Swiggy Instamart' },
+  { id: 'Blinkit', label: 'Blinkit' },
+  { id: 'Amazon Vendor', label: 'Amazon Vendor' },
+  { id: 'JioMart', label: 'JioMart' },
 ]
 
 function formatTileValue(val, format, isEstimated = false) {
@@ -104,12 +112,17 @@ export function ExecutiveOverview({
 }) {
   const salesFeed = useSalesFeed()
   const [preset, setPreset] = useState('7d')
+  const [platformScope, setPlatformScope] = useState(globalPlatform || 'All')
   const [showHealthPanel, setShowHealthPanel] = useState(false)
   const [activeFormulaId, setActiveFormulaId] = useState(null)
 
+  useEffect(() => {
+    setPlatformScope(globalPlatform || 'All')
+  }, [globalPlatform])
+
   const snapshot = useMemo(
-    () => buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform }),
-    [masterPoRows, salesFeed, extraData, globalPlatform],
+    () => buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform: platformScope }),
+    [masterPoRows, salesFeed, extraData, platformScope],
   )
 
   const rulebook = useMemo(
@@ -118,10 +131,10 @@ export function ExecutiveOverview({
       salesFeed,
       extraData,
       snapshot,
-      globalPlatform,
+      globalPlatform: platformScope,
       preset,
     }),
-    [masterPoRows, salesFeed, extraData, snapshot, globalPlatform, preset],
+    [masterPoRows, salesFeed, extraData, snapshot, platformScope, preset],
   )
 
   const healthAudit = useMemo(
@@ -197,7 +210,7 @@ export function ExecutiveOverview({
           <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>
             Window: <strong style={{ color: '#cbd5e1' }}>{rulebook.windows.current.label}</strong> vs{' '}
             <span>{rulebook.windows.previous.label}</span>
-            {globalPlatform !== 'All' ? ` • Platform: ${globalPlatform}` : ''}
+            {platformScope !== 'All' ? ` • Platform: ${platformScope}` : ''}
           </div>
         </div>
 
@@ -245,6 +258,35 @@ export function ExecutiveOverview({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Platform Filter Pills */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+        <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.6, color: '#64748b', marginRight: 2 }}>
+          PLATFORM
+        </span>
+        {PLATFORM_FILTER_OPTIONS.map(opt => {
+          const active = platformScope === opt.id
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setPlatformScope(opt.id)}
+              style={{
+                padding: '4px 11px',
+                borderRadius: 16,
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                background: active ? 'rgba(59,130,246,0.2)' : '#111c2e',
+                color: active ? '#60a5fa' : '#94a3b8',
+                border: `1px solid ${active ? 'rgba(59,130,246,0.55)' : '#1e293b'}`,
+              }}
+            >
+              {opt.label}
+            </button>
+          )
+        })}
       </div>
 
       {/* Expandable Data Health & Reconciliation Panel */}
