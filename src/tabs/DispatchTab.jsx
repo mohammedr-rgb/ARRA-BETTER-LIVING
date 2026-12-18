@@ -9,6 +9,17 @@ import { buildOilDispatchSummary } from '../lib/oilSummary'
 import { buildLiveStockCoverLookup, getRowLiveStockCover, summarizePOStockCover } from '../lib/liveStockCover'
 import { buildLogisticsAnalytics } from '../lib/logisticsService'
 import { useSalesFeed } from '../lib/v2/salesFeedState'
+import {
+  SWIGGY_TAG_ALL,
+  SWIGGY_TAG_SUPREME,
+  SWIGGY_TAG_BAU,
+  SWIGGY_TAG_MIXED,
+  SWIGGY_PRODUCT_FILTER_OPTIONS,
+  isSwiggyPlatform,
+  getLineProductTag,
+  getPOProductTag,
+  matchesSwiggyProductTag,
+} from '../lib/dispatchBrandTag'
 
 const TRANSPORTER_COLORS = {
   'Rivigo Courier': '#f97316',
@@ -94,8 +105,82 @@ function buildPriorityPOs(rows) {
     if (!poRow['Appointment Date(MM-DD-YYYY)'] && row['Appointment Date(MM-DD-YYYY)']) poRow['Appointment Date(MM-DD-YYYY)'] = row['Appointment Date(MM-DD-YYYY)']
     if (!poRow['Expiry Date(MM-DD-YYYY)'] && row['Expiry Date(MM-DD-YYYY)']) poRow['Expiry Date(MM-DD-YYYY)'] = row['Expiry Date(MM-DD-YYYY)']
   }
-  return [...byPO.values()].map(row => ({ ...row, ...productionAlertFor(row) }))
+  return [...byPO.values()].map(row => ({
+    ...row,
+    productTag: getPOProductTag(row.lineItems, row['Platform']),
+    ...productionAlertFor(row),
+  }))
     .sort((a, b) => a.rank - b.rank || (a.startBy || Infinity) - (b.startBy || Infinity))
+}
+
+const SWIGGY_TAG_COLORS = {
+  [SWIGGY_TAG_SUPREME]: '#f59e0b',
+  [SWIGGY_TAG_BAU]: '#38bdf8',
+  [SWIGGY_TAG_MIXED]: '#a855f7',
+}
+
+function SwiggyProductTagPill({ tag }) {
+  if (!tag) return <span style={{ color: '#64748b' }}>—</span>
+  const color = SWIGGY_TAG_COLORS[tag] || '#94a3b8'
+  return (
+    <span style={{ display: 'inline-block', padding: '3px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', background: `${color}1a`, color, border: `1px solid ${color}40` }}>
+      {tag}
+    </span>
+  )
+}
+
+function countSwiggyTagPOs(rows) {
+  const all = new Set()
+  const supreme = new Set()
+  const bau = new Set()
+  for (const row of rows) {
+    if (!isSwiggyPlatform(row?.['Platform'])) continue
+    const po = row['PO Number']
+    if (!po) continue
+    all.add(po)
+    if (getLineProductTag(row) === SWIGGY_TAG_SUPREME) supreme.add(po)
+    else bau.add(po)
+  }
+  return {
+    [SWIGGY_TAG_ALL]: all.size,
+    [SWIGGY_TAG_SUPREME]: supreme.size,
+    [SWIGGY_TAG_BAU]: bau.size,
+  }
+}
+
+function SwiggyTagFilterBar({ value, onChange, counts }) {
+  return (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+      <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, letterSpacing: 0.5, marginRight: 2 }}>
+        SWIGGY PRODUCT
+      </span>
+      {SWIGGY_PRODUCT_FILTER_OPTIONS.map(opt => {
+        const active = value === opt
+        const accent = SWIGGY_TAG_COLORS[opt] || '#3b82f6'
+        const label = opt === SWIGGY_TAG_ALL ? 'All Swiggy' : opt
+        const count = counts?.[opt]
+        return (
+          <button
+            key={opt}
+            onClick={() => onChange(opt)}
+            style={{
+              padding: '4px 11px',
+              borderRadius: 18,
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              background: active ? `${accent}26` : 'rgba(100,116,139,0.1)',
+              color: active ? accent : '#94a3b8',
+              border: `1px solid ${active ? `${accent}80` : 'rgba(100,116,139,0.25)'}`,
+            }}
+          >
+            {label}{count != null ? ` • ${count} POs` : ''}
+          </button>
+        )
+      })}
+    </div>
+  )
 }
 
 function PriorityPill({ rank }) {
@@ -116,6 +201,7 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
   const sourceData = feed?.sourceData || { inventory: [], sales: [], ads: [] }
   const [selectedMonths, setSelectedMonths] = useState(() => new Set())
   const [priorityPlatformFilter, setPriorityPlatformFilter] = useState('All')
+  const [prioritySwiggyTagFilter, setPrioritySwiggyTagFilter] = useState(SWIGGY_TAG_ALL)
   const [priorityStatusFilter, setPriorityStatusFilter] = useState('All SLA')
   const [oilStatusScope, setOilStatusScope] = useState('all_active')
   const [oilPlatformFilter, setOilPlatformFilter] = useState('All')
@@ -229,6 +315,7 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
 
   const totalRecon = tonnageByStatus.reduce((s, r) => s + r.tonnage, 0)
   const [pendingFilter, setPendingFilter] = useState(null)
+  const [pendingSwiggyTagFilter, setPendingSwiggyTagFilter] = useState(SWIGGY_TAG_ALL)
 
   const pendingData = useMemo(() => {
     const seen = new Set()
@@ -241,12 +328,23 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
     })
   }, [periodData])
 
-  const filteredPendingData = useMemo(() => {
+  const pendingBaseData = useMemo(() => {
     if (!pendingFilter) return pendingData
     return pendingData.filter(r => (r['Platform'] || 'Unknown') === pendingFilter)
   }, [pendingData, pendingFilter])
 
-  const priorityDispatchRows = useMemo(() => pendingData.filter(row => {
+  const isPendingSwiggy = isSwiggyPlatform(pendingFilter)
+  const pendingSwiggyTagCounts = useMemo(
+    () => (isPendingSwiggy ? countSwiggyTagPOs(pendingBaseData) : null),
+    [isPendingSwiggy, pendingBaseData],
+  )
+
+  const filteredPendingData = useMemo(() => {
+    if (!isPendingSwiggy || pendingSwiggyTagFilter === SWIGGY_TAG_ALL) return pendingBaseData
+    return pendingBaseData.filter(r => matchesSwiggyProductTag(r, pendingSwiggyTagFilter))
+  }, [pendingBaseData, isPendingSwiggy, pendingSwiggyTagFilter])
+
+  const priorityDispatchBaseRows = useMemo(() => pendingData.filter(row => {
     const status = (row['Status'] || '').trim()
     if (priorityStatusFilter === 'All SLA') {
       if (!DISPATCH_STATUSES.has(status)) return false
@@ -255,6 +353,17 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
     }
     return priorityPlatformFilter === 'All' || (row['Platform'] || '').toLowerCase().includes(priorityPlatformFilter.toLowerCase())
   }), [pendingData, priorityStatusFilter, priorityPlatformFilter])
+
+  const isPrioritySwiggy = priorityPlatformFilter === 'Swiggy'
+  const prioritySwiggyTagCounts = useMemo(
+    () => (isPrioritySwiggy ? countSwiggyTagPOs(priorityDispatchBaseRows) : null),
+    [isPrioritySwiggy, priorityDispatchBaseRows],
+  )
+
+  const priorityDispatchRows = useMemo(() => {
+    if (!isPrioritySwiggy || prioritySwiggyTagFilter === SWIGGY_TAG_ALL) return priorityDispatchBaseRows
+    return priorityDispatchBaseRows.filter(row => matchesSwiggyProductTag(row, prioritySwiggyTagFilter))
+  }, [priorityDispatchBaseRows, isPrioritySwiggy, prioritySwiggyTagFilter])
 
   const priorityPOs = useMemo(() => buildPriorityPOs(priorityDispatchRows), [priorityDispatchRows])
 
@@ -432,6 +541,7 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
       ['FacilityName', 'Facility Name'],
       ['Pincode', 'Pincode'],
       ['Platform', 'Platform'],
+      ['__productTag', 'Product Tag'],
       ['Box Type', 'Box Type'],
       ['PO Number', 'PO Number'],
       ['Product', 'Product'],
@@ -473,6 +583,7 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
         const tr = getTransporterForPO(r['PO Number'])
         return tr?.estFreightCost != null ? Math.round(tr.estFreightCost) : ''
       }
+      if (k === '__productTag') return csvEscape(getLineProductTag(r) || '')
       if (k === 'Box Type') return csvEscape(getBoxType(r))
       if (k === 'Tonnage' || k === 'Box Count' || k === 'PO Qty' || k === 'MRP') return num(r[k])
       return csvEscape(r[k] ?? '')
@@ -682,7 +793,10 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
               return (
                 <button
                   key={platform}
-                  onClick={() => setPriorityPlatformFilter(platform)}
+                  onClick={() => {
+                    setPriorityPlatformFilter(platform)
+                    if (platform !== 'Swiggy') setPrioritySwiggyTagFilter(SWIGGY_TAG_ALL)
+                  }}
                   style={{ padding: '5px 12px', borderRadius: 18, fontSize: 11, fontWeight: 600, cursor: 'pointer', background: active ? 'rgba(59,130,246,0.18)' : 'rgba(100,116,139,0.1)', color, border: `1px solid ${active ? 'rgba(59,130,246,0.5)' : 'rgba(100,116,139,0.25)'}` }}
                 >
                   {platform === 'All' ? 'All Platforms' : platform}
@@ -691,11 +805,19 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
             })}
           </div>
         </div>
+        {isPrioritySwiggy && (
+          <SwiggyTagFilterBar
+            value={prioritySwiggyTagFilter}
+            onChange={setPrioritySwiggyTagFilter}
+            counts={prioritySwiggyTagCounts}
+          />
+        )}
         <DataTable
           columns={[
             { key: 'po', label: 'PO #', accessor: r => r['PO Number'], render: r => <PONumberLink row={r} onOpenPO={onOpenPO} /> },
             { key: 'city', label: 'City', accessor: r => r['City'] },
             { key: 'platform', label: 'Platform', accessor: r => r['Platform'] },
+            { key: 'productTag', label: 'Product Tag', accessor: r => r.productTag || 'zzz', exportAccessor: r => r.productTag || '—', render: r => <SwiggyProductTagPill tag={r.productTag} /> },
             { key: 'boxType', label: 'Box Type', accessor: r => getBoxType(r) },
             { key: 'status', label: 'Stage', accessor: r => r['Status'] },
             { key: 'qty', label: 'PO Qty', accessor: r => r.qty, align: 'right' },
@@ -979,11 +1101,14 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
       <div className="recent-orders">
         <div className="orders-header">
           <div className="orders-title">Ready for Dispatch / Pending for Dispatch &amp; Schedule</div>
-          <div className="chart-period">{filteredPendingData.length} lines{pendingFilter ? ` • ${pendingFilter}` : ''} • Status: Ready for Dispatch, Pending for Dispatch, Pending for Schedule</div>
+          <div className="chart-period">{filteredPendingData.length} lines{pendingFilter ? ` • ${pendingFilter}` : ''}{isPendingSwiggy && pendingSwiggyTagFilter !== SWIGGY_TAG_ALL ? ` • ${pendingSwiggyTagFilter}` : ''} • Status: Ready for Dispatch, Pending for Dispatch, Pending for Schedule</div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
           <button
-            onClick={() => setPendingFilter(null)}
+            onClick={() => {
+              setPendingFilter(null)
+              setPendingSwiggyTagFilter(SWIGGY_TAG_ALL)
+            }}
             style={{ padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: 'pointer', background: pendingFilter === null ? 'rgba(59,130,246,0.2)' : 'rgba(100,116,139,0.1)', color: pendingFilter === null ? '#3b82f6' : '#94a3b8', border: pendingFilter === null ? '1px solid rgba(59,130,246,0.5)' : '1px solid rgba(100,116,139,0.2)' }}
           >
             All Platforms
@@ -991,18 +1116,30 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
           {pendingPlatformData.map(p => (
             <button
               key={p.platform}
-              onClick={() => setPendingFilter(prev => prev === p.platform ? null : p.platform)}
+              onClick={() => {
+                const next = pendingFilter === p.platform ? null : p.platform
+                setPendingFilter(next)
+                if (!isSwiggyPlatform(next)) setPendingSwiggyTagFilter(SWIGGY_TAG_ALL)
+              }}
               style={{ padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', background: pendingFilter === p.platform ? 'rgba(59,130,246,0.2)' : 'rgba(59,130,246,0.1)', color: pendingFilter === p.platform ? '#60a5fa' : '#3b82f6', border: pendingFilter === p.platform ? '1px solid rgba(59,130,246,0.5)' : '1px solid rgba(59,130,246,0.2)' }}
             >
               {p.platform} • {p.pos} POs
             </button>
           ))}
         </div>
+        {isPendingSwiggy && (
+          <SwiggyTagFilterBar
+            value={pendingSwiggyTagFilter}
+            onChange={setPendingSwiggyTagFilter}
+            counts={pendingSwiggyTagCounts}
+          />
+        )}
         <DataTable
           columns={[
             { key: 'po', label: 'PO #', accessor: r => r['PO Number'], render: r => <PONumberLink row={r} onOpenPO={onOpenPO} /> },
             { key: 'city', label: 'City', accessor: r => r['City'] },
             { key: 'platform', label: 'Platform', accessor: r => r['Platform'] },
+            { key: 'productTag', label: 'Product Tag', accessor: r => getLineProductTag(r) || 'zzz', exportAccessor: r => getLineProductTag(r) || '—', render: r => <SwiggyProductTagPill tag={getLineProductTag(r)} /> },
             { key: 'boxType', label: 'Box Type', accessor: r => getBoxType(r) },
             { key: 'product', label: 'Product', accessor: r => r['Product'], render: r => <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r['Product']}</span>, filterable: true },
             { key: 'qty', label: 'PO Qty', accessor: r => num(r['PO Qty']), align: 'right' },
