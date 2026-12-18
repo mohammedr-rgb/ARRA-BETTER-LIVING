@@ -7,7 +7,7 @@ import {
   resolveSaleSheetEconomics,
 } from './masterPoAnalytics.js'
 import { normalizeMasterPoForPlanning } from './demandPlanning.js'
-import { sanitizeInstamartSpend } from '../ads/adsNormalize.js'
+import { sanitizeInstamartSpend, reconcileInstamartRollupRows } from '../ads/adsNormalize.js'
 
 export { normalizeAlias, salesDate, salesNumber }
 
@@ -381,7 +381,22 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       conversions,
     })
   }
-  return { rows: accepted, latestPeriod: latestPeriod || null, totalSpend }
+  const finalAccepted = (source?.platform === 'Swiggy Instamart' || source?.id === 'ads-instamart')
+    ? reconcileInstamartRollupRows(accepted, null, {
+      getDate: r => r.date,
+      getSpend: r => r.spend || 0,
+      getCampaignKey: r => r.campaignId || r.campaignName || '',
+      getEndDate: r => r.campaignEndDate || null,
+      asMonthly: (r, prevYm) => ({ ...r, granularity: 'month', date: null, month: prevYm }),
+    })
+    : accepted
+
+  const finalSpend = finalAccepted.reduce((s, r) => s + (r.spend || 0), 0)
+  const finalLatest = finalAccepted.reduce((max, r) => {
+    const p = r.date || r.month || ''
+    return p > max ? p : max
+  }, '')
+  return { rows: finalAccepted, latestPeriod: finalLatest || null, totalSpend: finalSpend }
 }
 
 export function autoDetectMapping(headers) {

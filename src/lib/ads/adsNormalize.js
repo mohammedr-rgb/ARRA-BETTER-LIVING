@@ -485,10 +485,119 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
   if (missingSpendCount > 0) health.warnings.push(`${missingSpendCount} row(s) had missing/blank spend values`)
   if (scaledSpendCount > 0) health.warnings.push(`${scaledSpendCount} row(s) had locale-scaled TOTAL_BUDGET_BURNT normalized via eCPC/eCPM`)
   if (rollupDateCount > 0) health.warnings.push(`${rollupDateCount} row(s) have Date in a month after CAMPAIGN_END_DATE (possible prior-month rollup)`)
-  if (health.duplicatesDropped > 0) health.warnings.push(`${health.duplicatesDropped} exact duplicate rows dropped`)
-  health.acceptedRows = rows.length
 
-  return { rows, health }
+  const finalRows = tabCfg.tab === 'Ads - Instamart' ? reconcileInstamartRollupRows(rows, health) : rows
+
+  if (health.duplicatesDropped > 0) health.warnings.push(`${health.duplicatesDropped} exact duplicate rows dropped`)
+  health.acceptedRows = finalRows.length
+  if (finalRows.length > 0) {
+    health.earliestPeriod = finalRows.reduce((min, r) => (!min || r.period < min ? r.period : min), null)
+    health.latestPeriod = finalRows.reduce((max, r) => (!max || r.period > max ? r.period : max), null)
+  }
+
+  return { rows: finalRows, health }
+}
+
+function shiftYmIso(ym, deltaMonths) {
+  const [y, m] = ym.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1))
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+function medianNum(values) {
+  if (!values.length) return 0
+  const s = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(s.length / 2)
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
+}
+
+/**
+ * Detects YYYY-MM-01 prior-month rollup dumps in daily Instamart rows:
+ * - Drops rows whose campaign already has daily rows in the prior month (avoiding double-counting)
+ * - Re-attributes missing prior-month campaigns from YYYY-MM-01 back to monthly YYYY-(MM-1)
+ */
+export function reconcileInstamartRollupRows(rows = [], health = null, {
+  getDate = r => r.date,
+  getSpend = r => r.spend || 0,
+  getCampaignKey = r => r.campaign_id || r.campaign_name || '',
+  getEndDate = r => r.campaign_end_date || null,
+  asMonthly = (r, prevYm) => ({ ...r, granularity: 'month', date: null, month: prevYm, period: prevYm }),
+} = {}) {
+  const byDate = new Map()
+  for (const r of rows) {
+    const dt = getDate(r)
+    if (!dt) continue
+    if (!byDate.has(dt)) byDate.set(dt, [])
+    byDate.get(dt).push(r)
+  }
+
+  const rollupDates = new Map()
+  for (const [dt, dayRows] of byDate.entries()) {
+    if (!dt.endsWith('-01')) continue
+    const ym = dt.slice(0, 7)
+    const prevYm = shiftYmIso(ym, -1)
+
+    const otherDaySpends = []
+    const prevCampSpends = new Map()
+    for (const [otherDt, oRows] of byDate.entries()) {
+      if (otherDt.slice(0, 7) === ym && otherDt !== dt) {
+        otherDaySpends.push(oRows.reduce((s, x) => s + getSpend(x), 0))
+      }
+      if (otherDt.slice(0, 7) === prevYm) {
+        for (const x of oRows) {
+          const ck = getCampaignKey(x)
+          if (ck) prevCampSpends.set(ck, (prevCampSpends.get(ck) || 0) + getSpend(x))
+        }
+      }
+    }
+
+    const daySpend = dayRows.reduce((s, x) => s + getSpend(x), 0)
+    const med = medianNum(otherDaySpends)
+    if (!(daySpend > Math.max(50000, med * 5))) continue
+
+    const hasPastEnd = dayRows.some(r => {
+      const end = getEndDate(r)
+      return end && end.slice(0, 7) < ym
+    })
+    const matchesPriorCamp = dayRows.some(r => {
+      const ck = getCampaignKey(r)
+      const prevSum = ck ? (prevCampSpends.get(ck) || 0) : 0
+      const sp = getSpend(r)
+      return prevSum > 500 && sp > 0 && Math.abs(sp - prevSum) / Math.max(sp, prevSum) <= 0.1
+    })
+    if (hasPastEnd || matchesPriorCamp) {
+      rollupDates.set(dt, { prevYm, prevCampSpends })
+    }
+  }
+
+  if (!rollupDates.size) return rows
+
+  const out = []
+  let droppedDups = 0
+  let movedCount = 0
+  for (const r of rows) {
+    const dt = getDate(r)
+    const info = dt ? rollupDates.get(dt) : null
+    if (!info) {
+      out.push(r)
+      continue
+    }
+    const ck = getCampaignKey(r)
+    const prevSum = ck ? (info.prevCampSpends.get(ck) || 0) : 0
+    const sp = getSpend(r)
+    if (prevSum > 0 && (sp === 0 || prevSum >= sp * 0.5)) {
+      droppedDups += 1
+      continue
+    }
+    movedCount += 1
+    out.push(asMonthly(r, info.prevYm))
+  }
+
+  if (health?.warnings) {
+    const datesTxt = [...rollupDates.keys()].join(', ')
+    health.warnings.push(`Reconciled prior-month rollup on ${datesTxt}: dropped ${droppedDups} duplicate(s), moved ${movedCount} campaign(s) to prior month`)
+  }
+  return out
 }
 
 export async function fetchAdsTabCSV(tabCfg, spreadsheetId = adsConfig.spreadsheetId) {

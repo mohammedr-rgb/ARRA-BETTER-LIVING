@@ -239,6 +239,7 @@ export function filterAdsRows(rows = [], filters = {}) {
     platform = 'All',
     adType = 'All',
     campaign = 'All',
+    brand = 'All',
     search = '',
     dateFrom = '',
     dateTo = '',
@@ -252,6 +253,7 @@ export function filterAdsRows(rows = [], filters = {}) {
     if (platform && platform !== 'All' && r.platform !== platform && r.channel_label !== platform) return false
     if (adType && adType !== 'All' && r.ad_type !== adType && r.ad_type_detail !== adType) return false
     if (campaign && campaign !== 'All' && r.campaign_name !== campaign && r.campaign_id !== campaign) return false
+    if (brand && brand !== 'All' && (r.brand_name || '') !== brand) return false
     if (dateFrom || dateTo) {
       if (r.date) {
         if (dateFrom && r.date < dateFrom) return false

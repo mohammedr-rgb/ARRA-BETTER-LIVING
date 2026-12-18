@@ -143,6 +143,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const [selectedPlatform, setSelectedPlatform] = useState('All')
   const [selectedAdType, setSelectedAdType] = useState('All')
   const [selectedCampaign, setSelectedCampaign] = useState('All')
+  const [selectedBrand, setSelectedBrand] = useState('All')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [activeRange, setActiveRange] = useState('all')
@@ -153,6 +154,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     setSelectedPlatform(p)
     setSelectedAdType('All')
     setSelectedCampaign('All')
+    setSelectedBrand('All')
   }, [])
 
   useEffect(() => {
@@ -210,6 +212,11 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     [platformScopedRows],
   )
 
+  const brandOptions = useMemo(
+    () => ['All', ...[...new Set(platformScopedRows.map(r => r.brand_name).filter(Boolean))].sort()],
+    [platformScopedRows],
+  )
+
   const campaignOptions = useMemo(
     () => ['All', ...[...new Set(platformScopedRows.map(r => r.campaign_name).filter(Boolean))].sort()],
     [platformScopedRows],
@@ -224,10 +231,11 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     platform: selectedPlatform,
     adType: selectedAdType,
     campaign: selectedCampaign,
+    brand: selectedBrand,
     dateFrom,
     dateTo,
     search,
-  }), [selectedPlatform, selectedAdType, selectedCampaign, dateFrom, dateTo, search])
+  }), [selectedPlatform, selectedAdType, selectedCampaign, selectedBrand, dateFrom, dateTo, search])
 
   const kpis = useMemo(() => computeComparisonKPIs(rawRows, filters), [rawRows, filters])
 
@@ -341,7 +349,7 @@ export default function AdsTab({ globalPlatform = 'All' }) {
         {/* ATTRIBUTION NOTICE */}
         <div style={{ marginTop: 10, padding: '7px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
           <strong>Channel Attribution Note:</strong>
-          {' '}<strong>Swiggy Instamart</strong> reports Campaign-level (grouped by Month via Start/End dates) 7d/14d Orders &amp; GMV · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold (no Clicks/Orders) · <strong>Amazon Vendor</strong> maps <em>Campaign budget amount</em> → Total Spend &amp; <em>Total cost</em> → Ad Revenue (Monthly, no Impressions/Orders).
+          {' '}<strong>Swiggy Instamart</strong> reports Daily campaign Impressions, Clicks, ATC, Orders &amp; GMV across <em>GEM&apos;S GOLD</em> and <em>GEM EDIBLE OILS PVT LIMITED</em> (use Brand filter to match individual portal accounts) · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold · <strong>Amazon Vendor</strong> maps <em>Campaign budget amount</em> → Total Spend &amp; <em>Total cost</em> → Ad Revenue (Monthly).
         </div>
 
         {loadError && (
@@ -365,6 +373,11 @@ export default function AdsTab({ globalPlatform = 'All' }) {
           <select aria-label="Ads type filter" value={selectedAdType} onChange={e => setSelectedAdType(e.target.value)} style={controlStyle}>
             {adTypeOptions.map(t => <option key={t} value={t}>{t === 'All' ? 'All Ad Types' : t}</option>)}
           </select>
+          {brandOptions.length > 1 && (
+            <select aria-label="Brand filter" value={selectedBrand} onChange={e => setSelectedBrand(e.target.value)} style={controlStyle}>
+              {brandOptions.map(b => <option key={b} value={b}>{b === 'All' ? 'All Brands' : b}</option>)}
+            </select>
+          )}
           <select aria-label="Campaign filter" value={selectedCampaign} onChange={e => setSelectedCampaign(e.target.value)} style={{ ...controlStyle, maxWidth: 220 }}>
             {campaignOptions.map(c => <option key={c} value={c}>{c === 'All' ? 'All Campaigns' : c}</option>)}
           </select>

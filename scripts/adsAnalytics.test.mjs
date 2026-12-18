@@ -750,3 +750,43 @@ test('normalizeAdsTabRows and normalizeAdsSource handle daily Ads - Instamart Da
   assert.equal(v2.latestPeriod, '2026-12-16')
   assert.equal(Math.round(v2.totalSpend * 100) / 100, 8754.98)
 })
+
+test('reconcileInstamartRollupRows strips prior-month duplicates on YYYY-MM-01, moves missing campaigns to prior month, and supports Brand filter', () => {
+  const tabCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+  }
+  const grid = [
+    ['Date', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE', 'BRAND_NAME', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_GMV', 'TOTAL_CONVERSIONS'],
+    // Daily Nov rows for Camp A (sum = 3000)
+    ['2026-11-15', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '3000', '1500', '20', '5000', '10'],
+    ['2026-11-30', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '3000', '1500', '20', '5000', '10'],
+    // 2026-12-01 prior-month rollup dump: cA duplicates Nov (3000), cB only ran in Nov (end 30/11/2026, spend 60000)
+    ['2026-12-01', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '6000', '3000', '40', '10000', '20'],
+    ['2026-12-01', 'cB', 'Incremental - SILB', '01/11/2026', '30/11/2026', 'GEM EDIBLE OILS PVT LIMITED', '150000', '60000', '900', '250000', '500'],
+    // Normal Dec daily rows
+    ['2026-12-02', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '2000', '1000', '15', '8000', '15'],
+    ['2026-12-03', 'cC', 'GOPINATH', '30/09/2026', '', 'GEM EDIBLE OILS PVT LIMITED', '4000', '2000', '30', '9000', '20'],
+  ]
+
+  const res = normalizeAdsTabRows(tabCfg, grid)
+  // Duplicate cA on 2026-12-01 is dropped -> 5 rows total
+  assert.equal(res.rows.length, 5)
+  // cB moved from 2026-12-01 to monthly 2026-11
+  const movedB = res.rows.find(r => r.campaign_id === 'cB')
+  assert.equal(movedB.month, '2026-11')
+  assert.equal(movedB.date, null)
+  assert.equal(movedB.granularity, 'month')
+
+  // Dec contains ONLY true Dec daily rows (1000 + 2000 = 3000, not 66000)
+  const decAll = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', dateFrom: '2026-12-01', dateTo: '2026-12-31' })
+  assert.equal(decAll.reduce((s, r) => s + r.spend, 0), 3000)
+
+  // Brand filter isolates GEM'S GOLD (1000)
+  const decGold = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', brand: "GEM'S GOLD", dateFrom: '2026-12-01', dateTo: '2026-12-31' })
+  assert.equal(decGold.reduce((s, r) => s + r.spend, 0), 1000)
+})
