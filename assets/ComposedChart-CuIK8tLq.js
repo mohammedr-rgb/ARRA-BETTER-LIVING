@@ -1,1 +1,0 @@
-import{ot as e,rt as t}from"./index-DiibpnEl.js";import{n,tt as r}from"./BarChart-Bl87oq-l.js";var i=e(t()),a=[`axis`],o=(0,i.forwardRef)((e,t)=>i.createElement(n,{chartName:`ComposedChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:r,categoricalChartProps:e,ref:t}));export{o as t};
