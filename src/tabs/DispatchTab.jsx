@@ -199,7 +199,10 @@ export default function DispatchTab({ data, allData, onOpenPO }) {
   const feed = useSalesFeed()
   const config = feed?.config || { platformAliases: {} }
   const sourceData = feed?.sourceData || { inventory: [], sales: [], ads: [] }
-  const [selectedMonths, setSelectedMonths] = useState(() => new Set())
+  const [selectedMonths, setSelectedMonths] = useState(() => {
+    const now = new Date()
+    return new Set([now.getFullYear() * 12 + now.getMonth()])
+  })
   const [priorityPlatformFilter, setPriorityPlatformFilter] = useState('All')
   const [prioritySwiggyTagFilter, setPrioritySwiggyTagFilter] = useState(SWIGGY_TAG_ALL)
   const [priorityStatusFilter, setPriorityStatusFilter] = useState('All SLA')

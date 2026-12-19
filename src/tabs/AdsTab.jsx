@@ -146,9 +146,18 @@ export default function AdsTab({ globalPlatform = 'All', drillContext = null }) 
   const [selectedBrand, setSelectedBrand] = useState('All')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [activeRange, setActiveRange] = useState('all')
+  const [activeRange, setActiveRange] = useState('yesterday')
   const [search, setSearch] = useState('')
   const [trendGranularity, setTrendGranularity] = useState('auto')
+
+  useEffect(() => {
+    if (!rawRows.length || activeRange !== 'yesterday' || dateFrom || dateTo || drillContext?.from || drillContext?.to) return
+    const { dateFrom: yFrom, dateTo: yTo } = computeQuickDateRange(rawRows, 'yesterday')
+    if (yFrom && yTo) {
+      setDateFrom(yFrom)
+      setDateTo(yTo)
+    }
+  }, [rawRows, activeRange, dateFrom, dateTo, drillContext])
 
   useEffect(() => {
     if (!drillContext) return

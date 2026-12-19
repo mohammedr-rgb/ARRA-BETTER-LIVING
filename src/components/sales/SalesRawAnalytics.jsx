@@ -161,7 +161,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
   const { config, sourceData, loading, lastSynced, refresh } = useSalesFeed()
 
   // Global dashboard filters
-  const [rangePreset, setRangePreset] = useState('30D')
+  const [rangePreset, setRangePreset] = useState('YESTERDAY')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const initialQcPlatform = toQCommercePlatform(globalPlatform)
@@ -1282,10 +1282,10 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
             <option value="All">All Cities</option>
             {cities.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
-          {(platformFilter !== 'All' || adsBrandFilter !== 'All' || categoryFilter !== 'All' || cityFilter !== 'All' || rangePreset !== '30D') && (
+          {(platformFilter !== 'All' || adsBrandFilter !== 'All' || categoryFilter !== 'All' || cityFilter !== 'All' || rangePreset !== 'YESTERDAY') && (
             <button
               type="button"
-              onClick={() => { setRangePreset('30D'); setFrom(''); setTo(''); setPlatformFilter('All'); setAdsBrandFilter('All'); setCategoryFilter('All'); setCityFilter('All') }}
+              onClick={() => { setRangePreset('YESTERDAY'); setFrom(''); setTo(''); setPlatformFilter('All'); setAdsBrandFilter('All'); setCategoryFilter('All'); setCityFilter('All') }}
               style={{ ...controlStyle, background: '#334155', cursor: 'pointer', fontWeight: 600 }}
             >
               Reset

@@ -168,6 +168,8 @@ function DashboardInner({ authUser, onLogout }) {
     if (opts?.platform !== undefined) setGlobalPlatform(opts.platform)
     if (opts?.from || opts?.to || opts?.brand) {
       setDrillContext({ from: opts.from || '', to: opts.to || '', brand: opts.brand || '', nonce: Date.now() })
+    } else {
+      setDrillContext(null)
     }
     updateURL(newTab, nextPlat, null)
   }, [globalPlatform, updateURL])

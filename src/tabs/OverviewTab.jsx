@@ -132,7 +132,7 @@ export default function OverviewTab({
   isRefreshing = false,
 }) {
   const salesFeed = useSalesFeed()
-  const [preset, setPreset] = useState('7d')
+  const [preset, setPreset] = useState('yesterday')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [show2dPicker, setShow2dPicker] = useState(false)

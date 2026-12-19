@@ -40,7 +40,10 @@ export default function DashboardTab({
   const [opsSubTab, setOpsSubTab] = useState('overview') // 'overview' | 'orders' | 'dispatch' | 'inventory' | 'logistics'
   const [drill, setDrill] = useState(null)
   const [cityMetric, setCityMetric] = useState('orders')
-  const [selectedMonths, setSelectedMonths] = useState(() => new Set())
+  const [selectedMonths, setSelectedMonths] = useState(() => {
+    const now = new Date()
+    return new Set([now.getFullYear() * 12 + now.getMonth()])
+  })
 
   // Operations & PO Pipeline month filter reconciles by Invoice Date (matching Month-wise Overview & Dispatch Reconciliation)
   const getRowDate = (r) => parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])

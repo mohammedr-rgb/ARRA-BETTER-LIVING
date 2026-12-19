@@ -43,7 +43,20 @@ export default function JioMartTab() {
   const [search, setSearch] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [dateMode, setDateMode] = useState('yesterday')
   const [statusFilter, setStatusFilter] = useState('All')
+
+  useEffect(() => {
+    if (dateMode !== 'yesterday' || !data.orders.length) return
+    const maxIso = data.orders.reduce((mx, r) => {
+      const d = parseSheetDate(r.orderDate, true)
+      const iso = d ? d.toISOString().slice(0, 10) : ''
+      return iso > mx ? iso : mx
+    }, '')
+    const yIso = resolveYesterdayIso(maxIso)
+    setDateFrom(yIso)
+    setDateTo(yIso)
+  }, [data.orders, dateMode])
 
   const refresh = useCallback(async () => {
     const current = loadJioMartConfig()
@@ -123,6 +136,7 @@ export default function JioMartTab() {
                   return iso > mx ? iso : mx
                 }, '')
                 const yIso = resolveYesterdayIso(maxIso)
+                setDateMode('yesterday')
                 setDateFrom(yIso)
                 setDateTo(yIso)
               }}
@@ -133,14 +147,14 @@ export default function JioMartTab() {
             {(dateFrom || dateTo) && (
               <button
                 type="button"
-                onClick={() => { setDateFrom(''); setDateTo('') }}
+                onClick={() => { setDateMode('all'); setDateFrom(''); setDateTo('') }}
                 style={{ background: 'transparent', border: '1px solid #334155', borderRadius: 8, color: '#94a3b8', padding: '7px 10px', fontSize: 12, cursor: 'pointer' }}
               >
                 All Dates
               </button>
             )}
-            <input type="date" aria-label="From date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '6px 10px', fontSize: 12 }} />
-            <input type="date" aria-label="To date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '6px 10px', fontSize: 12 }} />
+            <input type="date" aria-label="From date" value={dateFrom} onChange={e => { setDateMode('custom'); setDateFrom(e.target.value) }} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '6px 10px', fontSize: 12 }} />
+            <input type="date" aria-label="To date" value={dateTo} onChange={e => { setDateMode('custom'); setDateTo(e.target.value) }} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#f1f5f9', padding: '6px 10px', fontSize: 12 }} />
             <button onClick={refresh} disabled={loading} style={{ background: '#2563eb', border: 0, color: '#fff', padding: '8px 14px', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12 }}>{loading ? 'Syncing…' : 'Sync now'}</button>
           </div>
         </div>

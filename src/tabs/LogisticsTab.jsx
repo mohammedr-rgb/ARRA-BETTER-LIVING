@@ -81,7 +81,10 @@ export default function LogisticsTab({ data = [], allData = [], globalPlatform =
   const isLiveSync = masterPoRows.length > 0
 
   // Tab-wide Filters (Month applies to the entire Logistics tab: KPIs, Platform P&L, Scorecard, Pending POs, RCA POs)
-  const [selectedMonth, setSelectedMonth] = useState('All')
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })
   const [selectedPlatform, setSelectedPlatform] = useState(globalPlatform || 'All')
   const [selectedCarrier, setSelectedCarrier] = useState('All')
   const [selectedCity, setSelectedCity] = useState('All')
