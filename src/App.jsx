@@ -10,7 +10,6 @@ import { toast } from './lib/toast'
 import { matchGlobalPlatform } from './lib/rulebook'
 import { PODetailsPage } from './components/PODetailsPage'
 import { AuthGate, UserBadge } from './components/AuthGate'
-import { CommandPalette } from './components/CommandPalette'
 import { fetchAllSupplementalSheets } from './lib/ai/dashboardDataHub'
 import aaraLogo from './assets/aara_logo_clean.png'
 
@@ -52,7 +51,6 @@ const SettingsTab = lazyWithRetry(() => import('./tabs/SettingsTab'))
 const SalesTab = lazyWithRetry(() => import('./tabs/SalesTab'))
 const PricingTab = lazyWithRetry(() => import('./tabs/PricingTab'))
 const AdsTab = lazyWithRetry(() => import('./tabs/AdsTab'))
-const AIAgentDrawer = lazyWithRetry(() => import('./components/AIAgentDrawer'))
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyTPATdTTq6ZOUHDyG37foHyVZgTfIfCBxjTSxs3vbbECkeAHUTTUrrOttSpKKCOVqMjA/exec'
 const FALLBACK_SHEET_URL = 'https://docs.google.com/spreadsheets/d/14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI/export?format=csv&gid=1664329820'
@@ -111,8 +109,6 @@ function DashboardInner({ authUser, onLogout }) {
     return params.get('po') || null
   })
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
-  const [cmdOpen, setCmdOpen] = useState(false)
-  const [aiOpen, setAiOpen] = useState(false)
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('arra_theme_v1') || 'light' } catch { return 'light' }
   })
@@ -347,21 +343,6 @@ function DashboardInner({ authUser, onLogout }) {
     return () => clearInterval(interval)
   }, [autoRefresh, loadData])
 
-  // Command palette (Cmd/Ctrl + K) and AI Agent Drawer (Cmd/Ctrl + J)
-  useEffect(() => {
-    const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setCmdOpen(v => !v)
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault()
-        setAiOpen(v => !v)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
   const platforms = useMemo(() => {
     const set = new Set()
     data.forEach(r => { if (r['Platform']) set.add(r['Platform']) })
@@ -582,22 +563,6 @@ function DashboardInner({ authUser, onLogout }) {
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => { setCmdOpen(true); closeNav() }}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text-secondary)', padding: '7px 10px', fontSize: 12, cursor: 'pointer' }}
-          >
-            <span>🔍 Quick Search</span>
-            <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘K</kbd>
-          </button>
-          <button
-            type="button"
-            onClick={() => { setAiOpen(true); closeNav() }}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--accent-soft)', border: '1px solid var(--accent-soft-border)', borderRadius: 8, color: 'var(--accent)', padding: '7px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-          >
-            <span>✨ Ask AARA AI</span>
-            <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘J</kbd>
-          </button>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
             <select value={platforms.includes(globalPlatform) ? globalPlatform : masterPoPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
@@ -606,21 +571,21 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
         </div>
         <nav>
-          <div className="sidebar-nav-group-label">Overview &amp; Operations</div>
+          <div className="sidebar-nav-group-label">Overview &amp; Growth, Profit &amp; Stock</div>
           {navItem('dashboard', '📈', 'Overview')}
-          {navItem('operations', '⚙️', 'Operations')}
-          {navItem('orders', '📦', 'Orders')}
-          {navItem('dispatch', '📤', 'Dispatch')}
-          {navItem('inventory', '🏭', 'Inventory & Plan')}
-          {navItem('logistics', '🚚', 'Logistics')}
-
-          <div className="sidebar-nav-group-label">Growth, Profit &amp; Stock</div>
           {navItem('sales', '📊', 'Q-Commerce Sales')}
           {navItem('ads', '📣', 'Ads')}
           {navItem('pricing', '🏷️', 'Pricing & MRP')}
           {navItem('jiomart', '📱', 'Jio Mart')}
           {navItem('stock', '🗃️', 'Channel Stock')}
           {navItem('performance', '🔬', 'Performance')}
+
+          <div className="sidebar-nav-group-label">Operations</div>
+          {navItem('operations', '⚙️', 'Operations')}
+          {navItem('orders', '📦', 'Orders')}
+          {navItem('dispatch', '📤', 'Dispatch')}
+          {navItem('inventory', '🏭', 'Inventory & Plan')}
+          {navItem('logistics', '🚚', 'Logistics')}
 
           <div className="sidebar-nav-group-label">Finance &amp; Governance</div>
           {navItem('finance', '💰', 'Finance')}
@@ -792,30 +757,6 @@ function DashboardInner({ authUser, onLogout }) {
           )}
         </div>
       </UserContext.Provider>
-
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        onSelectTab={handleTabChange}
-        data={data}
-        onOpenPO={openPOByNumber}
-      />
-
-      <Suspense fallback={null}>
-        <ErrorBoundary key="ai-drawer" onReset={() => setAiOpen(false)}>
-          <AIAgentDrawer
-            open={aiOpen}
-            onOpenChange={setAiOpen}
-            masterPoRows={data}
-            globalPlatform={globalPlatform}
-            onSelectTab={handleTabChange}
-            onOpenPO={openPOByNumber}
-            sharedExtraData={extraData}
-            onSyncSupplemental={refreshSupplemental}
-            syncingShared={syncingSupplemental}
-          />
-        </ErrorBoundary>
-      </Suspense>
     </>
   )
 }
