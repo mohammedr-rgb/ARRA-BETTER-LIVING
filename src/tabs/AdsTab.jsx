@@ -125,7 +125,7 @@ function AdsTrendTooltip({ active, payload, label, isWeekly }) {
   )
 }
 
-export default function AdsTab({ globalPlatform = 'All' }) {
+export default function AdsTab({ globalPlatform = 'All', drillContext = null }) {
   const salesFeed = useSalesFeed()
   const salesRows = useMemo(() => salesFeed?.sourceData?.sales || [], [salesFeed])
   const [alertRules, setAlertRules] = useState(() => ({ ...adsConfig.alerts }))
@@ -149,6 +149,16 @@ export default function AdsTab({ globalPlatform = 'All' }) {
   const [activeRange, setActiveRange] = useState('all')
   const [search, setSearch] = useState('')
   const [trendGranularity, setTrendGranularity] = useState('auto')
+
+  useEffect(() => {
+    if (!drillContext) return
+    if (drillContext.from) setDateFrom(drillContext.from)
+    if (drillContext.to) setDateTo(drillContext.to)
+    if (drillContext.from || drillContext.to) setActiveRange('')
+    if (drillContext.brand && (/instamart|swiggy/i.test(globalPlatform || '') || !globalPlatform || globalPlatform === 'All')) {
+      setSelectedBrand(drillContext.brand)
+    }
+  }, [drillContext, globalPlatform])
 
   const handleSelectPlatform = useCallback((p) => {
     setSelectedPlatform(p)

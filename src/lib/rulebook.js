@@ -73,7 +73,7 @@ function normalizeChannelCode(name) {
   return raw.slice(0, 3).toUpperCase()
 }
 
-function toIsoDate(d) {
+export function toIsoDate(d) {
   if (!(d instanceof Date) || Number.isNaN(d.getTime())) return ''
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -81,35 +81,35 @@ function toIsoDate(d) {
   return `${y}-${m}-${day}`
 }
 
-function toUtcIsoDate(d) {
+export function toUtcIsoDate(d) {
   if (!(d instanceof Date) || Number.isNaN(d.getTime())) return ''
   return d.toISOString().slice(0, 10)
 }
 
-function shiftIso(iso, deltaDays) {
+export function shiftIso(iso, deltaDays) {
   if (!iso) return ''
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
 }
 
-function daysBetweenIso(fromIso, toIso) {
+export function daysBetweenIso(fromIso, toIso) {
   if (!fromIso || !toIso) return 0
   const [fy, fm, fd] = fromIso.split('-').map(Number)
   const [ty, tm, td] = toIso.split('-').map(Number)
   return Math.max(1, Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000) + 1)
 }
 
-function pctDelta(curr, prev) {
+export function pctDelta(curr, prev) {
   if (curr == null || prev == null || prev === 0) return null
   return ((curr - prev) / Math.abs(prev)) * 100
 }
 
-function ppDelta(curr, prev) {
+export function ppDelta(curr, prev) {
   if (curr == null || prev == null) return null
   return curr - prev
 }
 
-function matchGlobalPlatform(platformName, globalPlatform) {
+export function matchGlobalPlatform(platformName, globalPlatform) {
   if (!globalPlatform || globalPlatform === 'All') return true
   const p = String(platformName || '').toLowerCase()
   const g = String(globalPlatform || '').toLowerCase()
@@ -124,7 +124,7 @@ function collectChannelCodes(set) {
   return [...new Set([...set].map(normalizeChannelCode).filter(Boolean))]
 }
 
-function buildJioMartSettlementMap(jiomart) {
+export function buildJioMartSettlementMap(jiomart) {
   const map = new Map()
   for (const p of jiomart?.payments || []) {
     const id = String(p?.orderItemId || '').trim()
@@ -134,14 +134,14 @@ function buildJioMartSettlementMap(jiomart) {
   return map
 }
 
-function resolveJioMartOrderIso(order, settlementById) {
+export function resolveJioMartOrderIso(order, settlementById) {
   const ordIso = toUtcIsoDate(parseSheetDate(order?.orderDate))
   if (ordIso) return ordIso
   const id = String(order?.orderId || order?.orderItemId || '').trim()
   return (id && settlementById?.get(id)) || ''
 }
 
-function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows = [], jiomartOrders = [] }) {
+export function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows = [], jiomartOrders = [] }) {
   let maxIso = ''
   for (const r of salesRows) {
     if (r?.date && r.date > maxIso) maxIso = r.date
@@ -169,13 +169,13 @@ function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows = [], ji
 }
 
 export function computeAlignedWindows(anchorIso, preset = '7d') {
-  if (preset === 'mtd') {
+  if (preset === 'mtd' || preset === 'mom') {
     const curFrom = `${anchorIso.slice(0, 7)}-01`
     const [y, m, d] = anchorIso.split('-').map(Number)
     const prevMonthDate = new Date(Date.UTC(y, m - 2, 1))
     const prevYm = prevMonthDate.toISOString().slice(0, 7)
     const prevMaxDay = new Date(Date.UTC(prevMonthDate.getUTCFullYear(), prevMonthDate.getUTCMonth() + 1, 0)).getUTCDate()
-    const prevToDay = Math.min(d, prevMaxDay)
+    const prevToDay = preset === 'mom' ? prevMaxDay : Math.min(d, prevMaxDay)
     const prevFrom = `${prevYm}-01`
     const prevTo = `${prevYm}-${String(prevToDay).padStart(2, '0')}`
     return {
@@ -185,18 +185,18 @@ export function computeAlignedWindows(anchorIso, preset = '7d') {
     }
   }
 
-  const span = preset === '30d' ? 30 : 7
+  const span = preset === '30d' ? 30 : preset === '2d' ? 2 : 7
   const curFrom = shiftIso(anchorIso, -(span - 1))
   const prevTo = shiftIso(curFrom, -1)
   const prevFrom = shiftIso(prevTo, -(span - 1))
   return {
-    preset: span === 30 ? '30d' : '7d',
+    preset: span === 30 ? '30d' : span === 2 ? '2d' : '7d',
     current: { from: curFrom, to: anchorIso, label: `${curFrom} .. ${anchorIso}` },
     previous: { from: prevFrom, to: prevTo, label: `${prevFrom} .. ${prevTo}` },
   }
 }
 
-function summarizeWindowSlice({
+export function summarizeWindowSlice({
   from,
   to,
   salesRows = [],
@@ -204,6 +204,7 @@ function summarizeWindowSlice({
   masterPoRows = [],
   jiomart = null,
   globalPlatform = 'All',
+  instamartBrand = 'All',
   logisticsAvgRatePerKg = 0,
 }) {
   const days = new Map()
@@ -226,6 +227,8 @@ function summarizeWindowSlice({
   const channels = new Set()
   let netSales = 0
   let grossSales = 0
+  let promoDeductions = 0
+  let returnsValue = 0
   let orders = 0
   let cogs = 0
   let totalUnits = 0
@@ -245,6 +248,7 @@ function summarizeWindowSlice({
 
     netSales += net
     grossSales += gross
+    if (gross > net) promoDeductions += (gross - net)
     orders += ord
     totalUnits += units
     tonnageKg += econ.derivedTonnageKg
@@ -278,14 +282,19 @@ function summarizeWindowSlice({
       const grossPaise = parseMoneyPaise(o.grossAmount)
       const qty = parseQuantity(o.qty)
       const lineNet = netPaise != null ? netPaise / 100 : (grossPaise != null ? grossPaise / 100 : 0)
+      const lineGross = grossPaise != null ? grossPaise / 100 : lineNet
       const status = String(o.status || '').trim().toLowerCase()
       const isReturn = /return|rto|cancel/i.test(status)
 
       const day = ensureDay(iso)
       if (!isReturn) {
         netSales += lineNet
-        grossSales += grossPaise != null ? grossPaise / 100 : lineNet
+        grossSales += lineGross
+        if (lineGross > lineNet) promoDeductions += (lineGross - lineNet)
         day.netSales += lineNet
+      } else {
+        grossSales += lineGross
+        returnsValue += lineGross
       }
       if (orderId && !seenOrders.has(orderId)) {
         seenOrders.add(orderId)
@@ -309,16 +318,28 @@ function summarizeWindowSlice({
   // Ad Spend: use daily rows directly when inside window, prorate monthly rows by day overlap
   let adSpend = 0
   let adRevenue = 0
+  let adAttributedSpend = 0
+  let adImpressions = 0
+  let adClicks = 0
+  let adOrders = 0
+  const brandTargetNorm = instamartBrand && instamartBrand !== 'All' ? String(instamartBrand).trim().toLowerCase() : ''
   const windowDays = daysBetweenIso(from, to)
   for (const r of adsRows) {
     if (!matchGlobalPlatform(r?.platform, globalPlatform)) continue
+    if (brandTargetNorm) {
+      const rb = String(r?.brand_name || r?.brand || '').trim().toLowerCase()
+      if ((String(r?.platform || '').toLowerCase().includes('instamart') || rb) && rb !== brandTargetNorm) continue
+    }
     const sp = r?.spend ?? 0
-    const rev = r?.adRevenue ?? 0
-    if (!sp && !rev) continue
+    const rev = r?.adRevenue ?? r?.ad_revenue ?? r?.attributedSales ?? 0
+    const imps = r?.impressions ?? 0
+    const clk = r?.clicks ?? 0
+    const ord = r?.orders ?? r?.conversions ?? 0
+    if (!sp && !rev && !imps) continue
+    let factor = 0
     if (r.date) {
       if (r.date < from || r.date > to) continue
-      adSpend += sp
-      adRevenue += rev
+      factor = 1
       const day = ensureDay(r.date)
       day.adSpend += sp
     } else if (r.month) {
@@ -331,11 +352,16 @@ function summarizeWindowSlice({
       const overlapEnd = to < mEnd ? to : mEnd
       if (overlapStart <= overlapEnd) {
         const overlapDays = daysBetweenIso(overlapStart, overlapEnd)
-        const ratio = overlapDays / mLastDay
-        adSpend += sp * ratio
-        adRevenue += rev * ratio
+        factor = overlapDays / mLastDay
       }
     }
+    if (factor <= 0) continue
+    adSpend += sp * factor
+    adRevenue += rev * factor
+    if (rev > 0) adAttributedSpend += sp * factor
+    adImpressions += imps * factor
+    adClicks += clk * factor
+    adOrders += ord * factor
   }
 
   // Master PO Freight & RTO inside window
@@ -401,6 +427,9 @@ function summarizeWindowSlice({
 
   const aov = orders > 0 ? netSales / orders : null
   const mer = adSpend > 0 ? netSales / adSpend : null
+  const adRoas = adRevenue > 0 && adAttributedSpend > 0 ? adRevenue / adAttributedSpend : null
+  const adAcos = adRevenue > 0 && adAttributedSpend > 0 ? (adAttributedSpend / adRevenue) * 100 : null
+  const tacosPct = netSales > 0 ? (adSpend / netSales) * 100 : null
   const logisticsPct = poInvoicedValue > 0 && poFreight > 0 ? (poFreight / poInvoicedValue) * 100 : null
   const rtoRate = totalOutcomes > 0 ? (rtoCount / totalOutcomes) * 100 : null
 
@@ -427,16 +456,28 @@ function summarizeWindowSlice({
   return {
     netSales,
     grossSales,
+    promoDeductions,
+    returnsValue,
     orders,
+    totalUnits,
     aov,
     adSpend,
     adRevenue,
+    adAttributedSpend,
+    adImpressions,
+    adClicks,
+    adOrders,
     mer,
+    adRoas,
+    adAcos,
+    tacosPct,
     logisticsPct,
     rtoRate,
     contributionMargin,
     cogs,
     allocatedFreight,
+    poFreight,
+    poInvoicedValue,
     costCoveragePct,
     hasEstimatedCost,
     channels: collectChannelCodes(channels),

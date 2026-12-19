@@ -36,6 +36,7 @@ function lazyWithRetry(importer) {
   )
 }
 
+const OverviewTab = lazyWithRetry(() => import('./tabs/OverviewTab'))
 const DashboardTab = lazyWithRetry(() => import('./tabs/DashboardTab'))
 const OrdersTab = lazyWithRetry(() => import('./tabs/OrdersTab'))
 const InventoryTab = lazyWithRetry(() => import('./tabs/InventoryTab'))
@@ -111,7 +112,22 @@ function DashboardInner({ authUser, onLogout }) {
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
   const [cmdOpen, setCmdOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('arra_theme_v1') || 'light' } catch { return 'light' }
+  })
+  const [drillContext, setDrillContext] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    const from = params.get('from') || ''
+    const to = params.get('to') || ''
+    const brand = params.get('brand') || ''
+    return (from || to || brand) ? { from, to, brand, nonce: 0 } : null
+  })
   const [extraData, setExtraData] = useState(null)
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    try { localStorage.setItem('arra_theme_v1', theme) } catch { /* ignore */ }
+  }, [theme])
   const [syncingSupplemental, setSyncingSupplemental] = useState(false)
   const hasDataRef = useRef(data.length > 0)
   useEffect(() => { hasDataRef.current = data.length > 0 }, [data.length])
@@ -148,10 +164,15 @@ function DashboardInner({ authUser, onLogout }) {
     window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`)
   }, [])
 
-  const handleTabChange = useCallback((newTab) => {
+  const handleTabChange = useCallback((newTab, opts = null) => {
     setViewPO(null)
     setTab(newTab)
-    updateURL(newTab, globalPlatform, null)
+    const nextPlat = opts?.platform !== undefined ? opts.platform : globalPlatform
+    if (opts?.platform !== undefined) setGlobalPlatform(opts.platform)
+    if (opts?.from || opts?.to || opts?.brand) {
+      setDrillContext({ from: opts.from || '', to: opts.to || '', brand: opts.brand || '', nonce: Date.now() })
+    }
+    updateURL(newTab, nextPlat, null)
   }, [globalPlatform, updateURL])
 
   const handlePlatformChange = useCallback((newPlatform) => {
@@ -524,10 +545,37 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
         </div>
         <div style={{ padding: '8px 16px 4px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', paddingLeft: 4 }}>THEME</span>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {[
+                { id: 'light', label: '☀️ Light' },
+                { id: 'dark', label: '🌙 Dark' },
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTheme(opt.id)}
+                  style={{
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid ' + (theme === opt.id ? 'var(--accent)' : 'transparent'),
+                    background: theme === opt.id ? 'var(--accent)' : 'transparent',
+                    color: theme === opt.id ? '#fff' : 'var(--text-secondary)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => { setCmdOpen(true); closeNav() }}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#0f172a', border: '1px solid #334155', borderRadius: 8, color: '#94a3b8', padding: '7px 10px', fontSize: 12, cursor: 'pointer' }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text-secondary)', padding: '7px 10px', fontSize: 12, cursor: 'pointer' }}
           >
             <span>🔍 Quick Search</span>
             <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘K</kbd>
@@ -535,21 +583,22 @@ function DashboardInner({ authUser, onLogout }) {
           <button
             type="button"
             onClick={() => { setAiOpen(true); closeNav() }}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(59, 130, 246, 0.14)', border: '1px solid rgba(99, 102, 241, 0.45)', borderRadius: 8, color: '#e0e7ff', padding: '7px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--accent-soft)', border: '1px solid var(--accent-soft-border)', borderRadius: 8, color: 'var(--accent)', padding: '7px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
           >
             <span>✨ Ask AARA AI</span>
             <kbd className="kbd" style={{ padding: '2px 5px', fontSize: 10 }}>⌘J</kbd>
           </button>
           <div>
-            <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
-            <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: '#1e293b', border: '1px solid #475569', borderRadius: 6, color: '#f1f5f9', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
+            <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
               {platforms.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
         </div>
         <nav>
-          <div className="sidebar-nav-group-label">Executive &amp; Operations</div>
-          {navItem('dashboard', '📈', 'Dashboard')}
+          <div className="sidebar-nav-group-label">Overview &amp; Operations</div>
+          {navItem('dashboard', '📈', 'Overview')}
+          {navItem('operations', '⚙️', 'Operations')}
           {navItem('orders', '📦', 'Orders')}
           {navItem('dispatch', '📤', 'Dispatch')}
           {navItem('inventory', '🏭', 'Inventory & Plan')}
@@ -568,9 +617,9 @@ function DashboardInner({ authUser, onLogout }) {
           {navItem('reports', '📋', 'Reports')}
           {navItem('settings', '⚙️', 'Settings')}
         </nav>
-        <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid #334155' }}>
+        <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid var(--border)' }}>
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 11, color: '#64748b', marginBottom: 6, fontWeight: 600 }}>AUTO-REFRESH</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>AUTO-REFRESH</div>
             <div style={{ display: 'flex', gap: 4 }}>
               {[0, 5, 15, 30].map(min => (
                 <button
@@ -579,10 +628,10 @@ function DashboardInner({ authUser, onLogout }) {
                   style={{
                     flex: 1,
                     padding: '6px 4px',
-                    background: autoRefresh === min ? 'rgba(59,130,246,0.2)' : 'transparent',
-                    border: '1px solid ' + (autoRefresh === min ? '#3b82f6' : '#334155'),
+                    background: autoRefresh === min ? 'var(--accent-soft)' : 'transparent',
+                    border: '1px solid ' + (autoRefresh === min ? 'var(--accent)' : 'var(--border)'),
                     borderRadius: 4,
-                    color: autoRefresh === min ? '#3b82f6' : '#64748b',
+                    color: autoRefresh === min ? 'var(--accent)' : 'var(--text-muted)',
                     fontSize: 10,
                     cursor: 'pointer'
                   }}
@@ -653,8 +702,21 @@ function DashboardInner({ authUser, onLogout }) {
           ) : (
             <div key={tab} className="tab-pane">
               <Suspense fallback={<DashboardSkeleton />}>
-                <ErrorBoundary key="dashboard">
-                  {tab === 'dashboard' && renderOrderDataTab(() => (
+                <ErrorBoundary key="overview">
+                  {(tab === 'dashboard' || tab === 'overview') && (
+                    <OverviewTab
+                      masterPoRows={data}
+                      extraData={extraData}
+                      globalPlatform={globalPlatform}
+                      onPlatformChange={handlePlatformChange}
+                      onSelectTab={handleTabChange}
+                      onRefresh={() => { loadData(true); salesFeed?.refresh?.(); refreshSupplemental(true) }}
+                      isRefreshing={isRefreshing || salesFeed?.loading || syncingSupplemental}
+                    />
+                  )}
+                </ErrorBoundary>
+                <ErrorBoundary key="operations">
+                  {tab === 'operations' && renderOrderDataTab(() => (
                     <DashboardTab
                       data={filteredData}
                       allData={data}
@@ -676,13 +738,13 @@ function DashboardInner({ authUser, onLogout }) {
                   ))}
                 </ErrorBoundary>
                 <ErrorBoundary key="sales">
-                  {tab === 'sales' && <SalesTab globalPlatform={globalPlatform} masterPoRows={data} onOpenPO={openPO} />}
+                  {tab === 'sales' && <SalesTab globalPlatform={globalPlatform} masterPoRows={data} onOpenPO={openPO} drillContext={drillContext} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="pricing">
                   {tab === 'pricing' && <PricingTab data={filteredData} allData={data} globalPlatform={globalPlatform} onRefresh={() => { loadData(true); salesFeed?.refresh?.() }} isRefreshing={isRefreshing} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="ads">
-                  {tab === 'ads' && <AdsTab globalPlatform={globalPlatform} />}
+                  {tab === 'ads' && <AdsTab globalPlatform={globalPlatform} drillContext={drillContext} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="jiomart">
                   {tab === 'jiomart' && <JioMartTab />}

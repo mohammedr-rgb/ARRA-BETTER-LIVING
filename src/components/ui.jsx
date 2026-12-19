@@ -4,10 +4,10 @@ import { mdmToISO, isoToMdm, downloadCSV } from '../lib/utils'
 import { setToastDispatch, clearToastDispatch } from '../lib/toast'
 
 const dateInputStyle = {
-  background: '#1e293b',
-  border: '1px solid #334155',
+  background: 'var(--bg-card)',
+  border: '1px solid var(--border)',
   borderRadius: 8,
-  color: '#f1f5f9',
+  color: 'var(--text-primary)',
   padding: '8px 12px',
   fontSize: 13,
 }
@@ -16,15 +16,15 @@ export function Tooltip({ children, style, role = 'tooltip', id }) {
   return <div className="popover" style={style} role={role} id={id}>{children}</div>
 }
 
-export function TooltipRow({ label, value, valueColor = '#f1f5f9' }) {
+export function TooltipRow({ label, value, valueColor = 'var(--text-primary)' }) {
   return (
-    <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 4 }}>
+    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
       {label}: <span style={{ color: valueColor, fontWeight: 600 }}>{value}</span>
     </div>
   )
 }
 
-export function StatCard({ label, icon, color = '#3b82f6', value, valueColor, change, changeColor = '#94a3b8', delta, deltaTitle = 'vs previous 30 days', tooltip, tooltipStyle, clickToToggleTooltip = false, style }) {
+export function StatCard({ label, icon, color = 'var(--accent)', value, valueColor, change, changeColor = 'var(--text-secondary)', delta, deltaTitle = 'vs previous 30 days', tooltip, tooltipStyle, clickToToggleTooltip = false, style }) {
   const [open, setOpen] = useState(false)
   const tid = useId()
   const show = tooltip ? open : false
@@ -95,9 +95,9 @@ export function ProfileSection() {
 export function DateRangePicker({ from, to, onFrom, onTo, style }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', ...style }}>
-      <label style={{ color: '#94a3b8', fontSize: 13, fontWeight: 500 }}>From</label>
+      <label style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 500 }}>From</label>
       <input type="date" value={mdmToISO(from)} onChange={e => onFrom(isoToMdm(e.target.value))} style={dateInputStyle} />
-      <label style={{ color: '#94a3b8', fontSize: 13, fontWeight: 500 }}>To</label>
+      <label style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 500 }}>To</label>
       <input type="date" value={mdmToISO(to)} onChange={e => onTo(isoToMdm(e.target.value))} style={dateInputStyle} />
     </div>
   )
@@ -128,7 +128,7 @@ export function RangePresets({ onFrom, onTo, style }) {
         <button
           key={p.label}
           onClick={() => apply(p)}
-          style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#94a3b8', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+          style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-secondary)', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
         >
           {p.label}
         </button>

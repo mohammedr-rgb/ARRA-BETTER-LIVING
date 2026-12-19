@@ -146,7 +146,7 @@ function shiftIso(iso, deltaDays) {
   return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
 }
 
-export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows = [], onOpenPO }) {
+export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows = [], onOpenPO, drillContext = null }) {
   const { config, sourceData, loading, lastSynced, refresh } = useSalesFeed()
 
   // Global dashboard filters
@@ -189,6 +189,19 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [globalPlatform])
+
+  // Sync Overview deep-link drillContext (date window & brand) when navigated from Overview "View details ->"
+  useEffect(() => {
+    if (!drillContext) return
+    if (drillContext.from && drillContext.to) {
+      setRangePreset('CUSTOM')
+      setFrom(drillContext.from)
+      setTo(drillContext.to)
+    }
+    if (drillContext.brand && platformFilter === 'Swiggy Instamart') {
+      setAdsBrandFilter(drillContext.brand)
+    }
+  }, [drillContext, platformFilter])
 
   // Normalize default GEM'S GOLD casing once adsBrands loads while on Swiggy Instamart
   useEffect(() => {

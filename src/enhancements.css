@@ -36,7 +36,7 @@
 
 /* === LOADING SKELETON === */
 .skeleton {
-  background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--border) 50%, var(--bg-subtle) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
   border-radius: 8px;
@@ -74,10 +74,8 @@
 }
 
 .stat-card:hover {
-  transform: translateY(-4px) scale(1.01);
-  box-shadow: 
-    0 12px 40px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(59, 130, 246, 0.1);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .stat-card .stat-icon {
@@ -85,7 +83,7 @@
 }
 
 .stat-card:hover .stat-icon {
-  transform: scale(1.1) rotate(5deg);
+  transform: scale(1.06) rotate(3deg);
 }
 
 .stat-card .stat-value {
@@ -93,14 +91,14 @@
 }
 
 .stat-card:hover .stat-value {
-  color: #fff;
-  text-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
+  color: var(--text-primary);
 }
 
 /* === ENHANCED CHART CARDS === */
 .chart-card {
   position: relative;
   overflow: visible;
+  box-shadow: var(--shadow-sm);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -112,13 +110,13 @@
   right: 0;
   bottom: 0;
   border-radius: inherit;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.03) 0%, transparent 50%);
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.025) 0%, transparent 50%);
   pointer-events: none;
 }
 
 .chart-card:hover {
-  border-color: rgba(59, 130, 246, 0.3);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  border-color: var(--accent-soft-border);
+  box-shadow: var(--shadow-md);
 }
 
 /* === ENHANCED TABLE ROWS === */
@@ -129,22 +127,23 @@
 
 .recent-orders tbody tr:nth-child(odd),
 .data-table tbody tr:nth-child(odd) {
-  background: #141c33;
+  background: var(--bg-row-odd);
 }
 
 .recent-orders tbody tr:nth-child(even),
 .data-table tbody tr:nth-child(even) {
-  background: #0f1729;
+  background: var(--bg-row-even);
 }
 
 .recent-orders tbody tr:hover,
 .data-table tbody tr:hover {
+  background: var(--bg-row-hover);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .recent-orders tbody tr:hover td,
 .data-table tbody tr:hover td {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 /* === STATUS PILL ENHANCEMENTS === */
@@ -180,7 +179,7 @@
 /* === SIDEBAR ENHANCEMENTS === */
 .sidebar {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-sm);
 }
 
 .sidebar nav a {
@@ -206,8 +205,9 @@
 }
 
 .sidebar nav a.active {
-  background: linear-gradient(90deg, rgba(59, 130, 246, 0.2), rgba(59, 130, 246, 0.1));
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
 }
 
 /* === BUTTON ENHANCEMENTS === */
@@ -306,15 +306,14 @@ input:hover, select:hover {
 /* === SEARCH INPUT ENHANCEMENTS === */
 input[placeholder*="search" i],
 input[placeholder*="PO" i] {
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  background: var(--bg-card);
+  color: var(--text-primary);
 }
 
 input[placeholder*="search" i]:focus,
 input[placeholder*="PO" i]:focus {
-  background: #0f172a;
-  box-shadow: 
-    0 0 0 3px rgba(59, 130, 246, 0.2),
-    inset 0 2px 4px rgba(0, 0, 0, 0.2);
+  background: var(--bg-card);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* === BADGE ENHANCEMENTS === */
@@ -425,8 +424,7 @@ input[placeholder*="PO" i]:focus {
 
 /* === STAT CARD ICON GLOW === */
 .stat-card .stat-icon {
-  box-shadow: 0 0 20px currentColor;
-  opacity: 0.9;
+  box-shadow: var(--shadow-sm);
 }
 
 .stat-card:hover .stat-icon {
@@ -521,7 +519,7 @@ input:focus-visible,
 .stat-card .stat-label,
 .recent-orders th,
 .chart-card .chart-period {
-  color: #7c8aa3;
+  color: var(--text-secondary);
 }
 
 /* === TOAST CONTAINER (stacked, top-right) === */

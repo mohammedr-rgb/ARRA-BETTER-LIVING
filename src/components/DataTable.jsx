@@ -4,19 +4,19 @@ import { csvEscape, csvNum, downloadCSV, downloadXLSX } from '../lib/utils'
 import { EmptyState } from './ui'
 
 const controlStyle = {
-  background: '#1e293b',
-  border: '1px solid #334155',
+  background: 'var(--bg-card)',
+  border: '1px solid var(--border)',
   borderRadius: 8,
-  color: '#f1f5f9',
+  color: 'var(--text-primary)',
   padding: '7px 10px',
   fontSize: 13,
 }
 
 const pageBtn = (active) => ({
-  background: active ? '#3b82f6' : '#1e293b',
-  border: '1px solid ' + (active ? '#3b82f6' : '#334155'),
+  background: active ? 'var(--accent)' : 'var(--bg-card)',
+  border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
   borderRadius: 8,
-  color: active ? '#fff' : '#94a3b8',
+  color: active ? '#fff' : 'var(--text-secondary)',
   padding: '6px 12px',
   fontSize: 12,
   fontWeight: 600,
@@ -124,9 +124,9 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
                   <th
                     key={c.key}
                     onClick={() => sort.toggle(c.key)}
-                    style={{ textAlign: c.align || 'left', padding: '12px 10px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', borderBottom: '1px solid #334155', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
+                    style={{ textAlign: c.align || 'left', padding: '12px 10px', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
                   >
-                    {c.label} <span style={{ marginLeft: 2, fontSize: 9, color: active ? '#3b82f6' : '#475569' }}>{active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                    {c.label} <span style={{ marginLeft: 2, fontSize: 9, color: active ? 'var(--accent)' : 'var(--text-muted)' }}>{active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
                   </th>
                 )
               })}
@@ -144,7 +144,7 @@ export function DataTable({ columns = [], rows, data, pageSize = 10, filename, o
                 {columns.map(c => {
                   const numeric = c.align === 'right'
                   return (
-                    <td key={c.key} style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid #1e293b', textAlign: c.align || 'left', whiteSpace: 'nowrap', fontVariantNumeric: numeric ? 'tabular-nums' : undefined, ...(numeric ? {} : { maxWidth: c.maxWidth || 280, overflow: 'hidden', textOverflow: 'ellipsis' }) }}>
+                    <td key={c.key} style={{ padding: '12px 10px', fontSize: 13, borderBottom: '1px solid var(--border-soft)', color: 'var(--text-primary)', textAlign: c.align || 'left', whiteSpace: 'nowrap', fontVariantNumeric: numeric ? 'tabular-nums' : undefined, ...(numeric ? {} : { maxWidth: c.maxWidth || 280, overflow: 'hidden', textOverflow: 'ellipsis' }) }}>
                       {c.render ? c.render(r, i) : String(accessors[c.key](r) ?? '—')}
                     </td>
                   )

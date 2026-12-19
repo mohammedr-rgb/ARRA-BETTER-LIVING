@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, lazy, Suspense } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend, ComposedChart, Line,
@@ -7,14 +7,17 @@ import {
   num, parseMMDDDate, uniqueByPO, sumPOField, sumField, csvEscape, MONTH_NAMES,
   calcFillRate, isClosedPOStatus,
 } from '../lib/utils'
-import { Tooltip, TooltipRow, StatCard, StatusPill, CSVButton, ProfileSection, ChartEmpty } from '../components/ui'
+import { TooltipRow, StatCard, StatusPill, CSVButton, ProfileSection, ChartEmpty, DashboardSkeleton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
 import { PONumberLink } from '../components/PONumberLink'
 import { FulfillmentMetrics } from '../components/FulfillmentMetrics'
 import { BoardReport } from '../components/BoardReport'
-import { UniversalSearch } from '../components/UniversalSearch'
 import { InsightsPanel } from '../components/InsightsPanel'
-import { ExecutiveOverview } from '../components/ExecutiveOverview'
+
+const OrdersTab = lazy(() => import('./OrdersTab'))
+const DispatchTab = lazy(() => import('./DispatchTab'))
+const InventoryTab = lazy(() => import('./InventoryTab'))
+const LogisticsTab = lazy(() => import('./LogisticsTab'))
 
 const PIE_COLORS = {
   Delivered: '#22c55e',
@@ -32,38 +35,13 @@ export default function DashboardTab({
   recentOrders,
   platformFilter,
   onOpenPO,
-  onSearchPO,
-  extraData = null,
-  onSelectTab,
   onRefreshSupplemental,
   isRefreshingSupplemental = false,
 }) {
-  const [hoverPlatform, setHoverPlatform] = useState(null)
+  const [opsSubTab, setOpsSubTab] = useState('overview') // 'overview' | 'orders' | 'dispatch' | 'inventory' | 'logistics'
   const [drill, setDrill] = useState(null)
   const [cityMetric, setCityMetric] = useState('orders')
-  const [selectedMonths, setSelectedMonths] = useState(() => {
-    const now = new Date()
-    return new Set([now.getFullYear() * 12 + now.getMonth()])
-  })
-
-  const periodData = useMemo(() => {
-    if (!selectedMonths.size) return data
-    return data.filter(r => {
-      const d = parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
-      return d && selectedMonths.has(d.getFullYear() * 12 + d.getMonth())
-    })
-  }, [data, selectedMonths])
-
-  const toggleMonth = (mk) => {
-    setSelectedMonths(prev => {
-      const next = new Set(prev)
-      if (next.has(mk)) next.delete(mk)
-      else next.add(mk)
-      return next
-    })
-  }
-
-  const resetMonths = () => setSelectedMonths(new Set())
+  const periodData = data
 
   const drillPOs = useMemo(() => {
     if (!drill) return []
@@ -100,38 +78,6 @@ export default function DashboardTab({
     { key: 'released', label: 'Released', accessor: r => r['PO Released Date(MM-DD-YYYY)'] },
     { key: 'status', label: 'Status', accessor: r => r['Status'], render: r => <StatusPill status={r['Status']} /> },
   ]
-
-  const platformPerf = useMemo(() => {
-    const allRows = selectedMonths.size ? periodData : data
-    const map = {}
-    const poValByPlat = {}
-    for (const r of allRows) {
-      const p = r['Platform'] || 'Unknown'
-      if (!map[p]) {
-        map[p] = { platform: p, orders: new Set(), delivered: new Set(), rto: new Set(), tonnage: 0, value: 0 }
-        poValByPlat[p] = {}
-      }
-      const po = r['PO Number']
-      if (po) {
-        map[p].orders.add(po)
-        if (r['Status'] === 'Delivered') map[p].delivered.add(po)
-        if (r['Status'] === 'RTO') map[p].rto.add(po)
-        const pv = num(r['PO Value with Tax'])
-        if (pv > (poValByPlat[p][po] || 0)) poValByPlat[p][po] = pv
-      }
-      map[p].tonnage += num(r['Tonnage'])
-    }
-    return Object.values(map)
-      .map(x => ({
-        platform: x.platform,
-        orders: x.orders.size,
-        delivered: x.delivered.size,
-        rto: x.rto.size,
-        tonnage: x.tonnage,
-        value: Object.values(poValByPlat[x.platform] || {}).reduce((s, v) => s + v, 0),
-      }))
-      .sort((a, b) => b.orders - a.orders)
-  }, [data, periodData, selectedMonths])
 
   const monthData = useMemo(() => {
     const map = {}
@@ -183,18 +129,6 @@ export default function DashboardTab({
   }, [data])
 
   const last3Months = useMemo(() => monthData.slice(-3), [monthData])
-
-  const monthOptions = useMemo(() =>
-    [...monthData].reverse().map(m => ({ mk: Number(m.key), label: m.label }))
-  , [monthData])
-
-  const scopeLabel = useMemo(() => {
-    if (!selectedMonths.size) return null
-    return [...selectedMonths]
-      .sort((a, b) => a - b)
-      .map(mk => MONTH_NAMES[mk % 12] + ' ' + String(Math.floor(mk / 12)).slice(2))
-      .join(', ')
-  }, [selectedMonths])
 
   const periodMetrics = useMemo(() => {
     const poData = uniqueByPO(periodData)
@@ -271,43 +205,6 @@ export default function DashboardTab({
     return Object.entries(map).map(([name, value]) => ({ name, value }))
   }, [periodData])
 
-  const prevWindowData = useMemo(() => {
-    if (!selectedMonths.size) return null
-    const mks = [...selectedMonths].sort((a, b) => a - b)
-    const len = mks.length
-    const target = new Set()
-    for (let i = 0; i < len; i++) target.add(mks[0] - len + i)
-    return data.filter(r => {
-      const d = parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
-      return d && target.has(d.getFullYear() * 12 + d.getMonth())
-    })
-  }, [data, selectedMonths])
-
-  const periodDeltasScoped = useMemo(() => {
-    if (!selectedMonths.size || !prevWindowData) return null
-    const stats = (rows) => {
-      const po = uniqueByPO(rows)
-      const fr = calcFillRate(rows)
-      return {
-        orders: po.length,
-        value: sumPOField(rows, 'PO Value with Tax'),
-        tonnage: sumField(rows, 'Tonnage'),
-        boxes: sumField(rows, 'Box Count'),
-        fillRate: po.some(r => r['Status'] === 'Delivered') ? fr : null,
-      }
-    }
-    const cur = stats(periodData)
-    const pre = stats(prevWindowData)
-    const delta = (c, p) => (p && p > 0) ? Math.round((c - p) / p * 1000) / 10 : null
-    return {
-      orders: delta(cur.orders, pre.orders),
-      value: delta(cur.value, pre.value),
-      tonnage: delta(cur.tonnage, pre.tonnage),
-      boxes: delta(cur.boxes, pre.boxes),
-      fillRate: cur.fillRate !== null && pre.fillRate !== null ? delta(cur.fillRate, pre.fillRate) : null,
-    }
-  }, [selectedMonths, prevWindowData, periodData])
-
   const openMetrics = useMemo(() => {
     const active = periodData.filter(r => !isClosedPOStatus(r['Status']))
     const poSet = new Set(active.map(r => r['PO Number']).filter(Boolean))
@@ -371,7 +268,7 @@ export default function DashboardTab({
     }
   }, [data])
 
-  const cardDeltas = selectedMonths.size ? (periodDeltasScoped || {}) : periodDeltas
+  const cardDeltas = periodDeltas
 
   const trendMonths = useMemo(() => monthData.slice(-6), [monthData])
 
@@ -385,88 +282,69 @@ export default function DashboardTab({
     return rows
   }
 
-  const tooltipBox = { position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 100 }
-
   return (
     <>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 18, padding: 4, borderRadius: 12, background: 'var(--bg-card)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+        {[
+          { id: 'overview', label: '⚙️ PO Operations' },
+          { id: 'orders', label: '📦 Orders' },
+          { id: 'dispatch', label: '📤 Dispatch' },
+          { id: 'inventory', label: '🏭 Inventory & Plan' },
+          { id: 'logistics', label: '🚚 Logistics' },
+        ].map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setOpsSubTab(t.id)}
+            style={{
+              padding: '7px 14px',
+              borderRadius: 8,
+              border: 'none',
+              background: opsSubTab === t.id ? 'var(--accent)' : 'transparent',
+              color: opsSubTab === t.id ? '#fff' : 'var(--text-secondary)',
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {opsSubTab === 'orders' && (
+        <Suspense fallback={<DashboardSkeleton />}>
+          <OrdersTab data={data} platformFilter={platformFilter} onOpenPO={onOpenPO} />
+        </Suspense>
+      )}
+      {opsSubTab === 'dispatch' && (
+        <Suspense fallback={<DashboardSkeleton />}>
+          <DispatchTab data={data} allData={allData} onOpenPO={onOpenPO} />
+        </Suspense>
+      )}
+      {opsSubTab === 'inventory' && (
+        <Suspense fallback={<DashboardSkeleton />}>
+          <InventoryTab data={data} allData={allData} globalPlatform={platformFilter} onOpenPO={onOpenPO} />
+        </Suspense>
+      )}
+      {opsSubTab === 'logistics' && (
+        <Suspense fallback={<DashboardSkeleton />}>
+          <LogisticsTab data={data} allData={allData} globalPlatform={platformFilter} onOpenPO={onOpenPO} onRefresh={onRefreshSupplemental} isRefreshing={isRefreshingSupplemental} />
+        </Suspense>
+      )}
+
+      {opsSubTab === 'overview' && (
+        <>
       <header>
         <div>
-          <h1>Sales Dashboard</h1>
-          <div className="date">{platformFilter !== 'All' ? `Platform: ${platformFilter} • ` : ''}{scopeLabel ? `${scopeLabel} • ` : ''}{periodMetrics.totalOrders} orders across {periodMetrics.cities} cities{selectedMonths.size > 0 ? ` • ₹${periodInvoiced.value.toLocaleString()} invoiced` : ''}</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            {platformPerf.map(p => {
-              const dr = (p.delivered + p.rto) ? (p.delivered / (p.delivered + p.rto) * 100).toFixed(0) : '—'
-              const show = hoverPlatform === p.platform
-              return (
-                <div
-                  key={p.platform}
-                  style={{ position: 'relative' }}
-                  tabIndex={0}
-                  role="button"
-                  aria-haspopup="true"
-                  aria-expanded={show}
-                  onMouseEnter={() => setHoverPlatform(p.platform)}
-                  onMouseLeave={() => setHoverPlatform(null)}
-                  onFocus={() => setHoverPlatform(p.platform)}
-                  onBlur={() => setHoverPlatform(null)}
-                  onKeyDown={e => { if (e.key === 'Escape') setHoverPlatform(null) }}
-                >
-                  <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, background: 'rgba(59,130,246,0.1)', color: '#3b82f6', border: '1px solid rgba(59,130,246,0.2)', cursor: 'default' }}>
-                    {p.platform} • {p.orders} • {Math.round(p.tonnage)}KG • {dr}{dr !== '—' ? '%' : ''}
-                  </span>
-                  {show && (
-                    <Tooltip style={tooltipBox}>
-                      <div style={{ fontSize: 13, color: '#f1f5f9', fontWeight: 600, marginBottom: 8 }}>{p.platform}</div>
-                      <TooltipRow label="Orders" value={p.orders} />
-                      <TooltipRow label="Delivered" value={p.delivered} valueColor="#22c55e" />
-                      <TooltipRow label="RTO" value={p.rto} valueColor="#ef4444" />
-                      <TooltipRow label="Delivery Rate" value={(p.delivered + p.rto) ? ((p.delivered / (p.delivered + p.rto) * 100).toFixed(1) + '%') : '—'} valueColor={(p.delivered + p.rto) ? (p.delivered / (p.delivered + p.rto) * 100 >= 80 ? '#22c55e' : '#eab308') : '#94a3b8'} />
-                      <TooltipRow label="Tonnage" value={Math.round(p.tonnage) + ' KG'} />
-                      <TooltipRow label="Value" value={'₹' + Math.round(p.value).toLocaleString()} valueColor="#22c55e" />
-                    </Tooltip>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, letterSpacing: 0.5 }}>PERIOD</span>
-            <button
-              onClick={resetMonths}
-              style={{ padding: '4px 10px', borderRadius: 16, border: '1px solid ' + (selectedMonths.size === 0 ? '#3b82f6' : '#334155'), background: selectedMonths.size === 0 ? 'rgba(59,130,246,0.15)' : '#1e293b', color: selectedMonths.size === 0 ? '#3b82f6' : '#94a3b8', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
-            >
-              All
-            </button>
-            {monthOptions.map(m => {
-              const on = selectedMonths.has(m.mk)
-              return (
-                <button
-                  key={m.mk}
-                  onClick={() => toggleMonth(m.mk)}
-                  style={{ padding: '4px 10px', borderRadius: 16, border: '1px solid ' + (on ? '#22c55e' : '#334155'), background: on ? 'rgba(34,197,94,0.15)' : '#1e293b', color: on ? '#22c55e' : '#94a3b8', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
-                >
-                  {m.label}
-                </button>
-              )
-            })}
-          </div>
+          <h1>Operations &amp; PO Pipeline</h1>
+          <div className="date">{periodMetrics.totalOrders} POs across {periodMetrics.cities} cities{periodInvoiced.value > 0 ? ` • ₹${periodInvoiced.value.toLocaleString()} invoiced` : ''}</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <BoardReport data={data} metrics={metrics} />
           <ProfileSection />
         </div>
-</header>
-
-      <UniversalSearch data={allData || data} onSelect={onSearchPO} />
-
-      <ExecutiveOverview
-        masterPoRows={allData || data}
-        extraData={extraData}
-        globalPlatform={platformFilter}
-        onSelectTab={onSelectTab}
-        onRefresh={onRefreshSupplemental}
-        isRefreshing={isRefreshingSupplemental}
-      />
+      </header>
 
       <InsightsPanel periodData={periodData} data={data} onOpenPO={onOpenPO} monthData={monthData} />
 
@@ -758,6 +636,8 @@ export default function DashboardTab({
            emptyMessage="No recent releases"
          />
         </div>
+        </>
+      )}
      </>
    )
  }
