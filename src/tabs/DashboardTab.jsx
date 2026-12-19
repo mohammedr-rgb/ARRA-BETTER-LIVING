@@ -31,7 +31,6 @@ const PIE_COLORS = {
 export default function DashboardTab({
   data,
   allData,
-  metrics,
   recentOrders,
   platformFilter,
   onOpenPO,
@@ -41,7 +40,47 @@ export default function DashboardTab({
   const [opsSubTab, setOpsSubTab] = useState('overview') // 'overview' | 'orders' | 'dispatch' | 'inventory' | 'logistics'
   const [drill, setDrill] = useState(null)
   const [cityMetric, setCityMetric] = useState('orders')
-  const periodData = data
+  const [selectedMonths, setSelectedMonths] = useState(() => new Set())
+
+  const getRowDate = (r) =>
+    parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
+    || parseMMDDDate(r['DATE(MM-DD-YYYY)'])
+    || parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
+
+  const monthOptions = useMemo(() => {
+    const map = {}
+    for (const r of data) {
+      const d = getRowDate(r)
+      if (!d) continue
+      const mk = d.getFullYear() * 12 + d.getMonth()
+      if (!map[mk]) map[mk] = `${MONTH_NAMES[mk % 12]} ${String(Math.floor(mk / 12)).slice(2)}`
+    }
+    return Object.entries(map)
+      .sort((a, b) => Number(b[0]) - Number(a[0]))
+      .map(([mk, label]) => ({ mk: Number(mk), label }))
+  }, [data])
+
+  const periodData = useMemo(() => {
+    if (!selectedMonths.size) return data
+    return data.filter(r => {
+      const d = getRowDate(r)
+      return d && selectedMonths.has(d.getFullYear() * 12 + d.getMonth())
+    })
+  }, [data, selectedMonths])
+
+  const periodRecentOrders = useMemo(() => {
+    if (!selectedMonths.size) return recentOrders
+    return uniqueByPO(periodData).slice(0, 25)
+  }, [selectedMonths, recentOrders, periodData])
+
+  const toggleMonth = (mk) => {
+    setSelectedMonths(prev => {
+      const next = new Set(prev)
+      if (next.has(mk)) next.delete(mk)
+      else next.add(mk)
+      return next
+    })
+  }
 
   const drillPOs = useMemo(() => {
     if (!drill) return []
@@ -341,14 +380,62 @@ export default function DashboardTab({
           <div className="date">{periodMetrics.totalOrders} POs across {periodMetrics.cities} cities{periodInvoiced.value > 0 ? ` • ₹${periodInvoiced.value.toLocaleString()} invoiced` : ''}</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <BoardReport data={data} metrics={metrics} />
+          <BoardReport data={periodData} metrics={periodMetrics} />
           <ProfileSection />
         </div>
       </header>
 
+      {monthOptions.length > 0 && (
+        <div className="period-filter-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+          <span className="period-filter-label" style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+            PERIOD
+          </span>
+          <button
+            type="button"
+            className={`period-chip ${selectedMonths.size === 0 ? 'active' : ''}`}
+            onClick={() => setSelectedMonths(new Set())}
+            style={{
+              padding: '5px 12px',
+              borderRadius: 999,
+              border: '1px solid ' + (selectedMonths.size === 0 ? 'var(--accent)' : 'var(--border)'),
+              background: selectedMonths.size === 0 ? 'var(--accent)' : 'var(--bg-card)',
+              color: selectedMonths.size === 0 ? '#fff' : 'var(--text-secondary)',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            All
+          </button>
+          {monthOptions.map(m => {
+            const active = selectedMonths.has(m.mk)
+            return (
+              <button
+                key={m.mk}
+                type="button"
+                className={`period-chip ${active ? 'active' : ''}`}
+                onClick={() => toggleMonth(m.mk)}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: 999,
+                  border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
+                  background: active ? 'var(--accent)' : 'var(--bg-card)',
+                  color: active ? '#fff' : 'var(--text-secondary)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {m.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       <InsightsPanel periodData={periodData} data={data} onOpenPO={onOpenPO} monthData={monthData} />
 
-      <FulfillmentMetrics data={data} />
+      <FulfillmentMetrics data={periodData} />
 
       <div className="stats-grid">
         <StatCard
@@ -613,7 +700,7 @@ export default function DashboardTab({
        <div className="recent-orders">
          <div className="orders-header">
            <div className="orders-title">Recent PO Releases</div>
-           <div className="chart-period">Latest {recentOrders.length} releases • click a row for details</div>
+           <div className="chart-period">Latest {periodRecentOrders.length} releases • click a row for details</div>
          </div>
          <DataTable
            columns={[
@@ -629,7 +716,7 @@ export default function DashboardTab({
              { key: 'apptid', label: 'Appt ID', accessor: r => r['Appointment ID'] || '—' },
              { key: 'status', label: 'Status', accessor: r => r['Status'], render: r => <StatusPill status={r['Status']} /> },
            ]}
-           rows={recentOrders}
+           rows={periodRecentOrders}
            pageSize={10}
            filename="recent_po_releases.csv"
            onRowClick={onOpenPO}
