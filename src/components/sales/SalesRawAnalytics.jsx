@@ -146,6 +146,16 @@ function shiftIso(iso, deltaDays) {
   return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
 }
 
+function toQCommercePlatform(p) {
+  const raw = String(p || 'All').trim()
+  if (!raw || raw === 'All') return 'All'
+  const lower = raw.toLowerCase()
+  if (lower.includes('swiggy') || lower.includes('instamart')) return 'Swiggy Instamart'
+  if (lower.includes('amazon')) return 'Amazon Vendor'
+  if (lower.includes('blinkit')) return 'Blinkit'
+  return raw
+}
+
 export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows = [], onOpenPO, drillContext = null }) {
   const { config, sourceData, loading, lastSynced, refresh } = useSalesFeed()
 
@@ -153,9 +163,10 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
   const [rangePreset, setRangePreset] = useState('30D')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [platformFilter, setPlatformFilter] = useState(globalPlatform || 'All')
+  const initialQcPlatform = toQCommercePlatform(globalPlatform)
+  const [platformFilter, setPlatformFilter] = useState(initialQcPlatform)
   const [adsBrandFilter, setAdsBrandFilter] = useState(
-    globalPlatform === 'Swiggy Instamart' ? "GEM'S GOLD" : 'All',
+    initialQcPlatform === 'Swiggy Instamart' ? "GEM'S GOLD" : 'All',
   )
   const [categoryFilter, setCategoryFilter] = useState('All')
   const [cityFilter, setCityFilter] = useState('All')
@@ -179,7 +190,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
 
   // Sync sidebar Platform selector into Sales sub-dashboard filter
   useEffect(() => {
-    const nextPlatform = globalPlatform || 'All'
+    const nextPlatform = toQCommercePlatform(globalPlatform)
     setPlatformFilter(nextPlatform)
     if (nextPlatform === 'Swiggy Instamart') {
       const gems = adsBrands.find(b => b.toLowerCase() === "gem's gold")

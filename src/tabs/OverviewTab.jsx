@@ -19,6 +19,17 @@ const PRESETS = [
 
 const PLATFORMS = ['All', 'Swiggy Instamart', 'Blinkit', 'Amazon Vendor', 'JioMart']
 
+function toOverviewPlatform(p) {
+  const raw = String(p || 'All').trim()
+  if (!raw || raw === 'All') return 'All'
+  const lower = raw.toLowerCase()
+  if (lower.includes('swiggy') || lower.includes('instamart')) return 'Swiggy Instamart'
+  if (lower.includes('amazon')) return 'Amazon Vendor'
+  if (lower.includes('blinkit')) return 'Blinkit'
+  if (lower.includes('jio')) return 'JioMart'
+  return raw
+}
+
 const cardBox = {
   background: 'var(--bg-card)',
   border: '1px solid var(--border)',
@@ -132,9 +143,11 @@ export default function OverviewTab({
   const [growView, setGrowView] = useState('platform') // 'platform' | 'sku' | 'city'
   const [showFreshness, setShowFreshness] = useState(false)
 
+  const normalizedPlatform = toOverviewPlatform(globalPlatform)
+
   const snapshot = useMemo(
-    () => buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform }),
-    [masterPoRows, salesFeed, extraData, globalPlatform],
+    () => buildDashboardSnapshot({ masterPoRows, salesFeed, extraData, globalPlatform: normalizedPlatform }),
+    [masterPoRows, salesFeed, extraData, normalizedPlatform],
   )
 
   const adsBrands = useMemo(() => {
@@ -148,7 +161,7 @@ export default function OverviewTab({
       salesFeed,
       extraData,
       snapshot,
-      globalPlatform,
+      globalPlatform: normalizedPlatform,
       instamartBrand,
       preset,
       customFrom,
@@ -158,7 +171,7 @@ export default function OverviewTab({
       trendGranularity,
     }),
     [
-      masterPoRows, salesFeed, extraData, snapshot, globalPlatform,
+      masterPoRows, salesFeed, extraData, snapshot, normalizedPlatform,
       instamartBrand, preset, customFrom, customTo, twoDayFrom, twoDayTo, trendGranularity,
     ],
   )
@@ -182,7 +195,7 @@ export default function OverviewTab({
     [overview.waterfall],
   )
 
-  const openDrill = (tab, platform = globalPlatform, from = overview.activeWindow.current.from, to = overview.activeWindow.current.to) => {
+  const openDrill = (tab, platform = normalizedPlatform, from = overview.activeWindow.current.from, to = overview.activeWindow.current.to) => {
     if (onSelectTab) {
       onSelectTab(tab, {
         platform: platform || 'All',
@@ -322,14 +335,14 @@ export default function OverviewTab({
 
           <select
             aria-label="Overview platform filter"
-            value={globalPlatform}
+            value={normalizedPlatform}
             onChange={e => onPlatformChange?.(e.target.value)}
             style={controlBox}
           >
             {PLATFORMS.map(p => <option key={p} value={p}>{p === 'All' ? 'All Platforms' : p}</option>)}
           </select>
 
-          {adsBrands.length > 0 && (globalPlatform === 'All' || globalPlatform === 'Swiggy Instamart') && (
+          {adsBrands.length > 0 && (normalizedPlatform === 'All' || normalizedPlatform === 'Swiggy Instamart') && (
             <select
               aria-label="Instamart Ads brand scope"
               value={instamartBrand}

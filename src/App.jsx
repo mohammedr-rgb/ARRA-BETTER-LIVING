@@ -7,6 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { DashboardSkeleton } from './components/ui'
 import { getAuthToken } from './lib/auth'
 import { toast } from './lib/toast'
+import { matchGlobalPlatform } from './lib/rulebook'
 import { PODetailsPage } from './components/PODetailsPage'
 import { AuthGate, UserBadge } from './components/AuthGate'
 import { CommandPalette } from './components/CommandPalette'
@@ -179,6 +180,15 @@ function DashboardInner({ authUser, onLogout }) {
     setGlobalPlatform(newPlatform)
     updateURL(tab, newPlatform)
   }, [tab, updateURL])
+
+  const masterPoPlatform = useMemo(() => {
+    const p = String(globalPlatform || 'All').trim()
+    if (!p || p === 'All') return 'All'
+    const exact = platforms.find(opt => opt !== 'All' && opt.toLowerCase() === p.toLowerCase())
+    if (exact) return exact
+    const matched = platforms.find(opt => opt !== 'All' && matchGlobalPlatform(opt, p))
+    return matched || p
+  }, [globalPlatform, platforms])
 
   const openPO = useCallback((row) => {
     const po = row && row['PO Number']
@@ -368,8 +378,8 @@ function DashboardInner({ authUser, onLogout }) {
   }, [data])
 
   const filteredData = useMemo(() => {
-    if (globalPlatform === 'All') return data
-    return data.filter(r => r['Platform'] === globalPlatform)
+    if (!globalPlatform || globalPlatform === 'All') return data
+    return data.filter(r => matchGlobalPlatform(r['Platform'], globalPlatform))
   }, [data, globalPlatform])
 
   const metrics = useMemo(() => {
@@ -590,7 +600,7 @@ function DashboardInner({ authUser, onLogout }) {
           </button>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
-            <select value={globalPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
+            <select value={platforms.includes(globalPlatform) ? globalPlatform : masterPoPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
               {platforms.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
@@ -722,7 +732,7 @@ function DashboardInner({ authUser, onLogout }) {
                       allData={data}
                       metrics={metrics}
                       recentOrders={recentOrders}
-                      platformFilter={globalPlatform}
+                      platformFilter={masterPoPlatform}
                       onOpenPO={openPO}
                       onSearchPO={openPOByNumber}
                       extraData={extraData}
@@ -734,7 +744,7 @@ function DashboardInner({ authUser, onLogout }) {
                 </ErrorBoundary>
                 <ErrorBoundary key="orders">
                   {tab === 'orders' && renderOrderDataTab(() => (
-                    <OrdersTab data={filteredData} platformFilter={globalPlatform} onOpenPO={openPO} />
+                    <OrdersTab data={filteredData} platformFilter={masterPoPlatform} onOpenPO={openPO} />
                   ))}
                 </ErrorBoundary>
                 <ErrorBoundary key="sales">
@@ -765,14 +775,14 @@ function DashboardInner({ authUser, onLogout }) {
                 </ErrorBoundary>
                 <ErrorBoundary key="reports">
                   {tab === 'reports' && renderOrderDataTab(() => (
-                    <ReportsTab data={filteredData} platformFilter={globalPlatform} />
+                    <ReportsTab data={filteredData} platformFilter={masterPoPlatform} />
                   ))}
                 </ErrorBoundary>
                 <ErrorBoundary key="finance">
                   {tab === 'finance' && <FinanceTab data={filteredData} onOpenPO={openPO} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="performance">
-                  {tab === 'performance' && <PerformanceTab data={filteredData} platformFilter={globalPlatform} />}
+                  {tab === 'performance' && <PerformanceTab data={filteredData} platformFilter={masterPoPlatform} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="settings">
                   {tab === 'settings' && <SettingsTab />}

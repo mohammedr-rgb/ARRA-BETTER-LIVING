@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { num, parseDate, formatDate, sumPOField, calcFillRate, csvEscape } from '../lib/utils'
+import { matchGlobalPlatform } from '../lib/rulebook'
 import { CSVButton, DateRangePicker, EmptyState, ProfileSection } from '../components/ui'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
@@ -24,7 +25,7 @@ export default function ReportsTab({ data, platformFilter }) {
       if (!d) continue
       if (fromD && d < fromD) continue
       if (toD && d > toD) continue
-      if (platformFilter !== 'All' && r['Platform'] !== platformFilter) continue
+      if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) continue
       const p = r['Platform'] || 'Unknown'
       if (!map[p]) map[p] = { platform: p, rows: [], orders: new Set(), delivered: new Set(), rto: new Set(), inTransit: new Set(), tonnage: 0, value: 0 }
       map[p].rows.push(r)

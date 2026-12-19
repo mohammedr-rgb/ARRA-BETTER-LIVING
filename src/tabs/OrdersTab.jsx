@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { num, parseDate, parseMMDDDate, formatDate, uniqueByPO, sumPOField, sumField, csvEscape, statusFilters, toNumKG, isClosedPOStatus } from '../lib/utils'
+import { matchGlobalPlatform } from '../lib/rulebook'
 import { useSort, applySort } from '../lib/useSort'
 import { Tooltip, StatusPill, EmptyState, DateRangePicker, CSVButton, ProfileSection, SortTh } from '../components/ui'
 import { PONumberLink } from '../components/PONumberLink'
@@ -35,7 +36,7 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
         if (!d) return false
         if (parsedFrom && d < parsedFrom) return false
         if (parsedTo && d > parsedTo) return false
-        if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return false
+        if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) return false
         return true
       })
       result[f] = {
@@ -62,7 +63,7 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
       if (!d) return false
       if (parsedFrom && d < parsedFrom) return false
       if (parsedTo && d > parsedTo) return false
-      if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return false
+      if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) return false
       return true
     })
   }, [data, poData, statusFilter, parsedFrom, parsedTo, platformFilter])
@@ -97,7 +98,7 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
   const todayReleased = useMemo(() => {
     const map = new Map()
     data.forEach(r => {
-      if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return
+      if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) return
       const d = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
       if (!d || d < releasedFrom) return
       const po = r['PO Number']
@@ -115,7 +116,7 @@ export default function OrdersTab({ data, platformFilter, onOpenPO }) {
   const todayReleasedAll = useMemo(() => {
     const rows = []
     data.forEach(r => {
-      if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return
+      if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) return
       const d = parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
       if (!d || d < releasedFrom) return
       rows.push(r)
@@ -280,7 +281,7 @@ function PriorityPushView({ data, platformFilter, onOpenPO }) {
     const map = new Map()
     const statuses = new Set()
     data.forEach(r => {
-      if (platformFilter !== 'All' && r['Platform'] !== platformFilter) return
+      if (platformFilter !== 'All' && !matchGlobalPlatform(r['Platform'], platformFilter)) return
       const s = (r['Status'] || '').toLowerCase()
       if (!/^reach/i.test(s) || !/destination/i.test(s)) return
       statuses.add(r['Status'])

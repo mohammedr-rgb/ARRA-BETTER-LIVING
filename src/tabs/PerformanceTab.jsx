@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { num, parseDate, formatDate, uniqueByPO, parseMMDDDate, MONTH_NAMES, calcFillRate, csvEscape } from '../lib/utils'
+import { matchGlobalPlatform } from '../lib/rulebook'
 import { CSVButton, DateRangePicker, EmptyState, ProfileSection } from '../components/ui'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
@@ -54,7 +55,7 @@ export default function PerformanceTab({ data, platformFilter }) {
   }, [selectedMonths])
 
   const analysis = useMemo(() => {
-    const filtered = platformFilter === 'All' ? periodData : periodData.filter(r => r['Platform'] === platformFilter)
+    const filtered = platformFilter === 'All' ? periodData : periodData.filter(r => matchGlobalPlatform(r['Platform'], platformFilter))
     const poData = uniqueByPO(filtered)
 
     const leadDays = (a, b) => {
