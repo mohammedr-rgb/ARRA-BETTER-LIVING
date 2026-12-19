@@ -181,15 +181,6 @@ function DashboardInner({ authUser, onLogout }) {
     updateURL(tab, newPlatform)
   }, [tab, updateURL])
 
-  const masterPoPlatform = useMemo(() => {
-    const p = String(globalPlatform || 'All').trim()
-    if (!p || p === 'All') return 'All'
-    const exact = platforms.find(opt => opt !== 'All' && opt.toLowerCase() === p.toLowerCase())
-    if (exact) return exact
-    const matched = platforms.find(opt => opt !== 'All' && matchGlobalPlatform(opt, p))
-    return matched || p
-  }, [globalPlatform, platforms])
-
   const openPO = useCallback((row) => {
     const po = row && row['PO Number']
     if (po) {
@@ -376,6 +367,15 @@ function DashboardInner({ authUser, onLogout }) {
     data.forEach(r => { if (r['Platform']) set.add(r['Platform']) })
     return ['All', ...Array.from(set).sort()]
   }, [data])
+
+  const masterPoPlatform = useMemo(() => {
+    const p = String(globalPlatform || 'All').trim()
+    if (!p || p === 'All') return 'All'
+    const exact = platforms.find(opt => opt !== 'All' && opt.toLowerCase() === p.toLowerCase())
+    if (exact) return exact
+    const matched = platforms.find(opt => opt !== 'All' && matchGlobalPlatform(opt, p))
+    return matched || p
+  }, [globalPlatform, platforms])
 
   const filteredData = useMemo(() => {
     if (!globalPlatform || globalPlatform === 'All') return data
@@ -830,9 +830,11 @@ function Dashboard(props) {
 
 function App() {
   return (
-    <AuthGate>
-      {({ user, logout }) => <Dashboard authUser={user} onLogout={logout} />}
-    </AuthGate>
+    <ErrorBoundary key="app-root">
+      <AuthGate>
+        {({ user, logout }) => <Dashboard authUser={user} onLogout={logout} />}
+      </AuthGate>
+    </ErrorBoundary>
   )
 }
 
