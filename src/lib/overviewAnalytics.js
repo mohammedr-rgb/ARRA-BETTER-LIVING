@@ -628,10 +628,32 @@ export function buildOverviewAnalytics({
 
       return {
         ...p,
+        grossSales: cWin.grossSales,
+        prevGrossSales: pWin.grossSales,
         netSales: cWin.netSales,
         prevNetSales: pWin.netSales,
+        realizationPct: cWin.grossSales > 0 ? (cWin.netSales / cWin.grossSales) * 100 : null,
         units: cWin.totalUnits,
         orders: cWin.orders,
+        tonnageKg: cWin.tonnageKg,
+        boxes: cWin.boxes,
+        currentMonthTonnageKg: cm.tonnageKg,
+        currentMonthTonnageMt: cm.tonnageKg / 1000,
+        currentMonthBoxes: cm.boxes,
+        currentMonthTonnageMomPct: pctDelta(cm.tonnageKg, pm.tonnageKg),
+        currentMonthPoTonnageKg: cm.poTonnageKg,
+        currentMonthPoDeliveredTonnageKg: cm.poDeliveredTonnageKg,
+        currentMonthPoBoxes: cm.poBoxes,
+        invoiceCost: cWin.invoiceCost,
+        invPnlPreAds: cWin.invPnlPreAds,
+        invPnlPostAds: cWin.invPnlPostAds,
+        invMarginPrePct: cWin.netSales > 0 && cWin.invPnlPreAds != null ? (cWin.invPnlPreAds / cWin.netSales) * 100 : null,
+        invMarginPostPct: cWin.netSales > 0 && cWin.invPnlPostAds != null ? (cWin.invPnlPostAds / cWin.netSales) * 100 : null,
+        gemCost: cWin.gemCost,
+        gemPnlPreAds: cWin.gemPnlPreAds,
+        gemPnlPostAds: cWin.gemPnlPostAds,
+        gemMarginPrePct: cWin.netSales > 0 && cWin.gemPnlPreAds != null ? (cWin.gemPnlPreAds / cWin.netSales) * 100 : null,
+        gemMarginPostPct: cWin.netSales > 0 && cWin.gemPnlPostAds != null ? (cWin.gemPnlPostAds / cWin.netSales) * 100 : null,
         activeDeltaPct,
         twoDayPct,
         wowPct,
@@ -644,8 +666,60 @@ export function buildOverviewAnalytics({
         primaryDriver: drivers.join(' · ') || 'Baseline active',
       }
     })
-    .filter(p => p.netSales > 0 || p.prevNetSales > 0 || p.adSpend > 0)
+    .filter(p => p.netSales > 0 || p.prevNetSales > 0 || p.adSpend > 0 || p.currentMonthTonnageKg > 0)
     .sort((a, b) => b.netSales - a.netSales)
+
+  const currentMonthTonnage = {
+    month: mtdWindow.current.from.slice(0, 7),
+    from: mtdWindow.current.from,
+    to: mtdWindow.current.to,
+    salesTonnageKg: curMom.tonnageKg,
+    salesTonnageMt: curMom.tonnageKg / 1000,
+    salesBoxes: curMom.boxes,
+    salesUnits: curMom.totalUnits,
+    prevSalesTonnageKg: prevMom.tonnageKg,
+    salesTonnageMomPct: pctDelta(curMom.tonnageKg, prevMom.tonnageKg),
+    poTotalTonnageKg: curMom.poTonnageKg,
+    poTotalTonnageMt: curMom.poTonnageKg / 1000,
+    poDeliveredTonnageKg: curMom.poDeliveredTonnageKg,
+    poBoxes: curMom.poBoxes,
+    prevPoTonnageKg: prevMom.poTonnageKg,
+    poTonnageMomPct: pctDelta(curMom.poTonnageKg, prevMom.poTonnageKg),
+    byPlatform: platformGrowDegrow.map(p => ({
+      id: p.id,
+      label: p.label,
+      color: p.color,
+      salesTonnageKg: p.currentMonthTonnageKg,
+      salesTonnageMt: p.currentMonthTonnageMt,
+      boxes: p.currentMonthBoxes,
+      momPct: p.currentMonthTonnageMomPct,
+      sharePct: curMom.tonnageKg > 0 ? (p.currentMonthTonnageKg / curMom.tonnageKg) * 100 : 0,
+      poTonnageKg: p.currentMonthPoTonnageKg,
+      poBoxes: p.currentMonthPoBoxes,
+    })),
+  }
+
+  const pnlSummary = {
+    grossSales: cur.grossSales,
+    netSales: cur.netSales,
+    adSpend: cur.adSpend,
+    allocatedFreight: cur.allocatedFreight,
+    returnsValue: cur.returnsValue,
+    offerSpend: cur.offerSpend,
+    commissionFees: cur.commissionFees,
+    invoiceCost: cur.invoiceCost,
+    invPnlPreAds: cur.invPnlPreAds,
+    invPnlPostAds: cur.invPnlPostAds,
+    invMarginPrePct: cur.netSales > 0 && cur.invPnlPreAds != null ? (cur.invPnlPreAds / cur.netSales) * 100 : null,
+    invMarginPostPct: cur.netSales > 0 && cur.invPnlPostAds != null ? (cur.invPnlPostAds / cur.netSales) * 100 : null,
+    invCoveragePct: cur.invCoveragePct,
+    gemCost: cur.gemCost,
+    gemPnlPreAds: cur.gemPnlPreAds,
+    gemPnlPostAds: cur.gemPnlPostAds,
+    gemMarginPrePct: cur.netSales > 0 && cur.gemPnlPreAds != null ? (cur.gemPnlPreAds / cur.netSales) * 100 : null,
+    gemMarginPostPct: cur.netSales > 0 && cur.gemPnlPostAds != null ? (cur.gemPnlPostAds / cur.netSales) * 100 : null,
+    gemCoveragePct: cur.gemCoveragePct,
+  }
 
   // SKU Grow / Degrow across current vs previous window
   const prevSkuMap = new Map((qPrevDash.skuActionGrid || []).map(s => [s.key, s]))
@@ -692,55 +766,61 @@ export function buildOverviewAnalytics({
       primaryDriver: c.cityRootCause || c.focusReason || 'Steady',
     }))
 
-  // True P&L Waterfall (no double counting: GMV -> Promo/Channel Deductions -> Returns/RTO -> Net Sales -> COGS -> Logistics -> Ad Spend -> Contribution)
-  let running = cur.grossSales
-  const stepBar = (id, label, delta, kind = 'cost') => {
-    const start = kind === 'total' ? 0 : (delta >= 0 ? running : running + delta)
-    const end = kind === 'total' ? delta : (delta >= 0 ? running + delta : running)
-    if (kind !== 'total') running += delta
-    const low = Math.min(start, end)
-    const high = Math.max(start, end)
-    return {
-      id,
-      label,
-      value: delta,
-      kind,
-      range: [Math.round(low), Math.round(high)],
-      wfBase: Math.round(Math.max(0, low)),
-      wfSpan: Math.round(high - Math.max(0, low)),
-      pctOfGross: cur.grossSales > 0 ? (Math.abs(delta) / cur.grossSales) * 100 : 0,
+  // True P&L Waterfall helper (GMV -> Promos/Deductions -> Returns -> Net Sales -> Cost Basis -> Logistics -> Ad Spend -> Contribution)
+  const buildWaterfall = (cogsVal, cogsLabel = 'Product COGS') => {
+    let running = cur.grossSales
+    const stepBar = (id, label, delta, kind = 'cost') => {
+      const start = kind === 'total' ? 0 : (delta >= 0 ? running : running + delta)
+      const end = kind === 'total' ? delta : (delta >= 0 ? running + delta : running)
+      if (kind !== 'total') running += delta
+      const low = Math.min(start, end)
+      const high = Math.max(start, end)
+      return {
+        id,
+        label,
+        value: delta,
+        kind,
+        range: [Math.round(low), Math.round(high)],
+        wfBase: Math.round(Math.max(0, low)),
+        wfSpan: Math.round(high - Math.max(0, low)),
+        pctOfGross: cur.grossSales > 0 ? (Math.abs(delta) / cur.grossSales) * 100 : 0,
+      }
     }
-  }
-  const waterfall = [
-    stepBar('gross', 'Gross Sales (GMV)', cur.grossSales, 'total'),
-    stepBar('promos', 'Promos & Deductions', -cur.promoDeductions, 'cost'),
-    stepBar('returns', 'Returns / RTO', -cur.returnsValue, 'cost'),
-    {
-      id: 'net',
-      label: 'Net Sales Realized',
-      value: cur.netSales,
-      kind: 'subtotal',
-      range: [0, Math.round(cur.netSales)],
-      wfBase: 0,
-      wfSpan: Math.round(Math.max(0, cur.netSales)),
-      pctOfGross: cur.grossSales > 0 ? (cur.netSales / cur.grossSales) * 100 : 0,
-    },
-    ...(running = cur.netSales, [
-      stepBar('cogs', 'Product COGS', -cur.cogs, 'cost'),
-      stepBar('logistics', 'Logistics & Freight', -cur.allocatedFreight, 'cost'),
-      stepBar('ads', 'Ad Spend', -cur.adSpend, 'cost'),
+    const costAmount = cogsVal ?? 0
+    const marginVal = cur.netSales - costAmount - cur.allocatedFreight - cur.adSpend
+    return [
+      stepBar('gross', 'Gross Sales (GMV)', cur.grossSales, 'total'),
+      stepBar('promos', 'Promos & Deductions', -cur.promoDeductions, 'cost'),
+      stepBar('returns', 'Returns / RTO', -cur.returnsValue, 'cost'),
       {
-        id: 'contribution',
-        label: 'Contribution Margin',
-        value: cur.contributionMargin,
-        kind: cur.contributionMargin >= 0 ? 'total' : 'negative',
-        range: [Math.min(0, Math.round(cur.contributionMargin)), Math.max(0, Math.round(cur.contributionMargin))],
+        id: 'net',
+        label: 'Net Sales Realized',
+        value: cur.netSales,
+        kind: 'subtotal',
+        range: [0, Math.round(cur.netSales)],
         wfBase: 0,
-        wfSpan: Math.round(cur.contributionMargin),
-        pctOfGross: cur.grossSales > 0 ? (cur.contributionMargin / cur.grossSales) * 100 : 0,
+        wfSpan: Math.round(Math.max(0, cur.netSales)),
+        pctOfGross: cur.grossSales > 0 ? (cur.netSales / cur.grossSales) * 100 : 0,
       },
-    ]),
-  ]
+      ...(running = cur.netSales, [
+        stepBar('cogs', cogsLabel, -costAmount, 'cost'),
+        stepBar('logistics', 'Logistics & Freight', -cur.allocatedFreight, 'cost'),
+        stepBar('ads', 'Ad Spend', -cur.adSpend, 'cost'),
+        {
+          id: 'contribution',
+          label: 'Contribution Margin',
+          value: marginVal,
+          kind: marginVal >= 0 ? 'total' : 'negative',
+          range: [Math.min(0, Math.round(marginVal)), Math.max(0, Math.round(marginVal))],
+          wfBase: 0,
+          wfSpan: Math.round(marginVal),
+          pctOfGross: cur.grossSales > 0 ? (marginVal / cur.grossSales) * 100 : 0,
+        },
+      ]),
+    ]
+  }
+  const waterfall = buildWaterfall(cur.cogs, 'GEM / Prod COGS')
+  const waterfallInv = buildWaterfall(cur.invoiceCost ?? cur.cogs, 'Invoice Cost')
 
   // Spending efficiency breakdown (WoW & MoM + % of Net Sales)
   const buildSpendRow = (id, label, valCur, valWow, valPrevWow, valMom, valPrevMom, netBase) => ({
@@ -869,6 +949,9 @@ export function buildOverviewAnalytics({
     skuGrowDegrow,
     cityGrowDegrow,
     waterfall,
+    waterfallInv,
+    currentMonthTonnage,
+    pnlSummary,
     spendingDetails,
     adsPerformance: {
       platforms: adsPerformancePlatforms,

@@ -91,6 +91,12 @@ export function resolveSaleSheetEconomics(sale) {
     invoiceCostTotal,
     gemCostTotal,
     purchaseCostTotal,
+    sellingTotal: sale.sellingTotal ?? (sale.sellingUnitCost != null && units > 0 ? sale.sellingUnitCost * units : null),
+    commissionValue: sale.commissionValue ?? null,
+    offerTotal: sale.offerValue ?? null,
+    returnsValue: sale.returnsValue ?? 0,
+    sheetInvoicePnl: sale.sheetInvoicePnl ?? (invoiceCostTotal != null && sale.netSales != null ? sale.netSales - invoiceCostTotal : null),
+    sheetGemPnl: sale.sheetGemPnl ?? (gemCostTotal != null && sale.netSales != null ? sale.netSales - gemCostTotal : null),
   }
 }
 

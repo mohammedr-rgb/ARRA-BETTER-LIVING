@@ -502,7 +502,7 @@ test('calculateQCommerceDashboard filters Instamart ads by adsBrand and exposes 
   assert.equal(multiDash.kpis.adsSpendTotal, 3747.5)
 })
 
-test('normalizeSalesSource parses updated live sheet schemas (Instamart Offer Cost/NLC/Production, Blinkit Final NET, Amazon NET/INV -SOLD/PRD Sold)', () => {
+test('normalizeSalesSource parses updated live sheet schemas (Instamart Selling Cost/Profit Loss, Blinkit Commissions/Final NET, Amazon netUnits/NET/INV -SOLD/PRD-SOLD)', () => {
   const insta = normalizeSalesSource(
     { id: 'insta-sales', platform: 'Swiggy Instamart', dateFormat: 'year-first' },
     [{
@@ -510,44 +510,114 @@ test('normalizeSalesSource parses updated live sheet schemas (Instamart Offer Co
       CITY: 'Bangalore',
       ITEM_CODE: '804415',
       PRODUCT_NAME: "GEM'S GOLD Cold Pressed Groundnut oil Bottle",
+      VARIANT: '1 ltr',
       UNITS_SOLD: '2',
+      BASE_MRP: '340',
       GMV: '680',
       'NLC COST': '241',
+      'Selling Cost': '277',
       'Offer Cost': '229',
       'Production cost': '200',
+      'Profit/ Loss': '29',
     }],
     {
       productCode: 'ITEM_CODE',
       productName: 'PRODUCT_NAME',
+      variant: 'VARIANT',
       date: 'ORDERED_DATE',
       city: 'CITY',
       units: 'UNITS_SOLD',
+      mrp: 'BASE_MRP',
       grossValue: 'GMV',
       invoiceUnitCost: 'NLC COST',
+      sellingUnitCost: 'Selling Cost',
       netSales: 'Final Net',
       netUnitSales: 'Offer Cost',
       gemUnitCost: 'Production cost',
       purchaseUnitCost: 'Production cost',
+      sheetUnitProfitLoss: 'Profit/ Loss',
     },
   )
   assert.equal(insta.rows[0].netSales, 458) // 229 * 2
   assert.equal(insta.rows[0].invoiceCost, 482) // 241 * 2
   assert.equal(insta.rows[0].purchaseCost, 400) // 200 * 2
+  assert.equal(insta.rows[0].sellingTotal, 554) // 277 * 2
+  assert.equal(insta.rows[0].offerValue, 96) // (277 - 229) * 2
+  assert.equal(insta.rows[0].sheetGemPnl, 58) // 29 * 2
+
+  const amazon = normalizeSalesSource(
+    { id: 'amazon-sales', platform: 'Amazon Vendor', dateFormat: 'month-first' },
+    [{
+      asin: 'B0HRSNRJL1',
+      itemName: "Gem's Gold Cold Pressed Groundnut oil Oval Pet Bottle 1L",
+      orderDay: '18',
+      orderMonth: '12',
+      orderYear: '2026',
+      city: 'NELLORE',
+      grossUnits: '5',
+      netUnits: '3',
+      grossSales: '1030',
+      netSales: '618',
+      NET: '440',
+      INV: '225',
+      'INV -SOLD': '675',
+      'Invoice sold': '-235',
+      PRD: '204',
+      'PRD Sold': '612',
+      'PRD-SOLD': '-172',
+      MRP: '299',
+      CCOGS: '47',
+    }],
+    {
+      productCode: 'asin',
+      productName: 'itemName',
+      dateDay: 'orderDay',
+      dateMonth: 'orderMonth',
+      dateYear: 'orderYear',
+      city: 'city',
+      units: 'netUnits',
+      grossUnits: 'grossUnits',
+      grossValue: 'grossSales',
+      netSalesPreDeduction: 'netSales',
+      netSales: 'NET',
+      invoiceUnitCost: 'INV',
+      invoiceCost: 'INV -SOLD',
+      sheetInvoicePnl: 'Invoice sold',
+      gemUnitCost: 'PRD',
+      gemCost: 'PRD Sold',
+      purchaseUnitCost: 'PRD',
+      purchaseCost: 'PRD Sold',
+      sheetGemPnl: 'PRD-SOLD',
+      mrp: 'MRP',
+      offerValue: 'CCOGS',
+      ccogs: 'CCOGS',
+    },
+  )
+  assert.equal(amazon.rows[0].units, 3)
+  assert.equal(amazon.rows[0].returnedUnits, 2)
+  assert.equal(amazon.rows[0].returnsValue, 412) // 1030 - 618
+  assert.equal(amazon.rows[0].netSales, 440)
+  assert.equal(amazon.rows[0].invoiceCost, 675)
+  assert.equal(amazon.rows[0].purchaseCost, 612)
+  assert.equal(amazon.rows[0].sheetInvoicePnl, -235)
+  assert.equal(amazon.rows[0].sheetGemPnl, -172)
 
   const blinkit = normalizeSalesSource(
     { id: 'blinkit-sales', platform: 'Blinkit', dateFormat: 'month-first' },
     [{
-      date: '12/18/2026',
-      city_name: 'Tiruchirappalli',
-      item_id: '10304307',
-      SKU: "Gem's Gold Cold Pressed Sesame Oil 1 ltr",
-      qty_sold: '2',
-      mrp: '898',
-      'Final NET( After offer spend)': '644',
-      'Purchase cost': '339',
-      'Purchase Sold': '678',
-      'Invoice cost': '399',
-      'Invoice sold': '798',
+      date: '12/1/2026',
+      city_name: 'Hyderabad',
+      item_id: '10271526',
+      SKU: 'N.t.h Cold Pressed Groundnut Oil 1 ltr',
+      qty_sold: '7',
+      mrp: '3143',
+      Commisions: '22.27%',
+      'Net( After Commisions)': '2443',
+      'Final NET( After offer spend)': '2199',
+      'Purchase cost': '200',
+      'Purchase Sold': '1400',
+      'Invoice cost': '349',
+      'Invoice sold': '2443',
     }],
     {
       productCode: 'item_id',
@@ -556,6 +626,8 @@ test('normalizeSalesSource parses updated live sheet schemas (Instamart Offer Co
       city: 'city_name',
       units: 'qty_sold',
       grossValue: 'mrp',
+      commissionPct: 'Commisions',
+      netAfterCommission: 'Net( After Commisions)',
       netSales: 'Final NET( After offer spend)',
       netSalesFallback: 'Net( After Commisions)',
       invoiceCost: 'Invoice sold',
@@ -566,7 +638,9 @@ test('normalizeSalesSource parses updated live sheet schemas (Instamart Offer Co
       gemUnitCost: 'Purchase cost',
     },
   )
-  assert.equal(blinkit.rows[0].netSales, 644)
-  assert.equal(blinkit.rows[0].invoiceCost, 798)
-  assert.equal(blinkit.rows[0].purchaseCost, 678)
+  assert.equal(blinkit.rows[0].netSales, 2199)
+  assert.equal(blinkit.rows[0].invoiceCost, 2443)
+  assert.equal(blinkit.rows[0].purchaseCost, 1400)
+  assert.equal(blinkit.rows[0].commissionValue, 700) // 3143 - 2443
+  assert.equal(blinkit.rows[0].offerValue, 244) // 2443 - 2199
 })

@@ -141,6 +141,7 @@ export default function OverviewTab({
   const [trendGranularity, setTrendGranularity] = useState('daily')
   const [adsChartMetric, setAdsChartMetric] = useState('spend')
   const [growView, setGrowView] = useState('platform') // 'platform' | 'sku' | 'city'
+  const [waterfallBasis, setWaterfallBasis] = useState('gem') // 'gem' | 'inv'
   const [showFreshness, setShowFreshness] = useState(false)
 
   const normalizedPlatform = toOverviewPlatform(globalPlatform)
@@ -182,7 +183,7 @@ export default function OverviewTab({
   )
 
   const waterfallChartData = useMemo(
-    () => overview.waterfall.map(step => ({
+    () => (waterfallBasis === 'inv' ? overview.waterfallInv : overview.waterfall).map(step => ({
       ...step,
       fill: step.kind === 'total'
         ? '#2563EB'
@@ -192,7 +193,7 @@ export default function OverviewTab({
             ? '#DC2626'
             : '#E11D48',
     })),
-    [overview.waterfall],
+    [overview.waterfall, overview.waterfallInv, waterfallBasis],
   )
 
   const openDrill = (tab, platform = normalizedPlatform, from = overview.activeWindow.current.from, to = overview.activeWindow.current.to) => {
@@ -406,7 +407,111 @@ export default function OverviewTab({
         ))}
       </div>
 
-      {/* BAND 2: GROW / DEGROW STATUS */}
+      {/* BAND 1B: CURRENT MONTH TONNAGE + DUAL P&L (INVOICE VS GEM/PRODUCTION) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+        <div style={{ ...cardBox, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              Current Month Tonnage ({overview.currentMonthTonnage.month} MTD)
+            </span>
+            <DeltaChip delta={overview.currentMonthTonnage.salesTonnageMomPct} label="MoM" />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                {Math.round(overview.currentMonthTonnage.salesTonnageKg).toLocaleString('en-IN')} KG
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', marginLeft: 8 }}>
+                  ({overview.currentMonthTonnage.salesTonnageMt.toFixed(2)} MT)
+                </span>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                {Math.round(overview.currentMonthTonnage.salesBoxes).toLocaleString('en-IN')} boxes · {Math.round(overview.currentMonthTonnage.salesUnits).toLocaleString('en-IN')} sold units
+              </div>
+            </div>
+            <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>MASTER PO DISPATCH</div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)' }}>
+                {Math.round(overview.currentMonthTonnage.poTotalTonnageKg).toLocaleString('en-IN')} KG
+              </div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                {Math.round(overview.currentMonthTonnage.poDeliveredTonnageKg).toLocaleString('en-IN')} KG deliv · {Math.round(overview.currentMonthTonnage.poBoxes).toLocaleString('en-IN')} boxes
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid var(--border-soft)' }}>
+            {overview.currentMonthTonnage.byPlatform.map(tp => (
+              <span key={tp.id} style={{ fontSize: 11, fontWeight: 600, padding: '3px 8px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border-soft)', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: tp.color, marginRight: 5 }} />
+                {tp.label}: <strong>{Math.round(tp.salesTonnageKg).toLocaleString('en-IN')} KG</strong> ({tp.salesTonnageMt.toFixed(1)} MT)
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ ...cardBox, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              Invoice Cost vs Profit &amp; Loss
+            </span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>
+              NLC / INV-SOLD / Invoice Sold
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
+            <div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Post-Ads Inv P&amp;L</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: (overview.pnlSummary.invPnlPostAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                {overview.pnlSummary.invPnlPostAds != null ? fmtInr(overview.pnlSummary.invPnlPostAds, Math.abs(overview.pnlSummary.invPnlPostAds) >= 100000) : '—'}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Pre-Ads Inv P&amp;L</div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: (overview.pnlSummary.invPnlPreAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                {overview.pnlSummary.invPnlPreAds != null ? fmtInr(overview.pnlSummary.invPnlPreAds, Math.abs(overview.pnlSummary.invPnlPreAds) >= 100000) : '—'}
+                {overview.pnlSummary.invMarginPrePct != null ? ` (${overview.pnlSummary.invMarginPrePct.toFixed(1)}%)` : ''}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-secondary)', paddingTop: 8, borderTop: '1px solid var(--border-soft)', fontVariantNumeric: 'tabular-nums' }}>
+            <span>Net Sales: <strong>{fmtInr(overview.pnlSummary.netSales, true)}</strong></span>
+            <span>Inv Cost: <strong>{overview.pnlSummary.invoiceCost != null ? fmtInr(overview.pnlSummary.invoiceCost, true) : '—'}</strong></span>
+            <span>Ads: <strong>{fmtInr(overview.pnlSummary.adSpend, true)}</strong></span>
+          </div>
+        </div>
+
+        <div style={{ ...cardBox, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              GEM / Production Cost vs Profit &amp; Loss
+            </span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>
+              Prod Cost / PRD Sold / Purchase
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
+            <div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Post-Ads GEM / Prod P&amp;L</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: (overview.pnlSummary.gemPnlPostAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                {overview.pnlSummary.gemPnlPostAds != null ? fmtInr(overview.pnlSummary.gemPnlPostAds, Math.abs(overview.pnlSummary.gemPnlPostAds) >= 100000) : '—'}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Pre-Ads GEM / Prod P&amp;L</div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: (overview.pnlSummary.gemPnlPreAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                {overview.pnlSummary.gemPnlPreAds != null ? fmtInr(overview.pnlSummary.gemPnlPreAds, Math.abs(overview.pnlSummary.gemPnlPreAds) >= 100000) : '—'}
+                {overview.pnlSummary.gemMarginPrePct != null ? ` (${overview.pnlSummary.gemMarginPrePct.toFixed(1)}%)` : ''}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-secondary)', paddingTop: 8, borderTop: '1px solid var(--border-soft)', fontVariantNumeric: 'tabular-nums' }}>
+            <span>Net Sales: <strong>{fmtInr(overview.pnlSummary.netSales, true)}</strong></span>
+            <span>GEM/Prod Cost: <strong>{overview.pnlSummary.gemCost != null ? fmtInr(overview.pnlSummary.gemCost, true) : '—'}</strong></span>
+            <span>Margin: <strong>{overview.pnlSummary.gemMarginPostPct != null ? `${overview.pnlSummary.gemMarginPostPct.toFixed(1)}%` : '—'}</strong></span>
+          </div>
+        </div>
+      </div>
+
+      {/* BAND 2: GROW / DEGROW STATUS & PLATFORM PERFORMANCE MATRIX */}
       <div style={cardBox}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
           <div>
@@ -446,64 +551,102 @@ export default function OverviewTab({
 
         {growView === 'platform' && (
           <div className="table-scroll">
-            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr>
-                  <th style={{ textAlign: 'left', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>PLATFORM</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>NET SALES</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>2D VS PREV</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>WOW</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>MOM</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>ROAS / ACOS</th>
-                  <th style={{ textAlign: 'left', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>STATUS &amp; PRIMARY DRIVER</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>DRILL</th>
+                  <th style={{ textAlign: 'left', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>PLATFORM</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>GMV</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>NET SALES</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>CUR MONTH TONNAGE</th>
+                  <th style={{ textAlign: 'left', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>GROW / DEGROW (2D / WOW / MOM)</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>ADS SPEND &amp; ROAS</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>INV COST VS P&amp;L</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>GEM / PROD VS P&amp;L</th>
+                  <th style={{ textAlign: 'right', padding: '10px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11 }}>DRILL</th>
                 </tr>
               </thead>
               <tbody>
                 {overview.platformGrowDegrow.map(p => (
                   <tr key={p.id}>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: p.color, marginRight: 8 }} />
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: p.color, marginRight: 7 }} />
                       {p.label}
-                      <div style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 17 }}>
+                      <div style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 16 }}>
                         {Math.round(p.units).toLocaleString('en-IN')} units
                         {p.stockoutPct != null ? ` · ${p.stockoutPct.toFixed(1)}% OOS` : ''}
                       </div>
                     </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                      {fmtInr(p.netSales)}
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
+                      {fmtInr(p.grossSales, Math.abs(p.grossSales) >= 100000)}
                     </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>
-                      <DeltaChip delta={p.twoDayPct} />
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{fmtInr(p.netSales, Math.abs(p.netSales) >= 100000)}</div>
+                      {p.realizationPct != null && (
+                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{p.realizationPct.toFixed(1)}% of GMV</div>
+                      )}
                     </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>
-                      <DeltaChip delta={p.wowPct} />
-                    </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>
-                      <DeltaChip delta={p.momPct} />
-                    </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{p.roas != null ? `${p.roas.toFixed(2)}x` : '—'}</div>
-                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                        {p.acos != null ? `ACOS ${p.acos.toFixed(1)}%` : p.adSpend > 0 ? `Spend ${fmtInr(p.adSpend, true)}` : 'No ads'}
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {Math.round(p.currentMonthTonnageKg).toLocaleString('en-IN')} KG
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>{p.currentMonthTonnageMt.toFixed(2)} MT</span>
+                        {p.currentMonthTonnageMomPct != null && <DeltaChip delta={p.currentMonthTonnageMomPct} />}
                       </div>
                     </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)' }}>
-                      <span style={{
-                        display: 'inline-block',
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        background: p.status === 'Growing' ? 'var(--success-soft)' : p.status === 'Degrowing' ? 'var(--danger-soft)' : 'var(--bg-subtle)',
-                        color: p.status === 'Growing' ? 'var(--success)' : p.status === 'Degrowing' ? 'var(--danger)' : 'var(--text-secondary)',
-                        marginBottom: 3,
-                      }}>
-                        {p.status}
-                      </span>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{p.primaryDriver}</div>
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', minWidth: 215 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginBottom: 4 }}>
+                        <span style={{
+                          display: 'inline-block',
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          background: p.status === 'Growing' ? 'var(--success-soft)' : p.status === 'Degrowing' ? 'var(--danger-soft)' : 'var(--bg-subtle)',
+                          color: p.status === 'Growing' ? 'var(--success)' : p.status === 'Degrowing' ? 'var(--danger)' : 'var(--text-secondary)',
+                        }}>
+                          {p.status}
+                        </span>
+                        <DeltaChip label="2D" delta={p.twoDayPct} />
+                        <DeltaChip label="W" delta={p.wowPct} />
+                        <DeltaChip label="M" delta={p.momPct} />
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{p.primaryDriver}</div>
                     </td>
-                    <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      <div style={{ fontWeight: 700, color: '#D97706' }}>{p.adSpend > 0 ? fmtInr(p.adSpend, Math.abs(p.adSpend) >= 100000) : '₹0'}</div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        {p.roas != null ? `ROAS ${p.roas.toFixed(2)}x` : '—'}
+                        {p.acos != null ? ` · ${p.acos.toFixed(1)}%` : ''}
+                      </div>
+                    </td>
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {p.invPnlPostAds != null ? (
+                        <>
+                          <div style={{ fontWeight: 800, color: p.invPnlPostAds >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                            {p.invPnlPostAds >= 0 ? '+' : ''}{fmtInr(p.invPnlPostAds, Math.abs(p.invPnlPostAds) >= 100000)}
+                            {p.invMarginPostPct != null ? ` (${p.invMarginPostPct.toFixed(1)}%)` : ''}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                            Inv {fmtInr(p.invoiceCost, true)} · Pre {p.invPnlPreAds >= 0 ? '+' : ''}{fmtInr(p.invPnlPreAds, true)}
+                          </div>
+                        </>
+                      ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {p.gemPnlPostAds != null ? (
+                        <>
+                          <div style={{ fontWeight: 800, color: p.gemPnlPostAds >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                            {p.gemPnlPostAds >= 0 ? '+' : ''}{fmtInr(p.gemPnlPostAds, Math.abs(p.gemPnlPostAds) >= 100000)}
+                            {p.gemMarginPostPct != null ? ` (${p.gemMarginPostPct.toFixed(1)}%)` : ''}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                            Prod {fmtInr(p.gemCost, true)} · Pre {p.gemPnlPreAds >= 0 ? '+' : ''}{fmtInr(p.gemPnlPreAds, true)}
+                          </div>
+                        </>
+                      ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>
                       <button
                         type="button"
                         onClick={() => openDrill(p.tab, p.id === 'JioMart' ? 'All' : p.id)}
@@ -515,6 +658,41 @@ export default function OverviewTab({
                   </tr>
                 ))}
               </tbody>
+              {overview.platformGrowDegrow.length > 1 && (
+                <tfoot>
+                  <tr style={{ background: 'var(--bg-elevated)', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', color: 'var(--text-primary)' }}>
+                      Total ({overview.platformGrowDegrow.length} channels)
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: 'var(--text-primary)' }}>
+                      {fmtInr(overview.pnlSummary.grossSales, true)}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: 'var(--text-primary)' }}>
+                      {fmtInr(overview.pnlSummary.netSales, true)}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: 'var(--text-primary)' }}>
+                      {Math.round(overview.currentMonthTonnage.salesTonnageKg).toLocaleString('en-IN')} KG
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)' }}>
+                      <div style={{ display: 'inline-flex', gap: 4 }}>
+                        <DeltaChip label="2D" delta={overview.timeComparisons.twoDay.netDeltaPct} />
+                        <DeltaChip label="W" delta={overview.timeComparisons.wow.netDeltaPct} />
+                        <DeltaChip label="M" delta={overview.timeComparisons.mom.netDeltaPct} />
+                      </div>
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: '#D97706' }}>
+                      {fmtInr(overview.pnlSummary.adSpend, true)}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: (overview.pnlSummary.invPnlPostAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {overview.pnlSummary.invPnlPostAds != null ? fmtInr(overview.pnlSummary.invPnlPostAds, true) : '—'}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)', textAlign: 'right', color: (overview.pnlSummary.gemPnlPostAds ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {overview.pnlSummary.gemPnlPostAds != null ? fmtInr(overview.pnlSummary.gemPnlPostAds, true) : '—'}
+                    </td>
+                    <td style={{ padding: '11px 10px', borderTop: '2px solid var(--border)' }} />
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         )}
@@ -676,14 +854,38 @@ export default function OverviewTab({
       {/* BAND 4: P&L WATERFALL + SPENDING DETAILS */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
         <div style={{ ...cardBox, gridColumn: 'span 1' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
                 Profit &amp; Loss Waterfall
               </h2>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                GMV → Promos &amp; Returns → Net Sales → COGS, Logistics &amp; Ads → Contribution Margin
+                GMV → Promos &amp; Returns → Net Sales → {waterfallBasis === 'inv' ? 'Invoice Cost' : 'GEM / Prod COGS'}, Logistics &amp; Ads → Margin
               </div>
+            </div>
+            <div style={{ display: 'flex', gap: 4, background: 'var(--bg-elevated)', padding: 3, borderRadius: 8, border: '1px solid var(--border)' }}>
+              {[
+                { id: 'gem', label: 'GEM / Prod Cost' },
+                { id: 'inv', label: 'Invoice Cost' },
+              ].map(b => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setWaterfallBasis(b.id)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: waterfallBasis === b.id ? 'var(--accent)' : 'transparent',
+                    color: waterfallBasis === b.id ? '#fff' : 'var(--text-secondary)',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {b.label}
+                </button>
+              ))}
             </div>
           </div>
           <div style={{ height: 250 }}>

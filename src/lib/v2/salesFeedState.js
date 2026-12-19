@@ -26,11 +26,11 @@ export function readSalesFeedConfig() {
         if (source.id === 'ads-instamart' && source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') {
           return structuredClone(source)
         }
-        // Upgrade legacy sales sheet column mappings when sheets migrated to NLC COST / Offer Cost / Final NET / NET
+        // Upgrade legacy sales sheet column mappings when sheets migrated to NLC COST / Offer Cost / Final NET / NET / Profit/ Loss / PRD-SOLD / Net( After Commisions)
         if (
-          (source.id === 'insta-sales' && !override.mapping?.netUnitSales && override.mapping?.invoiceUnitCost === 'Inv') ||
-          (source.id === 'blinkit-sales' && override.mapping?.netSales === 'Net') ||
-          (source.id === 'amazon-sales' && override.mapping?.netSales === 'Final net')
+          (source.id === 'insta-sales' && (!override.mapping?.netUnitSales || !override.mapping?.sheetUnitProfitLoss || override.mapping?.invoiceUnitCost === 'Inv')) ||
+          (source.id === 'blinkit-sales' && (override.mapping?.netSales === 'Net' || !override.mapping?.netAfterCommission)) ||
+          (source.id === 'amazon-sales' && (override.mapping?.netSales === 'Final net' || !override.mapping?.sheetGemPnl || override.mapping?.units === 'grossUnits'))
         ) {
           return structuredClone(source)
         }

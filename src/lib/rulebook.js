@@ -229,11 +229,18 @@ export function summarizeWindowSlice({
   let grossSales = 0
   let promoDeductions = 0
   let returnsValue = 0
+  let offerSpend = 0
+  let commissionFees = 0
   let orders = 0
   let cogs = 0
+  let invoiceCost = 0
+  let invCostUnits = 0
+  let gemCost = 0
+  let gemCostUnits = 0
   let totalUnits = 0
   let coveredCostUnits = 0
   let tonnageKg = 0
+  let boxes = 0
 
   for (const r of salesRows) {
     if (!r?.date || r.date < from || r.date > to) continue
@@ -245,16 +252,34 @@ export function summarizeWindowSlice({
     const ord = r.orders != null ? r.orders : units
     const econ = resolveSaleSheetEconomics(r)
     const rowCost = econ.purchaseCostTotal ?? econ.gemCostTotal ?? econ.invoiceCostTotal
+    const rowInv = econ.invoiceCostTotal
+    const rowGem = econ.purchaseCostTotal ?? econ.gemCostTotal
 
     netSales += net
     grossSales += gross
-    if (gross > net) promoDeductions += (gross - net)
+    if (gross > net) {
+      const rowDeduction = gross - net
+      const rowReturns = Math.min(rowDeduction, r.returnsValue ?? 0)
+      returnsValue += rowReturns
+      promoDeductions += Math.max(0, rowDeduction - rowReturns)
+    }
+    if (econ.offerTotal != null) offerSpend += econ.offerTotal
+    if (econ.commissionValue != null) commissionFees += econ.commissionValue
     orders += ord
     totalUnits += units
     tonnageKg += econ.derivedTonnageKg
+    boxes += econ.derivedBoxes || 0
     if (rowCost != null) {
       cogs += rowCost
       coveredCostUnits += units
+    }
+    if (rowInv != null) {
+      invoiceCost += rowInv
+      invCostUnits += units
+    }
+    if (rowGem != null) {
+      gemCost += rowGem
+      gemCostUnits += units
     }
 
     const day = ensureDay(r.date)
@@ -309,7 +334,9 @@ export function summarizeWindowSlice({
       if (unitCostPaise != null && qty > 0 && !isReturn) {
         const lineCogs = (unitCostPaise * qty) / 100
         cogs += lineCogs
+        gemCost += lineCogs
         coveredCostUnits += qty
+        gemCostUnits += qty
         day.cogs += lineCogs
       }
     }
@@ -373,13 +400,25 @@ export function summarizeWindowSlice({
     if (st.rev > 0) adAttributedSpend += st.spend
   }
 
-  // Master PO Freight & RTO inside window
+  // Master PO Freight, Tonnage, Boxes & RTO inside window
   const poMap = new Map()
+  let poTonnageKg = 0
+  let poDeliveredTonnageKg = 0
+  let poBoxes = 0
   for (const r of masterPoRows) {
     if (!matchGlobalPlatform(r?.['Platform'], globalPlatform)) continue
     const d = parseMMDDDate(r?.['Invoice Date (MM-DD-YYYY)']) || parseMMDDDate(r?.['DATE(MM-DD-YYYY)'])
     const iso = toIsoDate(d)
     if (!iso || iso < from || iso > to) continue
+    const lineTon = num(r?.['Tonnage'])
+    const lineDelTon = num(r?.['Delivered Tonnage'])
+    const lineBox = num(r?.['Box Count'])
+    poTonnageKg += lineTon
+    poBoxes += lineBox
+    const st = String(r?.['Status'] || '').trim().toLowerCase()
+    if (st === 'delivered' || st === 'in-transit') {
+      poDeliveredTonnageKg += lineDelTon > 0 ? lineDelTon : lineTon
+    }
     const po = String(r?.['PO Number'] || '').trim()
     if (!po) continue
     if (!poMap.has(po)) {
@@ -431,8 +470,16 @@ export function summarizeWindowSlice({
     : (logisticsAvgRatePerKg > 0 && tonnageKg > 0 ? tonnageKg * logisticsAvgRatePerKg : 0)
 
   const costCoveragePct = totalUnits > 0 ? (coveredCostUnits / totalUnits) * 100 : (netSales > 0 ? 0 : 100)
+  const invCoveragePct = totalUnits > 0 ? (invCostUnits / totalUnits) * 100 : 0
+  const gemCoveragePct = totalUnits > 0 ? (gemCostUnits / totalUnits) * 100 : 0
   const hasEstimatedCost = costCoveragePct < 95 || (poFreight === 0 && allocatedFreight > 0)
   const contributionMargin = netSales - cogs - adSpend - allocatedFreight
+  const hasInvoiceCost = invCostUnits > 0
+  const hasGemCost = gemCostUnits > 0
+  const invPnlPreAds = hasInvoiceCost ? netSales - invoiceCost : null
+  const invPnlPostAds = hasInvoiceCost ? netSales - invoiceCost - adSpend : null
+  const gemPnlPreAds = hasGemCost ? netSales - gemCost : null
+  const gemPnlPostAds = hasGemCost ? netSales - gemCost - adSpend : null
 
   const aov = orders > 0 ? netSales / orders : null
   const mer = adSpend > 0 ? netSales / adSpend : null
@@ -467,8 +514,15 @@ export function summarizeWindowSlice({
     grossSales,
     promoDeductions,
     returnsValue,
+    offerSpend,
+    commissionFees,
     orders,
     totalUnits,
+    tonnageKg,
+    boxes,
+    poTonnageKg,
+    poDeliveredTonnageKg,
+    poBoxes,
     aov,
     adSpend,
     adRevenue,
@@ -484,6 +538,16 @@ export function summarizeWindowSlice({
     rtoRate,
     contributionMargin,
     cogs,
+    invoiceCost: hasInvoiceCost ? invoiceCost : null,
+    invPnlPreAds,
+    invPnlPostAds,
+    invCoveragePct,
+    hasInvoiceCost,
+    gemCost: hasGemCost ? gemCost : null,
+    gemPnlPreAds,
+    gemPnlPostAds,
+    gemCoveragePct,
+    hasGemCost,
     allocatedFreight,
     poFreight,
     poInvoicedValue,

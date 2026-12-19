@@ -7,13 +7,13 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
     sourceData: {
       sales: [
         // Current 2D (Dec 16-17)
-        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-17', units: 60, orders: 50, grossValue: 18000, netSales: 15000, purchaseCost: 9000 },
-        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-16', units: 50, orders: 40, grossValue: 15000, netSales: 12500, purchaseCost: 7500 },
+        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-17', units: 60, orders: 50, grossValue: 18000, netSales: 15000, invoiceCost: 11000, purchaseCost: 9000 },
+        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-16', units: 50, orders: 40, grossValue: 15000, netSales: 12500, invoiceCost: 9200, purchaseCost: 7500 },
         // Prev 2D (Dec 14-15)
-        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-15', units: 40, orders: 35, grossValue: 12000, netSales: 10000, purchaseCost: 6000 },
+        { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil 1L", city: 'Chennai', date: '2026-12-15', units: 40, orders: 35, grossValue: 12000, netSales: 10000, invoiceCost: 7300, purchaseCost: 6000 },
         // Blinkit drops WoW and has OOS
-        { platform: 'Blinkit', sku: 'BL:1', itemCode: '2', productName: "GEM'S GOLD Pouch 1L", city: 'Bangalore', date: '2026-12-17', units: 10, orders: 10, grossValue: 3000, netSales: 2500, purchaseCost: 1500 },
-        { platform: 'Blinkit', sku: 'BL:1', itemCode: '2', productName: "GEM'S GOLD Pouch 1L", city: 'Bangalore', date: '2026-12-10', units: 40, orders: 40, grossValue: 12000, netSales: 10000, purchaseCost: 6000 },
+        { platform: 'Blinkit', sku: 'BL:1', itemCode: '2', productName: "GEM'S GOLD Pouch 1L", city: 'Bangalore', date: '2026-12-17', units: 10, orders: 10, grossValue: 3000, netSales: 2500, invoiceCost: 2100, purchaseCost: 1500 },
+        { platform: 'Blinkit', sku: 'BL:1', itemCode: '2', productName: "GEM'S GOLD Pouch 1L", city: 'Bangalore', date: '2026-12-10', units: 40, orders: 40, grossValue: 12000, netSales: 10000, invoiceCost: 8400, purchaseCost: 6000 },
       ],
       inventory: [
         { platform: 'Blinkit', sku: 'BL:1', city: 'Bangalore', stockQty: 0 },
@@ -68,4 +68,25 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
   // Root cause catches Blinkit ROAS drop (5.00x -> 2.00x) and 100% stockout
   assert.ok(ov.rootCauses.some(r => r.platform === 'Blinkit' && r.category === 'Ads ROAS'))
   assert.ok(ov.rootCauses.some(r => r.platform === 'Blinkit' && r.category === 'Availability'))
+
+  // Dual P&L (Invoice vs GEM/Production), Current Month Tonnage, and Platform GMV/Ads/ROAS/P&L
+  assert.equal(ov.pnlSummary.invoiceCost, 29600) // 11000 + 9200 + 7300 + 2100
+  assert.equal(ov.pnlSummary.invPnlPreAds, 40000 - 29600)
+  assert.equal(ov.pnlSummary.invPnlPostAds, 40000 - 29600 - 3000)
+  assert.equal(ov.pnlSummary.gemCost, 24000)
+  assert.equal(ov.pnlSummary.gemPnlPreAds, 40000 - 24000)
+  assert.equal(ov.pnlSummary.gemPnlPostAds, 40000 - 24000 - 3000)
+
+  // Current month tonnage (Dec MTD includes Dec 10 + 15 + 16 + 17 = 200 1L units -> 200 * 0.91 = 182 KG)
+  assert.equal(ov.currentMonthTonnage.month, '2026-12')
+  assert.ok(Math.abs(ov.currentMonthTonnage.salesTonnageKg - 182) < 0.01)
+
+  const swiggyRow = ov.platformGrowDegrow.find(p => p.id === 'Swiggy Instamart')
+  assert.equal(swiggyRow.grossSales, 45000)
+  assert.equal(swiggyRow.netSales, 37500)
+  assert.equal(swiggyRow.adSpend, 2000)
+  assert.equal(swiggyRow.roas, 8)
+  assert.equal(swiggyRow.invPnlPostAds, 37500 - 27500 - 2000)
+  assert.equal(swiggyRow.gemPnlPostAds, 37500 - 22500 - 2000)
+  assert.ok(ov.waterfallInv.some(w => w.id === 'cogs' && w.value === -29600))
 })

@@ -137,9 +137,18 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
     const city = normalizeCityName(raw[mapping.city], rawCluster)
     const netPrimary = salesNumber(raw[mapping.netSales])
     const netFallback = mapping.netSalesFallback ? salesNumber(raw[mapping.netSalesFallback]) : null
-    const units = salesNumber(raw[mapping.units])
+    const rawUnits = salesNumber(raw[mapping.units])
+    const grossUnits = mapping.grossUnits ? salesNumber(raw[mapping.grossUnits]) : null
+    const units = rawUnits ?? grossUnits
+    const returnedUnits = grossUnits != null && units != null && grossUnits > units ? grossUnits - units : 0
+    const grossValue = salesNumber(raw[mapping.grossValue])
+    const netSalesPreDeduction = mapping.netSalesPreDeduction ? salesNumber(raw[mapping.netSalesPreDeduction]) : null
+    const returnsValue = grossValue != null && netSalesPreDeduction != null && grossValue > netSalesPreDeduction
+      ? grossValue - netSalesPreDeduction
+      : 0
     const netUnit = mapping.netUnitSales ? salesNumber(raw[mapping.netUnitSales]) : null
     const netFromUnit = netUnit != null && units > 0 ? netUnit * units : null
+    const netSales = netPrimary ?? netFallback ?? netFromUnit
     const gemUnitCost = mapping.gemUnitCost ? salesNumber(raw[mapping.gemUnitCost]) : null
     const rawGemCost = mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null
     const gemCost = rawGemCost ?? (gemUnitCost != null && units > 0 ? gemUnitCost * units : null)
@@ -152,6 +161,20 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
     const purchUnitCost = mapping.purchaseUnitCost ? salesNumber(raw[mapping.purchaseUnitCost]) : null
     const rawPurchCost = mapping.purchaseCost ? salesNumber(raw[mapping.purchaseCost]) : null
     const purchaseCost = rawPurchCost ?? (purchUnitCost != null && units > 0 ? purchUnitCost * units : null)
+    const sellingUnitCost = mapping.sellingUnitCost ? salesNumber(raw[mapping.sellingUnitCost]) : null
+    const sellingTotal = sellingUnitCost != null && units > 0 ? sellingUnitCost * units : null
+    const netAfterCommission = mapping.netAfterCommission ? salesNumber(raw[mapping.netAfterCommission]) : null
+    const commissionPct = mapping.commissionPct ? salesNumber(raw[mapping.commissionPct]) : null
+    const commissionValue = netAfterCommission != null && grossValue != null && grossValue > netAfterCommission
+      ? grossValue - netAfterCommission
+      : null
+    const explicitOffer = mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null
+    const derivedOffer = netAfterCommission != null && netSales != null && netAfterCommission >= netSales
+      ? netAfterCommission - netSales
+      : (sellingTotal != null && netSales != null && sellingTotal >= netSales ? sellingTotal - netSales : null)
+    const sheetUnitProfitLoss = mapping.sheetUnitProfitLoss ? salesNumber(raw[mapping.sheetUnitProfitLoss]) : null
+    const sheetGemPnl = mapping.sheetGemPnl ? salesNumber(raw[mapping.sheetGemPnl]) : (sheetUnitProfitLoss != null && units > 0 ? sheetUnitProfitLoss * units : null)
+    const sheetInvoicePnl = mapping.sheetInvoicePnl ? salesNumber(raw[mapping.sheetInvoicePnl]) : null
     accepted.push({
       platform,
       date,
@@ -159,6 +182,7 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       sku: internalSku(platform, code, name, skuMaster),
       itemCode: code,
       productName: name || code,
+      brand: mapping.brand ? String(raw[mapping.brand] ?? '').trim() : '',
       variant: mapping.variant ? String(raw[mapping.variant] ?? '').trim() : '',
       category: String(raw[mapping.category] ?? '').trim(),
       city,
@@ -167,15 +191,30 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       storeId: String(raw[mapping.storeId] ?? '').trim(),
       orders: mapping.orders ? salesNumber(raw[mapping.orders]) : null,
       units,
-      grossValue: salesNumber(raw[mapping.grossValue]),
+      grossUnits,
+      returnedUnits,
+      grossValue,
+      netSalesPreDeduction,
+      returnsValue,
       invoiceValue: mapping.invoiceValue ? salesNumber(raw[mapping.invoiceValue]) : null,
       invoiceCost,
       invoiceUnitCost,
-      netSales: netPrimary ?? netFallback ?? netFromUnit,
-      offerValue: mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null,
+      sellingUnitCost,
+      sellingTotal,
+      netAfterCommission,
+      commissionPct,
+      commissionValue,
+      netSales,
+      offerValue: explicitOffer ?? derivedOffer,
       gemUnitCost,
       gemCost,
       purchaseCost,
+      sheetInvoicePnl,
+      sheetGemPnl,
+      mrp: mapping.mrp ? salesNumber(raw[mapping.mrp]) : null,
+      asp: mapping.asp ? salesNumber(raw[mapping.asp]) : null,
+      ccogs: mapping.ccogs ? salesNumber(raw[mapping.ccogs]) : null,
+      glanceViews: mapping.glanceViews ? salesNumber(raw[mapping.glanceViews]) : null,
     })
   }
   return { rows: accepted, rejected }
@@ -1732,6 +1771,14 @@ export function calculateQCommerceDashboard({
     const netProfitAfterAdsPct = p.hasInvoiceCost && (p.invoiceCostTotal + adsSpend) > 0
       ? (netProfitAfterAds / (p.invoiceCostTotal + adsSpend)) * 100
       : null
+    const hasProd = p.hasPurchaseCost || (p.gemCostTotal != null && p.gemCostTotal > 0)
+    const prodCostTotal = p.hasPurchaseCost ? p.purchaseCostTotal : (p.gemCostTotal || 0)
+    const netVsProduction = hasProd ? p.netRevenue - prodCostTotal : null
+    const netVsProductionPct = hasProd && prodCostTotal > 0 ? (netVsProduction / prodCostTotal) * 100 : null
+    const netVsProdAfterAds = hasProd ? (p.netRevenue - prodCostTotal - adsSpend) : null
+    const netVsProdAfterAdsPct = hasProd && (prodCostTotal + adsSpend) > 0
+      ? (netVsProdAfterAds / (prodCostTotal + adsSpend)) * 100
+      : null
     const pMrpStat = platformMrpTotals.get(p.platform)
     const avgMrp = pMrpStat?.units > 0 ? pMrpStat.mrpVal / pMrpStat.units : null
     const diag = diagnoseLossAndFix({
@@ -1755,10 +1802,14 @@ export function calculateQCommerceDashboard({
       netVsInvoicePct,
       netProfitAfterAds,
       netProfitAfterAdsPct,
-      purchaseCostTotal: p.hasPurchaseCost ? p.purchaseCostTotal : null,
+      purchaseCostTotal: hasProd ? prodCostTotal : null,
+      gemCostTotal: p.gemCostTotal ?? (hasProd ? prodCostTotal : null),
       invCostPerSoldUnit: p.invoiceCostUnits > 0 ? p.invoiceCostTotal / p.invoiceCostUnits : null,
       prodCostPerSoldUnit: p.purchaseCostUnits > 0 ? p.purchaseCostTotal / p.purchaseCostUnits : null,
-      netVsProduction: p.hasPurchaseCost ? p.netRevenue - p.purchaseCostTotal : null,
+      netVsProduction,
+      netVsProductionPct,
+      netVsProdAfterAds,
+      netVsProdAfterAdsPct,
       currentInvCostPerUnit: p.hasInvoiceCost && p.unitsSold > 0 ? p.invoiceCostTotal / p.unitsSold : null,
       suggestedMaxInvoiceCost: diag.suggestedMaxInvoiceCost,
       avgMrp,
