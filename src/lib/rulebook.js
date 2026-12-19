@@ -318,10 +318,10 @@ export function summarizeWindowSlice({
   // Ad Spend: use daily rows directly when inside window, prorate monthly rows by day overlap
   let adSpend = 0
   let adRevenue = 0
-  let adAttributedSpend = 0
   let adImpressions = 0
   let adClicks = 0
   let adOrders = 0
+  const adChannelStats = new Map()
   const brandTargetNorm = instamartBrand && instamartBrand !== 'All' ? String(instamartBrand).trim().toLowerCase() : ''
   const windowDays = daysBetweenIso(from, to)
   for (const r of adsRows) {
@@ -356,12 +356,21 @@ export function summarizeWindowSlice({
       }
     }
     if (factor <= 0) continue
+    const chKey = String(r?.channel_label || r?.salesChannel || r?.platform || 'Other')
+    const chStat = adChannelStats.get(chKey) || { spend: 0, rev: 0 }
+    chStat.spend += sp * factor
+    chStat.rev += rev * factor
+    adChannelStats.set(chKey, chStat)
+
     adSpend += sp * factor
     adRevenue += rev * factor
-    if (rev > 0) adAttributedSpend += sp * factor
     adImpressions += imps * factor
     adClicks += clk * factor
     adOrders += ord * factor
+  }
+  let adAttributedSpend = 0
+  for (const st of adChannelStats.values()) {
+    if (st.rev > 0) adAttributedSpend += st.spend
   }
 
   // Master PO Freight & RTO inside window

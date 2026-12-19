@@ -26,6 +26,14 @@ export function readSalesFeedConfig() {
         if (source.id === 'ads-instamart' && source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') {
           return structuredClone(source)
         }
+        // Upgrade legacy sales sheet column mappings when sheets migrated to NLC COST / Offer Cost / Final NET / NET
+        if (
+          (source.id === 'insta-sales' && !override.mapping?.netUnitSales && override.mapping?.invoiceUnitCost === 'Inv') ||
+          (source.id === 'blinkit-sales' && override.mapping?.netSales === 'Net') ||
+          (source.id === 'amazon-sales' && override.mapping?.netSales === 'Final net')
+        ) {
+          return structuredClone(source)
+        }
         return {
           ...source,
           ...override,

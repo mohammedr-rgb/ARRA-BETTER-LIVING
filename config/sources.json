@@ -35,13 +35,16 @@
         "cluster": "postalCode",
         "units": "grossUnits",
         "grossValue": "grossSales",
-        "invoiceCost": "Invoice final",
-        "invoiceUnitCost": "Invoice value",
-        "netSales": "Final net",
+        "invoiceCost": "INV -SOLD",
+        "invoiceCostFallback": "Invoice final",
+        "invoiceUnitCost": "INV",
+        "netSales": "NET",
         "netSalesFallback": "netSales",
         "offerValue": "Offer Value",
-        "gemCost": "Gem sold",
-        "purchaseCost": "Purchase cost-Sold"
+        "gemCost": "PRD Sold",
+        "gemUnitCost": "PRD",
+        "purchaseCost": "PRD Sold",
+        "purchaseUnitCost": "PRD"
       }
     },
     {
@@ -58,17 +61,21 @@
         "date": "ORDERED_DATE",
         "category": "L2_CATEGORY",
         "city": "CITY",
-        "state": "State",
+        "state": "STATE",
         "cluster": "AREA_NAME",
         "storeId": "STORE_ID",
         "units": "UNITS_SOLD",
         "grossValue": "GMV",
         "invoiceCost": "Inv Sold",
-        "invoiceUnitCost": "Inv",
+        "invoiceUnitCost": "NLC COST",
+        "invoiceUnitCostFallback": "Inv",
         "netSales": "Final Net",
+        "netUnitSales": "Offer Cost",
         "offerValue": "Offer",
         "gemCost": "Gem Sold",
-        "purchaseCost": "Gem Sold"
+        "gemUnitCost": "Production cost",
+        "purchaseCost": "Gem Sold",
+        "purchaseUnitCost": "Production cost"
       }
     },
     {
@@ -87,13 +94,16 @@
         "units": "qty_sold",
         "grossValue": "mrp",
         "invoiceValue": "Invoice value",
-        "invoiceCost": "Actual invoice",
-        "netSales": "Net",
-        "netSalesFallback": "Final Net",
+        "invoiceCost": "Invoice sold",
+        "invoiceCostFallback": "Actual invoice",
+        "invoiceUnitCost": "Invoice cost",
+        "netSales": "Final NET( After offer spend)",
+        "netSalesFallback": "Net( After Commisions)",
         "offerValue": "OFFER VALUE",
-        "gemUnitCost": "GEM Cost",
-        "gemCost": "Gem Sold",
-        "purchaseCost": "PRD"
+        "gemUnitCost": "Purchase cost",
+        "gemCost": "Purchase Sold",
+        "purchaseCost": "Purchase Sold",
+        "purchaseUnitCost": "Purchase cost"
       }
     },
     {

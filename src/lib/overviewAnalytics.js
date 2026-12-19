@@ -155,7 +155,6 @@ function buildTrendBuckets({
       const v = rev * factor
       target.adSpend += s
       target.adRevenue += v
-      if (v > 0) target.adAttributedSpend += s
       if (plat.includes('instamart') || plat.includes('swiggy')) {
         target.instamartSpend += s
         target.instamartRev += v
@@ -209,8 +208,8 @@ function buildTrendBuckets({
       adSpend: Math.round(b.adSpend),
       adRevenue: Math.round(b.adRevenue),
       mer: b.adSpend > 0 ? Number((b.netSales / b.adSpend).toFixed(2)) : null,
-      roas: b.adAttributedSpend > 0 ? Number((b.adRevenue / b.adAttributedSpend).toFixed(2)) : null,
-      acos: b.adRevenue > 0 && b.adAttributedSpend > 0 ? Number(((b.adAttributedSpend / b.adRevenue) * 100).toFixed(1)) : null,
+      roas: b.adRevenue > 0 && b.adSpend > 0 ? Number((b.adRevenue / b.adSpend).toFixed(2)) : null,
+      acos: b.adRevenue > 0 && b.adSpend > 0 ? Number(((b.adSpend / b.adRevenue) * 100).toFixed(1)) : null,
       marginPct: b.netSales > 0 && b._marginAcc != null ? Number(((b._marginAcc / b.netSales) * 100).toFixed(1)) : null,
       instamartSpend: Math.round(b.instamartSpend),
       instamartRoas: b.instamartSpend > 0 && b.instamartRev > 0 ? Number((b.instamartRev / b.instamartSpend).toFixed(2)) : null,
@@ -299,8 +298,8 @@ function summarizeAdsByPlatform({
   }
 
   return [...byPlat.values()].map(x => {
-    const roas = x.adAttributedSpend > 0 ? x.adRevenue / x.adAttributedSpend : null
-    const acos = x.adRevenue > 0 && x.adAttributedSpend > 0 ? (x.adAttributedSpend / x.adRevenue) * 100 : null
+    const roas = x.spend > 0 && x.adRevenue > 0 ? x.adRevenue / x.spend : null
+    const acos = x.adRevenue > 0 && x.spend > 0 ? (x.spend / x.adRevenue) * 100 : null
     const ctr = safeRate(x.clicks, x.impressions, 100)
     const cpc = safeRate(x.spend, x.clicks, 1)
     const portalCvr = safeRate(x.orders, x.impressions, 100)
@@ -699,12 +698,16 @@ export function buildOverviewAnalytics({
     const start = kind === 'total' ? 0 : (delta >= 0 ? running : running + delta)
     const end = kind === 'total' ? delta : (delta >= 0 ? running + delta : running)
     if (kind !== 'total') running += delta
+    const low = Math.min(start, end)
+    const high = Math.max(start, end)
     return {
       id,
       label,
       value: delta,
       kind,
-      range: [Math.round(start), Math.round(end)],
+      range: [Math.round(low), Math.round(high)],
+      wfBase: Math.round(Math.max(0, low)),
+      wfSpan: Math.round(high - Math.max(0, low)),
       pctOfGross: cur.grossSales > 0 ? (Math.abs(delta) / cur.grossSales) * 100 : 0,
     }
   }
@@ -712,12 +715,30 @@ export function buildOverviewAnalytics({
     stepBar('gross', 'Gross Sales (GMV)', cur.grossSales, 'total'),
     stepBar('promos', 'Promos & Deductions', -cur.promoDeductions, 'cost'),
     stepBar('returns', 'Returns / RTO', -cur.returnsValue, 'cost'),
-    { id: 'net', label: 'Net Sales Realized', value: cur.netSales, kind: 'subtotal', range: [0, Math.round(cur.netSales)], pctOfGross: cur.grossSales > 0 ? (cur.netSales / cur.grossSales) * 100 : 0 },
+    {
+      id: 'net',
+      label: 'Net Sales Realized',
+      value: cur.netSales,
+      kind: 'subtotal',
+      range: [0, Math.round(cur.netSales)],
+      wfBase: 0,
+      wfSpan: Math.round(Math.max(0, cur.netSales)),
+      pctOfGross: cur.grossSales > 0 ? (cur.netSales / cur.grossSales) * 100 : 0,
+    },
     ...(running = cur.netSales, [
       stepBar('cogs', 'Product COGS', -cur.cogs, 'cost'),
       stepBar('logistics', 'Logistics & Freight', -cur.allocatedFreight, 'cost'),
       stepBar('ads', 'Ad Spend', -cur.adSpend, 'cost'),
-      { id: 'contribution', label: 'Contribution Margin', value: cur.contributionMargin, kind: cur.contributionMargin >= 0 ? 'total' : 'negative', range: [Math.min(0, Math.round(cur.contributionMargin)), Math.max(0, Math.round(cur.contributionMargin))], pctOfGross: cur.grossSales > 0 ? (cur.contributionMargin / cur.grossSales) * 100 : 0 },
+      {
+        id: 'contribution',
+        label: 'Contribution Margin',
+        value: cur.contributionMargin,
+        kind: cur.contributionMargin >= 0 ? 'total' : 'negative',
+        range: [Math.min(0, Math.round(cur.contributionMargin)), Math.max(0, Math.round(cur.contributionMargin))],
+        wfBase: 0,
+        wfSpan: Math.round(cur.contributionMargin),
+        pctOfGross: cur.grossSales > 0 ? (cur.contributionMargin / cur.grossSales) * 100 : 0,
+      },
     ]),
   ]
 

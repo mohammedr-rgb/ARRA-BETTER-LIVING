@@ -138,9 +138,20 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
     const netPrimary = salesNumber(raw[mapping.netSales])
     const netFallback = mapping.netSalesFallback ? salesNumber(raw[mapping.netSalesFallback]) : null
     const units = salesNumber(raw[mapping.units])
+    const netUnit = mapping.netUnitSales ? salesNumber(raw[mapping.netUnitSales]) : null
+    const netFromUnit = netUnit != null && units > 0 ? netUnit * units : null
     const gemUnitCost = mapping.gemUnitCost ? salesNumber(raw[mapping.gemUnitCost]) : null
     const rawGemCost = mapping.gemCost ? salesNumber(raw[mapping.gemCost]) : null
     const gemCost = rawGemCost ?? (gemUnitCost != null && units > 0 ? gemUnitCost * units : null)
+    const rawInvCost = mapping.invoiceCost ? salesNumber(raw[mapping.invoiceCost]) : null
+    const fbInvCost = mapping.invoiceCostFallback ? salesNumber(raw[mapping.invoiceCostFallback]) : null
+    const invUnitPrimary = mapping.invoiceUnitCost ? salesNumber(raw[mapping.invoiceUnitCost]) : null
+    const invUnitFallback = mapping.invoiceUnitCostFallback ? salesNumber(raw[mapping.invoiceUnitCostFallback]) : null
+    const invoiceUnitCost = invUnitPrimary ?? invUnitFallback
+    const invoiceCost = rawInvCost ?? fbInvCost ?? (invoiceUnitCost != null && units > 0 ? invoiceUnitCost * units : null)
+    const purchUnitCost = mapping.purchaseUnitCost ? salesNumber(raw[mapping.purchaseUnitCost]) : null
+    const rawPurchCost = mapping.purchaseCost ? salesNumber(raw[mapping.purchaseCost]) : null
+    const purchaseCost = rawPurchCost ?? (purchUnitCost != null && units > 0 ? purchUnitCost * units : null)
     accepted.push({
       platform,
       date,
@@ -158,13 +169,13 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       units,
       grossValue: salesNumber(raw[mapping.grossValue]),
       invoiceValue: mapping.invoiceValue ? salesNumber(raw[mapping.invoiceValue]) : null,
-      invoiceCost: mapping.invoiceCost ? salesNumber(raw[mapping.invoiceCost]) : null,
-      invoiceUnitCost: mapping.invoiceUnitCost ? salesNumber(raw[mapping.invoiceUnitCost]) : null,
-      netSales: netPrimary ?? netFallback,
+      invoiceCost,
+      invoiceUnitCost,
+      netSales: netPrimary ?? netFallback ?? netFromUnit,
       offerValue: mapping.offerValue ? salesNumber(raw[mapping.offerValue]) : null,
       gemUnitCost,
       gemCost,
-      purchaseCost: mapping.purchaseCost ? salesNumber(raw[mapping.purchaseCost]) : null,
+      purchaseCost,
     })
   }
   return { rows: accepted, rejected }
@@ -1487,10 +1498,13 @@ export function calculateQCommerceDashboard({
   const targetBrandNorm = adsBrand && adsBrand !== 'All' ? String(adsBrand).trim().toLowerCase() : ''
 
   for (const ad of ads || []) {
-    if (platform !== 'All' && ad.platform !== platform) continue
+    const adPlatformRaw = ad.platform || 'Other'
+    const adPlatform = adPlatformRaw === 'Amazon' ? 'Amazon Vendor' : adPlatformRaw
+    if (platform !== 'All' && adPlatform !== platform) continue
+    const adBrand = String(ad.brand || ad.brand_name || '').trim()
     if (targetBrandNorm) {
-      const adBrandNorm = String(ad.brand || '').trim().toLowerCase()
-      if (ad.platform === 'Swiggy Instamart' || adBrandNorm) {
+      const adBrandNorm = adBrand.toLowerCase()
+      if (adPlatform === 'Swiggy Instamart' || adBrandNorm) {
         if (adBrandNorm !== targetBrandNorm) continue
       }
     }
@@ -1499,38 +1513,47 @@ export function calculateQCommerceDashboard({
       : monthOverlapWeight(ad.month, effectiveFrom, effectiveTo)
     if (weight <= 0) continue
 
-    const spend = ad.spend * weight
-    const attrSales = (ad.attributedSales || 0) * weight
+    const adSalesChannel = String(
+      ad.salesChannel || ad.channel_label || (
+        adPlatform === 'Blinkit'
+          ? (String(ad.account_type || '').toLowerCase() === 'seller' ? 'Blinkit Seller' : 'Blinkit Vendor')
+          : adPlatform
+      ),
+    ).trim()
+    const adType = ad.adType || ad.ad_type || 'ALL'
+
+    const spend = (ad.spend || 0) * weight
+    const attrSales = (ad.attributedSales ?? ad.ad_revenue ?? 0) * weight
     const imps = (ad.impressions || 0) * weight
     const clicks = (ad.clicks || 0) * weight
-    const convs = (ad.conversions || 0) * weight
+    const convs = (ad.conversions ?? ad.orders ?? 0) * weight
     adsSpendTotal += spend
     adsAttributedSales += attrSales
     adsImpressionsTotal += imps
     adsClicksTotal += clicks
     adsConversionsTotal += convs
 
-    const pAd = adsByPlatform.get(ad.platform) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
+    const pAd = adsByPlatform.get(adPlatform) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
     pAd.spend += spend
     pAd.attributedSales += attrSales
     pAd.impressions += imps
     pAd.clicks += clicks
     pAd.conversions += convs
-    adsByPlatform.set(ad.platform, pAd)
+    adsByPlatform.set(adPlatform, pAd)
 
-    const chAd = adsByChannel.get(ad.salesChannel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
+    const chAd = adsByChannel.get(adSalesChannel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
     chAd.spend += spend
     chAd.attributedSales += attrSales
     chAd.impressions += imps
     chAd.clicks += clicks
     chAd.conversions += convs
-    adsByChannel.set(ad.salesChannel, chAd)
+    adsByChannel.set(adSalesChannel, chAd)
 
-    if (ad.brand) {
-      const bKey = `${ad.platform}|${ad.brand}`
+    if (adBrand) {
+      const bKey = `${adPlatform}|${adBrand}`
       const bAgg = adsByBrandMap.get(bKey) || {
-        platform: ad.platform,
-        brand: ad.brand,
+        platform: adPlatform,
+        brand: adBrand,
         spend: 0,
         attributedSales: 0,
         impressions: 0,
@@ -1545,12 +1568,12 @@ export function calculateQCommerceDashboard({
       adsByBrandMap.set(bKey, bAgg)
     }
 
-    const tKey = `${ad.salesChannel}|${ad.adType}|${ad.brand || ''}`
+    const tKey = `${adSalesChannel}|${adType}|${adBrand}`
     const tAgg = adsTypeMap.get(tKey) || {
-      channel: ad.salesChannel,
-      platform: ad.platform,
-      adType: ad.adType,
-      brand: ad.brand || '',
+      channel: adSalesChannel,
+      platform: adPlatform,
+      adType,
+      brand: adBrand,
       spend: 0,
       attributedSales: 0,
       impressions: 0,
@@ -1572,7 +1595,7 @@ export function calculateQCommerceDashboard({
     if (!channelMap.has(channel) && chAd.spend > 0) {
       channelMap.set(channel, {
         channel,
-        platform: channel.startsWith('Blinkit') ? 'Blinkit' : channel,
+        platform: String(channel || '').startsWith('Blinkit') ? 'Blinkit' : channel,
         productScope: channel === 'Blinkit Seller' ? 'N.t.h Products' : channel === 'Blinkit Vendor' ? 'Gem & Other Products' : 'All Products',
         grossSales: 0,
         netRevenue: 0,

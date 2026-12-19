@@ -683,7 +683,7 @@ export default function OverviewTab({
                   contentStyle={tooltipStyle}
                   formatter={(_v, _n, props) => [fmtInr(props?.payload?.value), props?.payload?.label]}
                 />
-                <Bar dataKey="range" name="P&L Bridge">
+                <Bar dataKey="range" name="P&L Bridge" radius={[4, 4, 0, 0]}>
                   {waterfallChartData.map((entry, idx) => (
                     <Cell key={idx} fill={entry.fill} />
                   ))}

@@ -501,3 +501,72 @@ test('calculateQCommerceDashboard filters Instamart ads by adsBrand and exposes 
   const multiDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'All', adsBrand: "GEM'S GOLD" })
   assert.equal(multiDash.kpis.adsSpendTotal, 3747.5)
 })
+
+test('normalizeSalesSource parses updated live sheet schemas (Instamart Offer Cost/NLC/Production, Blinkit Final NET, Amazon NET/INV -SOLD/PRD Sold)', () => {
+  const insta = normalizeSalesSource(
+    { id: 'insta-sales', platform: 'Swiggy Instamart', dateFormat: 'year-first' },
+    [{
+      ORDERED_DATE: '2026-12-18',
+      CITY: 'Bangalore',
+      ITEM_CODE: '804415',
+      PRODUCT_NAME: "GEM'S GOLD Cold Pressed Groundnut oil Bottle",
+      UNITS_SOLD: '2',
+      GMV: '680',
+      'NLC COST': '241',
+      'Offer Cost': '229',
+      'Production cost': '200',
+    }],
+    {
+      productCode: 'ITEM_CODE',
+      productName: 'PRODUCT_NAME',
+      date: 'ORDERED_DATE',
+      city: 'CITY',
+      units: 'UNITS_SOLD',
+      grossValue: 'GMV',
+      invoiceUnitCost: 'NLC COST',
+      netSales: 'Final Net',
+      netUnitSales: 'Offer Cost',
+      gemUnitCost: 'Production cost',
+      purchaseUnitCost: 'Production cost',
+    },
+  )
+  assert.equal(insta.rows[0].netSales, 458) // 229 * 2
+  assert.equal(insta.rows[0].invoiceCost, 482) // 241 * 2
+  assert.equal(insta.rows[0].purchaseCost, 400) // 200 * 2
+
+  const blinkit = normalizeSalesSource(
+    { id: 'blinkit-sales', platform: 'Blinkit', dateFormat: 'month-first' },
+    [{
+      date: '12/18/2026',
+      city_name: 'Tiruchirappalli',
+      item_id: '10304307',
+      SKU: "Gem's Gold Cold Pressed Sesame Oil 1 ltr",
+      qty_sold: '2',
+      mrp: '898',
+      'Final NET( After offer spend)': '644',
+      'Purchase cost': '339',
+      'Purchase Sold': '678',
+      'Invoice cost': '399',
+      'Invoice sold': '798',
+    }],
+    {
+      productCode: 'item_id',
+      productName: 'SKU',
+      date: 'date',
+      city: 'city_name',
+      units: 'qty_sold',
+      grossValue: 'mrp',
+      netSales: 'Final NET( After offer spend)',
+      netSalesFallback: 'Net( After Commisions)',
+      invoiceCost: 'Invoice sold',
+      invoiceUnitCost: 'Invoice cost',
+      purchaseCost: 'Purchase Sold',
+      purchaseUnitCost: 'Purchase cost',
+      gemCost: 'Purchase Sold',
+      gemUnitCost: 'Purchase cost',
+    },
+  )
+  assert.equal(blinkit.rows[0].netSales, 644)
+  assert.equal(blinkit.rows[0].invoiceCost, 798)
+  assert.equal(blinkit.rows[0].purchaseCost, 678)
+})
