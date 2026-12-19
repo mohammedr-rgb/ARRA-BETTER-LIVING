@@ -42,10 +42,8 @@ export default function DashboardTab({
   const [cityMetric, setCityMetric] = useState('orders')
   const [selectedMonths, setSelectedMonths] = useState(() => new Set())
 
-  const getRowDate = (r) =>
-    parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
-    || parseMMDDDate(r['DATE(MM-DD-YYYY)'])
-    || parseMMDDDate(r['PO Released Date(MM-DD-YYYY)'])
+  // Operations & PO Pipeline month filter reconciles by Invoice Date (matching Month-wise Overview & Dispatch Reconciliation)
+  const getRowDate = (r) => parseMMDDDate(r['Invoice Date (MM-DD-YYYY)'])
 
   const monthOptions = useMemo(() => {
     const map = {}
