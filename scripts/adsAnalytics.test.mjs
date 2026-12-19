@@ -790,3 +790,34 @@ test('reconcileInstamartRollupRows strips prior-month duplicates on YYYY-MM-01, 
   const decGold = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', brand: "GEM'S GOLD", dateFrom: '2026-12-01', dateTo: '2026-12-31' })
   assert.equal(decGold.reduce((s, r) => s + r.spend, 0), 1000)
 })
+
+test('reconcileInstamartRollupRows preserves real YYYY-MM-01 daily rows added alongside prior-month rollups', () => {
+  const tabCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+  }
+  const grid = [
+    ['Date', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE', 'BRAND_NAME', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_GMV', 'TOTAL_CONVERSIONS'],
+    ['2026-11-15', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '10000', '5000', '50', '15000', '30'],
+    ['2026-11-30', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '10000', '5000', '50', '15000', '30'],
+    // 2026-12-01 contains BOTH a real Dec 1 daily row for cA (~2107) AND the Nov rollup duplicate (10000) AND ended Nov campaign cB (60000)
+    ['2026-12-01', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '4217', '2107', '86', '23439', '69'],
+    ['2026-12-01', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '20000', '10000', '100', '30000', '60'],
+    ['2026-12-01', 'cB', 'Incremental - SILB', '01/11/2026', '30/11/2026', 'GEM EDIBLE OILS PVT LIMITED', '150000', '60000', '900', '250000', '500'],
+    // Dec 02 daily row for cA
+    ['2026-12-02', 'cA', 'Ads', '01/10/2026', '', "GEM'S GOLD", '5499', '2747.50', '91', '22000', '55'],
+  ]
+
+  const res = normalizeAdsTabRows(tabCfg, grid)
+  const decGold = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', brand: "GEM'S GOLD", dateFrom: '2026-12-01', dateTo: '2026-12-31' })
+  // 2107 (Dec 1 real) + 2747.50 (Dec 2 real) = 4854.50; 10000 Nov duplicate is dropped and cB moved to 2026-11
+  assert.equal(decGold.length, 2)
+  assert.equal(decGold.reduce((s, r) => s + r.spend, 0), 4854.5)
+  assert.equal(res.health.reconciledRollups?.[0]?.keptDailyCount, 1)
+  assert.equal(res.health.reconciledRollups?.[0]?.droppedDups, 1)
+  assert.equal(res.health.reconciledRollups?.[0]?.movedCount, 1)
+})

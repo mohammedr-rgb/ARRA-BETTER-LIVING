@@ -154,13 +154,50 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [platformFilter, setPlatformFilter] = useState(globalPlatform || 'All')
+  const [adsBrandFilter, setAdsBrandFilter] = useState(
+    globalPlatform === 'Swiggy Instamart' ? "GEM'S GOLD" : 'All',
+  )
   const [categoryFilter, setCategoryFilter] = useState('All')
   const [cityFilter, setCityFilter] = useState('All')
 
+  const adsBrands = useMemo(
+    () => [...new Set((sourceData.ads || []).map(a => a.brand).filter(Boolean))].sort(),
+    [sourceData.ads],
+  )
+
+  const handleSelectPlatform = (nextPlatform) => {
+    setPlatformFilter(nextPlatform)
+    if (nextPlatform === 'Swiggy Instamart') {
+      const gems = adsBrands.find(b => b.toLowerCase() === "gem's gold")
+      setAdsBrandFilter(gems || "GEM'S GOLD")
+    } else if (nextPlatform !== 'All') {
+      setAdsBrandFilter('All')
+    } else {
+      setAdsBrandFilter('All')
+    }
+  }
+
   // Sync sidebar Platform selector into Sales sub-dashboard filter
   useEffect(() => {
-    setPlatformFilter(globalPlatform || 'All')
+    const nextPlatform = globalPlatform || 'All'
+    setPlatformFilter(nextPlatform)
+    if (nextPlatform === 'Swiggy Instamart') {
+      const gems = adsBrands.find(b => b.toLowerCase() === "gem's gold")
+      setAdsBrandFilter(gems || "GEM'S GOLD")
+    } else {
+      setAdsBrandFilter('All')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [globalPlatform])
+
+  // Normalize default GEM'S GOLD casing once adsBrands loads while on Swiggy Instamart
+  useEffect(() => {
+    if (platformFilter !== 'Swiggy Instamart' || !adsBrands.length) return
+    const gems = adsBrands.find(b => b.toLowerCase() === "gem's gold")
+    if (gems) {
+      setAdsBrandFilter(prev => (prev.toLowerCase() === "gem's gold" ? gems : prev))
+    }
+  }, [adsBrands, platformFilter])
 
   // Zone-specific controls
   const [trendMetric, setTrendMetric] = useState('net') // 'net' | 'gmv' | 'orders' | 'tonnage'
@@ -184,8 +221,26 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     return { min, max }
   }, [sourceData.sales])
 
+  const availableMonths = useMemo(() => {
+    const months = new Set()
+    for (const row of sourceData.sales) {
+      const ym = row.date && /^\d{4}-\d{2}/.test(row.date) ? row.date.slice(0, 7) : ''
+      if (ym && ym >= '2026-07') months.add(ym)
+    }
+    for (const ad of sourceData.ads || []) {
+      const ym = ad.date ? ad.date.slice(0, 7) : (ad.month || '')
+      if (/^\d{4}-\d{2}$/.test(ym) && ym >= '2026-07') months.add(ym)
+    }
+    return [...months].sort((a, b) => b.localeCompare(a))
+  }, [sourceData.sales, sourceData.ads])
+
   const effectiveRange = useMemo(() => {
     if (rangePreset === 'CUSTOM') return { from, to }
+    if (/^\d{4}-\d{2}$/.test(rangePreset)) {
+      const [y, m] = rangePreset.split('-').map(Number)
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+      return { from: `${rangePreset}-01`, to: `${rangePreset}-${String(lastDay).padStart(2, '0')}` }
+    }
     if (!dateBounds.max || rangePreset === 'ALL') return { from: '', to: '' }
     if (rangePreset === '7D') return { from: shiftIso(dateBounds.max, -6), to: dateBounds.max }
     if (rangePreset === '30D') return { from: shiftIso(dateBounds.max, -29), to: dateBounds.max }
@@ -211,7 +266,8 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
     category: categoryFilter,
     city: cityFilter,
     skuSearch: '',
-  }), [sourceData, masterPoRows, effectiveRange, platformFilter, categoryFilter, cityFilter])
+    adsBrand: adsBrandFilter,
+  }), [sourceData, masterPoRows, effectiveRange, platformFilter, categoryFilter, cityFilter, adsBrandFilter])
 
   const cityTrendCities = useMemo(() => {
     if (cityTrendMode === 'focus') {
@@ -478,14 +534,42 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       key: 'channel',
       label: 'Channel',
       accessor: r => r.channel,
-      render: r => <strong style={{ color: PLATFORM_COLORS[r.platform] || '#f1f5f9' }}>{r.channel}</strong>,
+      render: r => (
+        <div>
+          <strong style={{ color: PLATFORM_COLORS[r.platform] || '#f1f5f9' }}>{r.channel}</strong>
+          {r.brand && <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.brand}</div>}
+        </div>
+      ),
     },
     { key: 'adType', label: 'Ad Format / Sheet', accessor: r => r.adType },
     { key: 'spend', label: 'Ad Spend (₹)', align: 'right', accessor: r => r.spend, render: r => <span style={{ color: '#f59e0b', fontWeight: 700 }}>{currency(r.spend)}</span> },
     { key: 'attributedSales', label: 'Ad Sales (₹)', align: 'right', accessor: r => r.attributedSales, render: r => r.attributedSales > 0 ? currency(r.attributedSales) : '—' },
     { key: 'roas', label: 'ROAS', align: 'right', accessor: r => r.roas ?? -1, render: r => r.roas != null && r.attributedSales > 0 ? `${r.roas.toFixed(2)}x` : '—' },
     { key: 'impressions', label: 'Impressions', align: 'right', accessor: r => r.impressions, render: r => r.impressions > 0 ? number(r.impressions) : '—' },
-    { key: 'clicks', label: 'Clicks', align: 'right', accessor: r => r.clicks, render: r => r.clicks > 0 ? number(r.clicks) : '—' },
+    {
+      key: 'clicks',
+      label: 'Clicks / CTR',
+      align: 'right',
+      accessor: r => r.clicks,
+      render: r => r.clicks > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div>{number(r.clicks)}</div>
+          {r.ctr != null && <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.ctr.toFixed(2)}% CTR</div>}
+        </div>
+      ) : '—',
+    },
+    {
+      key: 'conversions',
+      label: 'Orders / CVR',
+      align: 'right',
+      accessor: r => r.conversions || 0,
+      render: r => r.conversions > 0 ? (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div>{number(r.conversions)}</div>
+          {r.cvr != null && <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.cvr.toFixed(2)}% Impr CVR</div>}
+        </div>
+      ) : '—',
+    },
   ]
 
   const cityGrowthPlannerColumns = [
@@ -1087,7 +1171,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       {/* Filter & Sync Control Bar */}
       <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: 12, padding: '12px 16px', marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
             {['7D', '30D', '90D', 'MTD', 'ALL'].map(preset => (
               <button
                 key={preset}
@@ -1107,6 +1191,30 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                 {preset === 'ALL' ? 'All' : preset}
               </button>
             ))}
+            {availableMonths.map(ym => {
+              const [y, m] = ym.split('-')
+              const label = new Date(Date.UTC(Number(y), Number(m) - 1, 1)).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+              const active = rangePreset === ym
+              return (
+                <button
+                  key={ym}
+                  type="button"
+                  onClick={() => setRangePreset(ym)}
+                  style={{
+                    padding: '6px 9px',
+                    borderRadius: 7,
+                    border: `1px solid ${active ? '#34d399' : '#334155'}`,
+                    background: active ? 'rgba(16,185,129,0.18)' : '#0f172a',
+                    color: active ? '#6ee7b7' : '#94a3b8',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
           </div>
           <input
             type="date"
@@ -1127,10 +1235,16 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
             onChange={e => { setRangePreset('CUSTOM'); setTo(e.target.value); if (!from) setFrom(dateBounds.min) }}
             style={controlStyle}
           />
-          <select aria-label="Platform filter" value={platformFilter} onChange={e => setPlatformFilter(e.target.value)} style={controlStyle}>
+          <select aria-label="Platform filter" value={platformFilter} onChange={e => handleSelectPlatform(e.target.value)} style={controlStyle}>
             <option value="All">All Platforms</option>
             {platforms.map(p => <option key={p} value={p}>{p}</option>)}
           </select>
+          {adsBrands.length > 0 && (platformFilter === 'All' || platformFilter === 'Swiggy Instamart') && (
+            <select aria-label="Ads brand filter" value={adsBrandFilter} onChange={e => setAdsBrandFilter(e.target.value)} style={controlStyle}>
+              <option value="All">All Ads Brands</option>
+              {adsBrands.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+          )}
           <select aria-label="Category filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={controlStyle}>
             <option value="All">All Categories</option>
             {categories.map(c => <option key={c} value={c}>{c}</option>)}
@@ -1139,10 +1253,10 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
             <option value="All">All Cities</option>
             {cities.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
-          {(platformFilter !== 'All' || categoryFilter !== 'All' || cityFilter !== 'All' || rangePreset !== '30D') && (
+          {(platformFilter !== 'All' || adsBrandFilter !== 'All' || categoryFilter !== 'All' || cityFilter !== 'All' || rangePreset !== '30D') && (
             <button
               type="button"
-              onClick={() => { setRangePreset('30D'); setFrom(''); setTo(''); setPlatformFilter('All'); setCategoryFilter('All'); setCityFilter('All') }}
+              onClick={() => { setRangePreset('30D'); setFrom(''); setTo(''); setPlatformFilter('All'); setAdsBrandFilter('All'); setCategoryFilter('All'); setCityFilter('All') }}
               style={{ ...controlStyle, background: '#334155', cursor: 'pointer', fontWeight: 600 }}
             >
               Reset
@@ -1353,17 +1467,19 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           ) : undefined}
         />
         <StatCard
-          label="Total Ads Spend & ROAS"
+          label={adsBrandFilter !== 'All' && (platformFilter === 'Swiggy Instamart' || platformFilter === 'All')
+            ? `Total Ads Spend & ROAS (${adsBrandFilter})`
+            : 'Total Ads Spend & ROAS'}
           icon="📣"
           color="#f59e0b"
           value={currency(kpis.adsSpendTotal)}
           valueColor="#f59e0b"
           change={kpis.adsRoas != null
-            ? `${kpis.adsPctOfNet != null ? `${kpis.adsPctOfNet.toFixed(1)}% of Net` : ''} · ROAS ${kpis.adsRoas.toFixed(2)}x`
+            ? `${kpis.adsPctOfNet != null ? `${kpis.adsPctOfNet.toFixed(1)}% of Net` : ''} · ROAS ${kpis.adsRoas.toFixed(2)}x${kpis.adsImpressionsTotal > 0 ? ` · ${number(kpis.adsImpressionsTotal)} impr` : ''}`
             : `Blinkit Seller: ${currency(kpis.blinkitSellerAds)} · Vendor: ${currency(kpis.blinkitVendorAds)}`}
           changeColor="#94a3b8"
           tooltip={(
-            <div style={{ minWidth: 240 }}>
+            <div style={{ minWidth: 260 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', marginBottom: 8 }}>Channel Ads Spend Split</div>
               {dashboard.channelEconomics.map(ch => (
                 <TooltipRow
@@ -1373,6 +1489,19 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                   valueColor="#f59e0b"
                 />
               ))}
+              {dashboard.adsByBrand?.length > 0 && (
+                <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #334155' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1', marginBottom: 4 }}>Instamart Brand Split</div>
+                  {dashboard.adsByBrand.map(b => (
+                    <TooltipRow
+                      key={`${b.platform}-${b.brand}`}
+                      label={b.brand}
+                      value={`${currency(b.spend)} · ${b.roas != null ? `${b.roas.toFixed(2)}x` : '—'}${b.cvr != null ? ` · CVR ${b.cvr.toFixed(2)}%` : ''}`}
+                      valueColor="#38bdf8"
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         />

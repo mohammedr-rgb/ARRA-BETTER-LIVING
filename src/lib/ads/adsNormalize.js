@@ -539,9 +539,16 @@ export function reconcileInstamartRollupRows(rows = [], health = null, {
 
     const otherDaySpends = []
     const prevCampSpends = new Map()
+    const curCampSpends = new Map()
     for (const [otherDt, oRows] of byDate.entries()) {
       if (otherDt.slice(0, 7) === ym && otherDt !== dt) {
         otherDaySpends.push(oRows.reduce((s, x) => s + getSpend(x), 0))
+        for (const x of oRows) {
+          const ck = getCampaignKey(x)
+          if (!ck) continue
+          if (!curCampSpends.has(ck)) curCampSpends.set(ck, [])
+          curCampSpends.get(ck).push(getSpend(x))
+        }
       }
       if (otherDt.slice(0, 7) === prevYm) {
         for (const x of oRows) {
@@ -563,10 +570,22 @@ export function reconcileInstamartRollupRows(rows = [], health = null, {
       const ck = getCampaignKey(r)
       const prevSum = ck ? (prevCampSpends.get(ck) || 0) : 0
       const sp = getSpend(r)
-      return prevSum > 500 && sp > 0 && Math.abs(sp - prevSum) / Math.max(sp, prevSum) <= 0.1
+      return prevSum > 500 && sp > 0 && Math.abs(sp - prevSum) / Math.max(sp, prevSum) <= 0.15
     })
     if (hasPastEnd || matchesPriorCamp) {
-      rollupDates.set(dt, { prevYm, prevCampSpends })
+      const curCampMedians = new Map()
+      for (const [ck, vals] of curCampSpends.entries()) {
+        curCampMedians.set(ck, medianNum(vals))
+      }
+      rollupDates.set(dt, {
+        ym,
+        prevYm,
+        prevCampSpends,
+        curCampMedians,
+        droppedDups: 0,
+        movedCount: 0,
+        keptDailyCount: 0,
+      })
     }
   }
 
@@ -584,18 +603,46 @@ export function reconcileInstamartRollupRows(rows = [], health = null, {
     }
     const ck = getCampaignKey(r)
     const prevSum = ck ? (info.prevCampSpends.get(ck) || 0) : 0
+    const curMed = ck ? (info.curCampMedians.get(ck) || 0) : 0
+    const end = getEndDate(r)
+    const endsBeforeMonth = Boolean(end && end.slice(0, 7) < info.ym)
     const sp = getSpend(r)
-    if (prevSum > 0 && (sp === 0 || prevSum >= sp * 0.5)) {
+
+    const matchesPriorTotal = prevSum > 0 && (
+      (sp > 0 && Math.abs(sp - prevSum) / Math.max(sp, prevSum) <= 0.15) ||
+      (endsBeforeMonth && prevSum >= sp * 0.5)
+    )
+    if (matchesPriorTotal) {
       droppedDups += 1
+      info.droppedDups += 1
       continue
     }
+
+    // Preserve genuine daily rows added later on YYYY-MM-01 alongside prior-month rollup dumps
+    const looksLikeCurrentDaily = !endsBeforeMonth && curMed > 0 && sp <= Math.max(curMed * 2.5, 5000)
+    if (looksLikeCurrentDaily) {
+      info.keptDailyCount += 1
+      out.push(r)
+      continue
+    }
+
     movedCount += 1
+    info.movedCount += 1
     out.push(asMonthly(r, info.prevYm))
   }
 
-  if (health?.warnings) {
-    const datesTxt = [...rollupDates.keys()].join(', ')
-    health.warnings.push(`Reconciled prior-month rollup on ${datesTxt}: dropped ${droppedDups} duplicate(s), moved ${movedCount} campaign(s) to prior month`)
+  if (health) {
+    health.reconciledRollups = [...rollupDates.entries()].map(([date, info]) => ({
+      date,
+      prevYm: info.prevYm,
+      droppedDups: info.droppedDups,
+      movedCount: info.movedCount,
+      keptDailyCount: info.keptDailyCount,
+    }))
+    if (health.warnings) {
+      const datesTxt = [...rollupDates.keys()].join(', ')
+      health.warnings.push(`Reconciled prior-month rollup on ${datesTxt}: dropped ${droppedDups} duplicate(s), moved ${movedCount} campaign(s) to prior month`)
+    }
   }
   return out
 }

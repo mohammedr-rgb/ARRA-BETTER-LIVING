@@ -473,3 +473,31 @@ test('Blinkit sales normalization uses Col O (Net) and Col P/Q (GEM Cost / Gem S
   assert.equal(norm.rows[1].gemCost, 800) // Falls back to GEM Cost (200) * qty (4), not PRD (840)
   assert.equal(norm.rows[1].purchaseCost, 840)
 })
+
+test('calculateQCommerceDashboard filters Instamart ads by adsBrand and exposes adsByBrand & Portal CVR metrics', () => {
+  const ads = [
+    { platform: 'Swiggy Instamart', salesChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', brand: "GEM'S GOLD", granularity: 'day', date: '2026-12-02', month: '2026-12', spend: 2747.5, attributedSales: 18000, impressions: 5499, clicks: 91, conversions: 55 },
+    { platform: 'Swiggy Instamart', salesChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', brand: 'GEM EDIBLE OILS PVT LIMITED', granularity: 'day', date: '2026-12-02', month: '2026-12', spend: 4532.13, attributedSales: 15000, impressions: 7491, clicks: 45, conversions: 40 },
+    { platform: 'Blinkit', salesChannel: 'Blinkit Vendor', adType: 'PRODUCT_LISTING', brand: '', granularity: 'day', date: '2026-12-02', month: '2026-12', spend: 1000, attributedSales: 4000, impressions: 5000, clicks: 0, conversions: 20 },
+  ]
+  const sales = [
+    { platform: 'Swiggy Instamart', sku: 'IM:1', itemCode: '1', productName: "GEM'S GOLD Groundnut Oil", city: 'Chennai', date: '2026-12-02', units: 20, grossValue: 6000, netSales: 5000, invoiceCost: 3000 },
+  ]
+
+  const allBrandDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'Swiggy Instamart', adsBrand: 'All' })
+  assert.equal(Math.round(allBrandDash.kpis.adsSpendTotal * 100) / 100, 7279.63)
+  assert.equal(allBrandDash.adsByBrand.length, 2)
+  assert.equal(allBrandDash.adsBreakdown.length, 2)
+
+  const gemsDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'Swiggy Instamart', adsBrand: "GEM'S GOLD" })
+  assert.equal(gemsDash.kpis.adsSpendTotal, 2747.5)
+  assert.equal(gemsDash.kpis.adsImpressionsTotal, 5499)
+  assert.equal(gemsDash.kpis.adsConversionsTotal, 55)
+  assert.ok(Math.abs(gemsDash.kpis.adsCvr - (55 / 5499) * 100) < 0.001)
+  assert.equal(gemsDash.adsByBrand.length, 1)
+  assert.equal(gemsDash.adsByBrand[0].brand, "GEM'S GOLD")
+
+  // Cross-platform with adsBrand=GEM'S GOLD still keeps Blinkit/Amazon unbranded ads
+  const multiDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'All', adsBrand: "GEM'S GOLD" })
+  assert.equal(multiDash.kpis.adsSpendTotal, 3747.5)
+})

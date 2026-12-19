@@ -274,22 +274,66 @@ export default function AdsTab({ globalPlatform = 'All' }) {
     [rawRows, filters, cfg],
   )
 
+  const brandScopedRows = useMemo(
+    () => (selectedBrand && selectedBrand !== 'All'
+      ? rawRows.filter(r => !r.brand_name || r.brand_name === selectedBrand)
+      : rawRows),
+    [rawRows, selectedBrand],
+  )
+
+  const availableMonths = useMemo(() => {
+    const months = new Set()
+    for (const r of rawRows) {
+      const ym = r.period && /^\d{4}-\d{2}$/.test(r.period)
+        ? r.period
+        : (r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date.slice(0, 7) : '')
+      if (ym && ym >= '2026-07') months.add(ym)
+    }
+    return [...months].sort((a, b) => b.localeCompare(a))
+  }, [rawRows])
+
+  const instamartCoverageNote = useMemo(() => {
+    if (selectedPlatform !== 'Swiggy Instamart') return ''
+    const instHealth = health.find(h => h.id === 'ads-instamart')
+    const rollups = instHealth?.reconciledRollups || []
+    const activeStart = filters.dateFrom || (filters.dateTo ? `${filters.dateTo.slice(0, 7)}-01` : '')
+    const missingFirst = rollups.find(r =>
+      r.keptDailyCount === 0 &&
+      (!filters.dateFrom || r.date >= filters.dateFrom) &&
+      (!filters.dateTo || r.date <= filters.dateTo)
+    )
+    if (!missingFirst && (!activeStart || !activeStart.endsWith('-01'))) return ''
+    if (missingFirst) {
+      return `Sheet coverage excludes ${missingFirst.date} (${missingFirst.date} in sheet holds ${missingFirst.prevYm} monthly rollup only — daily ${missingFirst.date} rows are not exported yet).`
+    }
+    return ''
+  }, [selectedPlatform, health, filters.dateFrom, filters.dateTo])
+
   const novVsMtdSummary = useMemo(
     () => buildNovVsMtdOrganicWeekdaySummary({
-      adsRows: rawRows,
+      adsRows: brandScopedRows,
       salesRows,
       selectedPlatform,
       windowScope: novMtdScope,
       config: cfg,
     }),
-    [rawRows, salesRows, selectedPlatform, novMtdScope, cfg],
+    [brandScopedRows, salesRows, selectedPlatform, novMtdScope, cfg],
   )
 
   const applyQuickRange = (preset) => {
+    const key = String(preset || '')
+    if (/^\d{4}-\d{2}$/.test(key)) {
+      const [y, mon] = key.split('-').map(Number)
+      const lastDay = new Date(Date.UTC(y, mon, 0)).getUTCDate()
+      setDateFrom(`${key}-01`)
+      setDateTo(`${key}-${String(lastDay).padStart(2, '0')}`)
+      setActiveRange(key)
+      return
+    }
     const { dateFrom: nextFrom, dateTo: nextTo } = computeQuickDateRange(rawRows, preset)
     setDateFrom(nextFrom)
     setDateTo(nextTo)
-    setActiveRange(String(preset))
+    setActiveRange(key)
   }
 
   const m = kpis.active
@@ -415,6 +459,42 @@ export default function AdsTab({ globalPlatform = 'All' }) {
             })}
           </div>
         </div>
+
+        {/* MONTH QUICK FILTER PILLS */}
+        {availableMonths.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginRight: 2 }}>Month:</span>
+            {availableMonths.map(ym => {
+              const [y, mo] = ym.split('-')
+              const label = new Date(Date.UTC(Number(y), Number(mo) - 1, 1)).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+              const active = activeRange === ym || (dateFrom && dateTo && dateFrom.startsWith(ym) && dateTo.startsWith(ym) && dateFrom.endsWith('-01'))
+              return (
+                <button
+                  key={ym}
+                  type="button"
+                  onClick={() => applyQuickRange(ym)}
+                  style={{
+                    ...controlStyle,
+                    cursor: 'pointer',
+                    padding: '4px 9px',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    background: active ? 'rgba(16,185,129,0.18)' : '#0f172a',
+                    border: `1px solid ${active ? '#34d399' : '#334155'}`,
+                    color: active ? '#6ee7b7' : '#cbd5e1',
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+            {instamartCoverageNote && (
+              <span style={{ fontSize: 11, color: '#fbbf24', marginLeft: 6 }}>
+                ⓘ {instamartCoverageNote}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* PLATFORM QUICK FILTER PILLS */}
         {allChannelOptions.length > 1 && (
@@ -590,29 +670,41 @@ export default function AdsTab({ globalPlatform = 'All' }) {
                       : `Impr: ${formatNum(m.impressions)}`
                   }
                 />
-                <StatCard
-                  label={m.cvr != null ? 'Conversion Rate' : m.unitPerImprPct != null ? 'Unit / Impr Rate' : m.revPerClick != null ? 'Revenue / Click (EPC)' : 'Conversion Rate'}
-                  icon="🔄"
-                  color="#ec4899"
-                  value={
-                    m.cvr != null
-                      ? `${m.cvr.toFixed(2)}%`
-                      : m.unitPerImprPct != null
-                        ? `${m.unitPerImprPct.toFixed(2)}%`
-                        : m.revPerClick != null
-                          ? formatINR(m.revPerClick)
-                          : 'N/A'
-                  }
-                  change={
-                    m.cvr != null
-                      ? `Orders / Clicks · ${formatDeltaText(d.cvr, 'prev')}`
-                      : m.unitPerImprPct != null
-                        ? `Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`
-                        : m.revPerClick != null
-                          ? `Ad Rev ÷ Clicks (Orders N/A) · ${formatDeltaText(d.revPerClick, 'prev')}`
-                          : 'Orders/Units N/A in selected sheet'
-                  }
-                />
+                {(() => {
+                  const portalCvr = (m.orders != null && m.impressions > 0)
+                    ? (m.orders / m.impressions) * 100
+                    : null
+                  const usePortalCvr = selectedPlatform === 'Swiggy Instamart' && portalCvr != null
+                  return (
+                    <StatCard
+                      label={usePortalCvr ? 'CVR (Orders / Impr)' : m.cvr != null ? 'Conversion Rate' : m.unitPerImprPct != null ? 'Unit / Impr Rate' : m.revPerClick != null ? 'Revenue / Click (EPC)' : 'Conversion Rate'}
+                      icon="🔄"
+                      color="#ec4899"
+                      value={
+                        usePortalCvr
+                          ? `${portalCvr.toFixed(2)}%`
+                          : m.cvr != null
+                            ? `${m.cvr.toFixed(2)}%`
+                            : m.unitPerImprPct != null
+                              ? `${m.unitPerImprPct.toFixed(2)}%`
+                              : m.revPerClick != null
+                                ? formatINR(m.revPerClick)
+                                : 'N/A'
+                      }
+                      change={
+                        usePortalCvr
+                          ? `Orders ÷ Impr (Portal CVR)${m.cvr != null ? ` · Click CVR ${m.cvr.toFixed(2)}%` : ''}`
+                          : m.cvr != null
+                            ? `Orders / Clicks${portalCvr != null ? ` · Impr CVR ${portalCvr.toFixed(2)}%` : ''} · ${formatDeltaText(d.cvr, 'prev')}`
+                            : m.unitPerImprPct != null
+                              ? `Units / Impr · ${formatDeltaText(d.cvr, 'prev')}`
+                              : m.revPerClick != null
+                                ? `Ad Rev ÷ Clicks (Orders N/A) · ${formatDeltaText(d.revPerClick, 'prev')}`
+                                : 'Orders/Units N/A in selected sheet'
+                      }
+                    />
+                  )
+                })()}
                 <StatCard
                   label={m.cpa != null ? 'CPA (Spend / Order)' : m.costPerUnit != null ? 'Cost / Unit Sold' : 'Active Campaigns'}
                   icon="🧾"

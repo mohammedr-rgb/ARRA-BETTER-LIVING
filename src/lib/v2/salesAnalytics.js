@@ -1000,6 +1000,7 @@ export function calculateQCommerceDashboard({
   category = 'All',
   city = 'All',
   skuSearch = '',
+  adsBrand = 'All',
 } = {}) {
   const poLookup = masterPoRows?.length
     ? normalizeMasterPoForPlanning(masterPoRows, aliases)
@@ -1476,12 +1477,23 @@ export function calculateQCommerceDashboard({
   // Aggregate Ads spend across active window, platforms & Blinkit Seller (N.t.h) vs Blinkit Vendor (Other)
   const adsByPlatform = new Map()
   const adsByChannel = new Map()
+  const adsByBrandMap = new Map()
   const adsTypeMap = new Map()
   let adsSpendTotal = 0
   let adsAttributedSales = 0
+  let adsImpressionsTotal = 0
+  let adsClicksTotal = 0
+  let adsConversionsTotal = 0
+  const targetBrandNorm = adsBrand && adsBrand !== 'All' ? String(adsBrand).trim().toLowerCase() : ''
 
   for (const ad of ads || []) {
     if (platform !== 'All' && ad.platform !== platform) continue
+    if (targetBrandNorm) {
+      const adBrandNorm = String(ad.brand || '').trim().toLowerCase()
+      if (ad.platform === 'Swiggy Instamart' || adBrandNorm) {
+        if (adBrandNorm !== targetBrandNorm) continue
+      }
+    }
     const weight = ad.granularity === 'day'
       ? ((!effectiveFrom || ad.date >= effectiveFrom) && (!effectiveTo || ad.date <= effectiveTo) ? 1 : 0)
       : monthOverlapWeight(ad.month, effectiveFrom, effectiveTo)
@@ -1494,26 +1506,51 @@ export function calculateQCommerceDashboard({
     const convs = (ad.conversions || 0) * weight
     adsSpendTotal += spend
     adsAttributedSales += attrSales
+    adsImpressionsTotal += imps
+    adsClicksTotal += clicks
+    adsConversionsTotal += convs
 
-    const pAd = adsByPlatform.get(ad.platform) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0 }
+    const pAd = adsByPlatform.get(ad.platform) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
     pAd.spend += spend
     pAd.attributedSales += attrSales
     pAd.impressions += imps
     pAd.clicks += clicks
+    pAd.conversions += convs
     adsByPlatform.set(ad.platform, pAd)
 
-    const chAd = adsByChannel.get(ad.salesChannel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0 }
+    const chAd = adsByChannel.get(ad.salesChannel) || { spend: 0, attributedSales: 0, impressions: 0, clicks: 0, conversions: 0 }
     chAd.spend += spend
     chAd.attributedSales += attrSales
     chAd.impressions += imps
     chAd.clicks += clicks
+    chAd.conversions += convs
     adsByChannel.set(ad.salesChannel, chAd)
 
-    const tKey = `${ad.salesChannel}|${ad.adType}`
+    if (ad.brand) {
+      const bKey = `${ad.platform}|${ad.brand}`
+      const bAgg = adsByBrandMap.get(bKey) || {
+        platform: ad.platform,
+        brand: ad.brand,
+        spend: 0,
+        attributedSales: 0,
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+      }
+      bAgg.spend += spend
+      bAgg.attributedSales += attrSales
+      bAgg.impressions += imps
+      bAgg.clicks += clicks
+      bAgg.conversions += convs
+      adsByBrandMap.set(bKey, bAgg)
+    }
+
+    const tKey = `${ad.salesChannel}|${ad.adType}|${ad.brand || ''}`
     const tAgg = adsTypeMap.get(tKey) || {
       channel: ad.salesChannel,
       platform: ad.platform,
       adType: ad.adType,
+      brand: ad.brand || '',
       spend: 0,
       attributedSales: 0,
       impressions: 0,
@@ -1644,6 +1681,15 @@ export function calculateQCommerceDashboard({
     ...row,
     roas: row.spend > 0 ? row.attributedSales / row.spend : null,
     ctr: row.impressions > 0 ? (row.clicks / row.impressions) * 100 : null,
+    cvr: row.impressions > 0 ? (row.conversions / row.impressions) * 100 : null,
+    clickCvr: row.clicks > 0 ? (row.conversions / row.clicks) * 100 : null,
+  })).sort((a, b) => b.spend - a.spend)
+
+  const adsByBrand = [...adsByBrandMap.values()].map(row => ({
+    ...row,
+    roas: row.spend > 0 ? row.attributedSales / row.spend : null,
+    ctr: row.impressions > 0 ? (row.clicks / row.impressions) * 100 : null,
+    cvr: row.impressions > 0 ? (row.conversions / row.impressions) * 100 : null,
   })).sort((a, b) => b.spend - a.spend)
 
   // Allocate each channel's ads spend proportionally to its SKUs so SKU-level P&L and fixes account for Ads
@@ -1909,6 +1955,11 @@ export function calculateQCommerceDashboard({
     gemCostPerSoldUnit: gemCostUnits > 0 ? totalGemCost / gemCostUnits : null,
     adsSpendTotal,
     adsAttributedSales,
+    adsImpressionsTotal,
+    adsClicksTotal,
+    adsConversionsTotal,
+    adsCtr: adsImpressionsTotal > 0 ? (adsClicksTotal / adsImpressionsTotal) * 100 : null,
+    adsCvr: adsImpressionsTotal > 0 ? (adsConversionsTotal / adsImpressionsTotal) * 100 : null,
     adsRoas: adsSpendTotal > 0 ? (adsAttributedSales > 0 ? adsAttributedSales / adsSpendTotal : currentSummary.netRevenue / adsSpendTotal) : null,
     adsPctOfNet: currentSummary.netRevenue > 0 ? (adsSpendTotal / currentSummary.netRevenue) * 100 : null,
     blinkitSellerAds: adsByChannel.get('Blinkit Seller')?.spend || 0,
@@ -1986,6 +2037,7 @@ export function calculateQCommerceDashboard({
     channelEconomics,
     lastTwoDays,
     adsBreakdown,
+    adsByBrand,
     dailyTrend,
     weekendAvgNet,
     weekdayAvgNet,
