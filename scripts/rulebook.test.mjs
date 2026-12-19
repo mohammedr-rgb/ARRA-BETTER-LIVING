@@ -8,7 +8,12 @@ import {
 } from '../src/lib/rulebook.js'
 import { runLocalSmartQuery } from '../src/lib/ai/dashboardTools.js'
 
-test('computeAlignedWindows aligns 7d, mtd, and 30d periods with equal day counts', () => {
+test('computeAlignedWindows aligns yesterday, 7d, mtd, and 30d periods with equal day counts', () => {
+  const wYest = computeAlignedWindows('2026-12-18', 'yesterday')
+  assert.equal(wYest.current.from, wYest.current.to)
+  assert.equal(wYest.previous.from, wYest.previous.to)
+  assert.ok(wYest.previous.to < wYest.current.from)
+
   const w7 = computeAlignedWindows('2026-12-18', '7d')
   assert.equal(w7.current.from, '2026-12-12')
   assert.equal(w7.current.to, '2026-12-18')

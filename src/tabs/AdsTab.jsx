@@ -439,6 +439,7 @@ export default function AdsTab({ globalPlatform = 'All', drillContext = null }) 
           <input type="date" aria-label="Date to" value={dateTo} onChange={e => { setDateTo(e.target.value); setActiveRange('') }} style={controlStyle} />
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             {[
+              { l: 'Yesterday', p: 'yesterday', title: 'Yesterday / latest completed day' },
               { l: '7d', p: '7d', title: 'Last 7 days' },
               { l: 'MTD', p: 'mtd', title: 'Month to date' },
               { l: '30d', p: '30d', title: 'Last 30 days' },

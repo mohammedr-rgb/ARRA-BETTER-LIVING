@@ -7,6 +7,7 @@ import { DataTable } from '../DataTable'
 import { ChartEmpty, StatCard, TooltipRow } from '../ui'
 import { calculateQCommerceDashboard } from '../../lib/v2/salesAnalytics'
 import { useSalesFeed } from '../../lib/v2/salesFeedState'
+import { resolveYesterdayIso } from '../../lib/rulebook'
 
 const CITY_LINE_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#f87171', '#a855f7', '#ec4899']
 
@@ -266,6 +267,10 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       return { from: `${rangePreset}-01`, to: `${rangePreset}-${String(lastDay).padStart(2, '0')}` }
     }
     if (!dateBounds.max || rangePreset === 'ALL') return { from: '', to: '' }
+    if (rangePreset === 'YESTERDAY') {
+      const yIso = resolveYesterdayIso(dateBounds.max)
+      return { from: yIso, to: yIso }
+    }
     if (rangePreset === '7D') return { from: shiftIso(dateBounds.max, -6), to: dateBounds.max }
     if (rangePreset === '30D') return { from: shiftIso(dateBounds.max, -29), to: dateBounds.max }
     if (rangePreset === '90D') return { from: shiftIso(dateBounds.max, -89), to: dateBounds.max }
@@ -1196,7 +1201,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: 12, padding: '12px 16px', marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-            {['7D', '30D', '90D', 'MTD', 'ALL'].map(preset => (
+            {['YESTERDAY', '7D', '30D', '90D', 'MTD', 'ALL'].map(preset => (
               <button
                 key={preset}
                 type="button"
@@ -1212,7 +1217,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                   cursor: 'pointer',
                 }}
               >
-                {preset === 'ALL' ? 'All' : preset}
+                {preset === 'ALL' ? 'All' : preset === 'YESTERDAY' ? 'Yesterday' : preset}
               </button>
             ))}
             {availableMonths.map(ym => {

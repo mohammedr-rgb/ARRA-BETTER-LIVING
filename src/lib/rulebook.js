@@ -168,7 +168,23 @@ export function resolveAnchorDate({ salesRows = [], adsRows = [], masterPoRows =
   return maxIso || toIsoDate(new Date())
 }
 
+export function resolveYesterdayIso(maxIso = '') {
+  const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const calYesterday = shiftIso(todayIst, -1)
+  if (!maxIso) return calYesterday
+  return maxIso >= calYesterday ? calYesterday : maxIso
+}
+
 export function computeAlignedWindows(anchorIso, preset = '7d') {
+  if (preset === 'yesterday' || preset === '1d') {
+    const curIso = resolveYesterdayIso(anchorIso)
+    const prevIso = shiftIso(curIso, -1)
+    return {
+      preset: 'yesterday',
+      current: { from: curIso, to: curIso, label: curIso },
+      previous: { from: prevIso, to: prevIso, label: prevIso },
+    }
+  }
   if (preset === 'mtd' || preset === 'mom') {
     const curFrom = `${anchorIso.slice(0, 7)}-01`
     const [y, m, d] = anchorIso.split('-').map(Number)

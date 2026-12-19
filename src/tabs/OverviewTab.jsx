@@ -9,6 +9,7 @@ import { buildDataHealthAudit } from '../lib/rulebook'
 import { buildOverviewAnalytics } from '../lib/overviewAnalytics'
 
 const PRESETS = [
+  { id: 'yesterday', label: 'Yesterday' },
   { id: '2d', label: '2D' },
   { id: '7d', label: '7D (WoW)' },
   { id: 'mtd', label: 'MTD' },

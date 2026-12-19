@@ -1,4 +1,5 @@
 import adsConfig from '../../../config/adsConfig.json' with { type: 'json' }
+import { resolveYesterdayIso } from '../rulebook.js'
 
 export function resolveAdsConfig(customConfig = {}) {
   const merged = {
@@ -670,6 +671,11 @@ export function computeQuickDateRange(rows = [], preset = 'all') {
     const [y, m] = maxMonth.split('-').map(Number)
     const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
     maxIso = `${maxMonth}-${String(lastDay).padStart(2, '0')}`
+  }
+
+  if (preset === 'yesterday' || preset === '1d') {
+    const yIso = resolveYesterdayIso(maxIso)
+    return { dateFrom: yIso, dateTo: yIso }
   }
 
   if (preset === 'mtd') {
