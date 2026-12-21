@@ -88,7 +88,7 @@ function extractPoMonthInfo(row) {
   }
 }
 
-function summarizeMasterPos(masterPoRows = []) {
+export function summarizeMasterPos(masterPoRows = []) {
   const uniquePos = uniqueByPO(masterPoRows)
   const openPos = uniquePos.filter(r => !isClosedPOStatus(r['Status']))
   const deliveredPos = uniquePos.filter(r => String(r['Status'] || '').trim().toLowerCase() === 'delivered')

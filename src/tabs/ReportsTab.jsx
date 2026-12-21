@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { num, parseDate, formatDate, sumPOField, calcFillRate, csvEscape } from '../lib/utils'
+import { num, parseDate, formatDate, sumPOField, calcFillRate, deliveryRatePercent, csvEscape } from '../lib/utils'
 import { matchGlobalPlatform } from '../lib/rulebook'
 import { CSVButton, DateRangePicker, EmptyState, ProfileSection } from '../components/ui'
 import {
@@ -43,7 +43,7 @@ export default function ReportsTab({ data, platformFilter }) {
       inTransit: r.inTransit.size,
       tonnage: r.tonnage,
       value: sumPOField(r.rows, 'PO Value with Tax'),
-      deliveryRate: (r.delivered.size + r.rto.size) ? Math.round(r.delivered.size / (r.delivered.size + r.rto.size) * 100) : 0,
+      deliveryRate: deliveryRatePercent(r.delivered.size, r.rto.size),
       fillRate: calcFillRate(r.rows),
     })).sort((a, b) => b.orders - a.orders)
   }, [data, dateFrom, dateTo, platformFilter])
@@ -55,7 +55,7 @@ export default function ReportsTab({ data, platformFilter }) {
       Orders: r?.orders || 0,
       Delivered: r?.delivered || 0,
       RTO: r?.rto || 0,
-      'Delivery Rate': r?.deliveryRate || 0,
+      'Delivery Rate': r.deliveryRate,
     }
   }), [reportData])
 
@@ -171,7 +171,7 @@ export default function ReportsTab({ data, platformFilter }) {
                 <td style={{ color: '#22c55e', fontWeight: 600 }}>{r.delivered}</td>
                 <td style={{ color: '#ef4444', fontWeight: 600 }}>{r.rto}</td>
                 <td style={{ color: '#3b82f6', fontWeight: 600 }}>{r.inTransit}</td>
-                <td style={{ color: r.deliveryRate >= 80 ? '#22c55e' : r.deliveryRate >= 50 ? '#eab308' : '#ef4444', fontWeight: 700 }}>{r.deliveryRate}%</td>
+                <td style={{ color: r.deliveryRate == null ? 'var(--text-muted)' : r.deliveryRate >= 80 ? '#22c55e' : r.deliveryRate >= 50 ? '#eab308' : '#ef4444', fontWeight: 700 }}>{r.deliveryRate == null ? '—' : r.deliveryRate + '%'}</td>
                 <td style={{ color: r.fillRate >= 80 ? '#22c55e' : r.fillRate >= 50 ? '#eab308' : '#ef4444', fontWeight: 700 }}>{r.fillRate}%</td>
                 <td>{Math.round(r.tonnage)}</td>
                 <td>₹{Math.round(r.value).toLocaleString()}</td>

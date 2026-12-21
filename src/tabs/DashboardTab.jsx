@@ -5,7 +5,7 @@ import {
 } from 'recharts'
 import {
   num, parseMMDDDate, uniqueByPO, sumPOField, sumField, csvEscape, MONTH_NAMES,
-  calcFillRate, isClosedPOStatus,
+  calcFillRate, deliveryRatePercent, isClosedPOStatus,
 } from '../lib/utils'
 import { TooltipRow, StatCard, StatusPill, CSVButton, ProfileSection, ChartEmpty, DashboardSkeleton } from '../components/ui'
 import { DataTable } from '../components/DataTable'
@@ -163,7 +163,7 @@ export default function DashboardTab({
         platformValues,
         ...platformValues,
         platformLabel: platforms.map(x => `${x.name} (${x.orders})`).join(', '),
-        deliveryRate: (c.delivered.size + c.rto.size) ? Math.round(c.delivered.size / (c.delivered.size + c.rto.size) * 100) : null,
+        deliveryRate: deliveryRatePercent(c.delivered.size, c.rto.size),
       }
     })
   }, [data])

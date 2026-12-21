@@ -8,6 +8,7 @@ import {
   parseDate,
   parseMMDDDate,
   calcFillRate,
+  deliveryRatePercent,
   isClosedPOStatus,
 } from '../src/lib/utils.js'
 
@@ -73,4 +74,11 @@ test('isClosedPOStatus identifies terminal PO statuses case-insensitively', () =
   assert.equal(isClosedPOStatus('Cancelled'), true)
   assert.equal(isClosedPOStatus('Pending for Dispatch'), false)
   assert.equal(isClosedPOStatus('In-Transit'), false)
+})
+
+test('delivery rate distinguishes pending-only from resolved orders', () => {
+  assert.equal(deliveryRatePercent(0, 0), null)
+  assert.equal(deliveryRatePercent(0, 4), 0)
+  assert.equal(deliveryRatePercent(3, 0), 100)
+  assert.equal(deliveryRatePercent(2, 1), 67)
 })

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { OverviewPriorities } from '../components/OverviewPriorities'
 import { FinancePreview } from '../components/FinanceWorkspace'
 import {
   Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart,
@@ -80,10 +81,10 @@ function DeltaChip({ delta, unit = '%', higherIsGood = true, label = '' }) {
     )
   }
   const pos = delta >= 0
-  const good = higherIsGood == null ? null : (pos ? higherIsGood : !higherIsGood)
+  const good = delta === 0 || higherIsGood == null ? null : (pos ? higherIsGood : !higherIsGood)
   const color = good == null ? 'var(--text-secondary)' : (good ? 'var(--success)' : 'var(--danger)')
   const bg = good == null ? 'var(--bg-subtle)' : (good ? 'var(--success-soft)' : 'var(--danger-soft)')
-  const arrow = pos ? '▲' : '▼'
+  const arrow = delta === 0 ? '' : pos ? '▲' : '▼'
   return (
     <span style={{
       display: 'inline-flex',
@@ -98,13 +99,13 @@ function DeltaChip({ delta, unit = '%', higherIsGood = true, label = '' }) {
       fontVariantNumeric: 'tabular-nums',
       whiteSpace: 'nowrap',
     }}>
-      {label ? `${label} ` : ''}{arrow} {delta >= 0 ? '+' : ''}{delta.toFixed(1)}{unit}
+      {label ? `${label} ` : ''}{arrow} {delta > 0 ? '+' : ''}{delta.toFixed(1)}{unit}
     </span>
   )
 }
 
 function MiniSparkline({ series = [], color = 'var(--accent)' }) {
-  if (!series || series.length < 2) return null
+  if (!series || series.length < 2 || series.some(p => !Number.isFinite(p.value))) return null
   const vals = series.map(p => Number(p.value) || 0)
   const min = Math.min(...vals)
   const max = Math.max(...vals)
@@ -129,12 +130,14 @@ export default function OverviewTab({
   globalPlatform = 'All',
   onPlatformChange,
   onSelectTab,
+  onOpenPO,
+  orderSource,
   onRefresh,
   isRefreshing = false,
 }) {
   const salesFeed = useSalesFeed()
   const [preset, setPreset] = useState('yesterday')
-  const [showFinance, setShowFinance] = useState(false)
+  const [section, setSection] = useState('Summary')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [show2dPicker, setShow2dPicker] = useState(false)
@@ -185,6 +188,10 @@ export default function OverviewTab({
     [masterPoRows, salesFeed, extraData],
   )
 
+  const checking = isRefreshing || salesFeed?.loading || !extraData
+  const issues = healthAudit.feeds.filter(f => f.status !== 'fresh')
+  const showSection = name => section === name || section === 'Full report'
+
   const waterfallChartData = useMemo(
     () => (waterfallBasis === 'inv' ? overview.waterfallInv : overview.waterfall).map(step => ({
       ...step,
@@ -220,9 +227,8 @@ export default function OverviewTab({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* HEADER + STICKY CONTROLS */}
-      <div style={{
+    <div className="business-overview">
+      <div className="overview-head" style={{
         ...cardBox,
         padding: '16px 20px',
         display: 'flex',
@@ -244,37 +250,34 @@ export default function OverviewTab({
                 color: 'var(--accent)',
                 border: '1px solid var(--accent-soft-border)',
               }}>
-                {overview.activeWindow.current.from} → {overview.activeWindow.current.to}
+                {overview.activeWindow.current.from}{overview.activeWindow.current.from !== overview.activeWindow.current.to && ' → '+overview.activeWindow.current.to}
               </span>
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                vs {overview.activeWindow.previous.from} → {overview.activeWindow.previous.to}
+                vs {overview.activeWindow.previous.from}{overview.activeWindow.previous.from !== overview.activeWindow.previous.to && ' → '+overview.activeWindow.previous.to}
               </span>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-              How is the business doing and why — revenue velocity, true unit economics, P&amp;L bridge, ad efficiency &amp; automated RCA.
+              Sales through {overview.freshness.maxSales || '—'} · Ads through {overview.freshness.maxAds || '—'}
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => setShowFreshness(v => !v)}
+              aria-expanded={showFreshness} onClick={() => setShowFreshness(v => !v)}
               style={{
                 ...controlBox,
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                background: healthAudit.laggingFeeds.length > 0 ? 'var(--warning-soft)' : 'var(--success-soft)',
-                color: healthAudit.laggingFeeds.length > 0 ? 'var(--warning)' : 'var(--success)',
+                background: issues.length > 0 || checking ? 'var(--warning-soft)' : 'var(--success-soft)',
+                color: issues.length > 0 || checking ? 'var(--warning)' : 'var(--success)',
                 borderColor: 'transparent',
                 fontWeight: 700,
               }}
             >
-              ● {healthAudit.laggingFeeds.length > 0 ? `${healthAudit.laggingFeeds.length} Lagging Feed(s)` : 'Feeds Synced'}
-              {overview.freshness.maxAds && overview.freshness.maxSales && overview.freshness.maxAds !== overview.freshness.maxSales
-                ? ` · Ads thru ${overview.freshness.maxAds.slice(5)}`
-                : ''}
+              {checking ? 'Checking sources…' : issues.length ? issues.length+(issues.length === 1 ? ' source to check' : ' sources to check') : 'Source dates aligned'}
             </button>
             <button
               type="button"
@@ -305,6 +308,7 @@ export default function OverviewTab({
                 <button
                   key={p.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     setPreset(p.id)
                     if (p.id === 'custom' && !customFrom) {
@@ -343,6 +347,7 @@ export default function OverviewTab({
             onChange={e => onPlatformChange?.(e.target.value)}
             style={controlBox}
           >
+            {!PLATFORMS.includes(normalizedPlatform) && <option>{normalizedPlatform}</option>}
             {PLATFORMS.map(p => <option key={p} value={p}>{p === 'All' ? 'All Platforms' : p}</option>)}
           </select>
 
@@ -355,6 +360,7 @@ export default function OverviewTab({
               title="Scope Swiggy Instamart Ads Brand (GEM'S GOLD matches Raw Sales -Insta)"
             >
               <option value="All">Instamart Ads: All Brands</option>
+              {instamartBrand !== 'All' && !adsBrands.includes(instamartBrand) && <option value={instamartBrand}>{instamartBrand} (no rows)</option>}
               {adsBrands.map(b => <option key={b} value={b}>Instamart Ads: {b}</option>)}
             </select>
           )}
@@ -365,30 +371,32 @@ export default function OverviewTab({
               onClick={() => openDrill('sales')}
               style={{ ...controlBox, color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', background: 'var(--accent-soft)', borderColor: 'var(--accent-soft-border)' }}
             >
-              Q-Commerce Drill-Down →
+              Open sales →
             </button>
           </div>
         </div>
 
-        {showFreshness && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
-            {healthAudit.feeds.map(f => (
-              <span key={f.id} style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '2px 8px', borderRadius: 6, background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-                <strong>{f.label}:</strong> {f.latestDate || 'n/a'} ({f.rows.toLocaleString('en-IN')})
-              </span>
-            ))}
-          </div>
-        )}
+        {showFreshness && <div className="overview-health">
+          <p>All sources · Dates are compared with the newest available record ({healthAudit.referenceIso || 'unknown'}). They may lag today.</p>
+          {healthAudit.feeds.map(f => <div key={f.id}>
+            <strong>{f.label}</strong><span>{f.latestDate || 'No date'} · {f.rows.toLocaleString('en-IN')} rows</span>
+            <b data-ok={f.status === 'fresh'}>{f.status === 'ok' ? 'Undated' : f.status}</b>
+          </div>)}
+        </div>}
       </div>
-
-      <div className="fin-tools">
-        <button aria-expanded={showFinance} onClick={() => setShowFinance(v => !v)}>{showFinance ? 'Hide finance' : 'Show finance summary'}</button>
+      <div className="overview-sections" role="group" aria-label="Overview sections">
+        {['Summary','Growth','Trends','Profitability','Advertising','Finance','Full report'].map(name =>
+          <button key={name} aria-pressed={section === name} onClick={() => setSection(name)}>{name}</button>)}
       </div>
-      {showFinance && <FinancePreview platform={globalPlatform} refreshKey={isRefreshing} open={() => onSelectTab('finance')} />}
+      {section === 'Finance' && <FinancePreview platform={globalPlatform} refreshKey={isRefreshing} open={() => onSelectTab('finance')} />}
+      {showSection('Summary') && <>
+      <OverviewPriorities rows={masterPoRows} platform={globalPlatform} issues={issues}
+        orderSource={orderSource} causes={overview.rootCauses} openDrill={openDrill} onSelectTab={onSelectTab}
+        onOpenPO={onOpenPO} onHealth={() => { setShowFreshness(true); window.scrollTo(0,0) }} />
       {/* BAND 1: HEADLINE KPIs (8 TILES: COMMERCIAL + MARKETING EFFICIENCY) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(225px, 1fr))', gap: 14 }}>
+      <div className="metric-grid">
         {overview.headlineKpis.map(k => (
-          <div key={k.id} style={{ ...cardBox, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button key={k.id} className={"overview-metric " + k.group} onClick={() => openDrill(k.group === 'efficiency' ? 'ads' : 'sales')} title={k.group === 'efficiency' ? 'Open Ads' : 'Open Sales'}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                 {k.label}
@@ -410,12 +418,12 @@ export default function OverviewTab({
               <DeltaChip label="WoW" delta={k.horizons?.wow} unit={k.deltaUnit || '%'} higherIsGood={k.higherIsGood} />
               <DeltaChip label="MoM" delta={k.horizons?.mom} unit={k.deltaUnit || '%'} higherIsGood={k.higherIsGood} />
             </div>
-          </div>
+          </button>
         ))}
       </div>
 
       {/* BAND 1B: CURRENT MONTH TONNAGE + DUAL P&L (INVOICE VS GEM/PRODUCTION) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: 14 }}>
         <div style={{ ...cardBox, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
@@ -518,12 +526,14 @@ export default function OverviewTab({
         </div>
       </div>
 
+      </>}
+      {showSection('Growth') && <>
       {/* BAND 2: GROW / DEGROW STATUS & PLATFORM PERFORMANCE MATRIX */}
       <div style={cardBox}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
-              Grow / Degrow Attribution
+              Growth by platform, product and city
             </h2>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
               Multi-horizon momentum (`2D`, `WoW`, `MoM`) paired with volume, stockout &amp; ROAS drivers
@@ -705,7 +715,7 @@ export default function OverviewTab({
         )}
 
         {growView === 'sku' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16 }}>
             {[
               { title: 'Top Growing SKUs', rows: overview.skuGrowDegrow.gainers, positive: true },
               { title: 'Top Dropping SKUs', rows: overview.skuGrowDegrow.decliners, positive: false },
@@ -765,6 +775,8 @@ export default function OverviewTab({
         )}
       </div>
 
+      </>}
+      {showSection('Trends') && <>
       {/* BAND 3: TIME HORIZON CARDS + DAILY/WEEKLY/MONTHLY TREND */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
         {[overview.timeComparisons.twoDay, overview.timeComparisons.wow, overview.timeComparisons.mom].map(tc => (
@@ -858,8 +870,10 @@ export default function OverviewTab({
         </div>
       </div>
 
+      </>}
+      {showSection('Profitability') && <>
       {/* BAND 4: P&L WATERFALL + SPENDING DETAILS */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16 }}>
         <div style={{ ...cardBox, gridColumn: 'span 1' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             <div>
@@ -944,6 +958,8 @@ export default function OverviewTab({
         </div>
       </div>
 
+      </>}
+      {showSection('Advertising') && <>
       {/* BAND 5: ADS PERFORMANCE + PER-PLATFORM TREND + ROOT CAUSE PANEL */}
       <div style={cardBox}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
@@ -1022,7 +1038,7 @@ export default function OverviewTab({
           </table>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16 }}>
           {/* PER-PLATFORM ADS TREND */}
           <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 12, padding: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -1075,7 +1091,7 @@ export default function OverviewTab({
             </div>
             {overview.rootCauses.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '20px 0' }}>
-                All active channels performing within target efficiency &amp; stock thresholds.
+                No alerts found in available records.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -1110,6 +1126,7 @@ export default function OverviewTab({
           </div>
         </div>
       </div>
+      </>}
     </div>
   )
 }

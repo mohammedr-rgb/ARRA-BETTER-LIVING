@@ -14,6 +14,11 @@ export function isClosedPOStatus(status) {
   return CLOSED_PO_STATUSES.has(String(status ?? '').trim().toLowerCase())
 }
 
+export function deliveryRatePercent(delivered, returned) {
+  const resolved = delivered + returned
+  return resolved > 0 ? Math.round(delivered / resolved * 100) : null
+}
+
 export function calcFillRate(rows) {
   let poQtySum = 0
   let fulfilledSum = 0

@@ -365,6 +365,8 @@ export function summarizeWindowSlice({
   let adClicks = 0
   let adOrders = 0
   const adChannelStats = new Map()
+  const dailyChannels = new Map()
+  let hasMonthlyAds = false
   const brandTargetNorm = instamartBrand && instamartBrand !== 'All' ? String(instamartBrand).trim().toLowerCase() : ''
   const windowDays = daysBetweenIso(from, to)
   for (const r of adsRows) {
@@ -400,6 +402,16 @@ export function summarizeWindowSlice({
     }
     if (factor <= 0) continue
     const chKey = String(r?.channel_label || r?.salesChannel || r?.platform || 'Other')
+    if (r.date) {
+      if (!dailyChannels.has(r.date)) dailyChannels.set(r.date, new Map())
+      const channels = dailyChannels.get(r.date)
+      const stat = channels.get(chKey) || { spend: 0, rev: 0 }
+      stat.spend += sp
+      stat.rev += rev
+      channels.set(chKey, stat)
+    } else {
+      hasMonthlyAds = true
+    }
     const chStat = adChannelStats.get(chKey) || { spend: 0, rev: 0 }
     chStat.spend += sp * factor
     chStat.rev += rev * factor
@@ -509,6 +521,15 @@ export function summarizeWindowSlice({
   const sortedDays = [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
   const avgDailyAd = windowDays > 0 && adSpend > 0 ? adSpend / windowDays : 0
   const spark = {
+    // A monthly allocation cannot establish actual day-by-day ad returns.
+    roas: hasMonthlyAds ? [] : sortedDays.map(({ date }) => {
+      let spend = 0, revenue = 0
+      for (const row of dailyChannels.get(date)?.values() || []) {
+        revenue += row.rev
+        if (row.rev > 0) spend += row.spend
+      }
+      return { date, value: spend > 0 && revenue > 0 ? revenue / spend : null }
+    }),
     net_sales: sortedDays.map(d => ({ date: d.date, value: d.netSales })),
     orders: sortedDays.map(d => ({ date: d.date, value: d.orders })),
     aov: sortedDays.map(d => ({ date: d.date, value: d.orders > 0 ? d.netSales / d.orders : 0 })),

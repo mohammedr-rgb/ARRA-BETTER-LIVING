@@ -2,11 +2,26 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   computeAlignedWindows,
+  summarizeWindowSlice,
   buildExecutiveRulebook,
   buildDataHealthAudit,
   buildUnifiedActionAlerts,
 } from '../src/lib/rulebook.js'
 import { runLocalSmartQuery } from '../src/lib/ai/dashboardTools.js'
+
+test('ROAS trend uses attributed revenue and eligible daily spend', () => {
+  const range = { from: '2026-12-01', to: '2026-12-02' }
+  const adsRows = [
+    { date: range.from, platform: 'Blinkit', spend: 100, adRevenue: 400 },
+    { date: range.from, platform: 'Amazon', spend: 20, adRevenue: 0 },
+    { date: range.to, platform: 'Blinkit', spend: 100, adRevenue: 0 },
+  ]
+  const { spark } = summarizeWindowSlice({ ...range, adsRows })
+  assert.deepEqual(spark.roas.map(p => p.value), [4, null])
+  assert.notDeepEqual(spark.roas, spark.mer)
+  const mixed = summarizeWindowSlice({ ...range, adsRows: [...adsRows, {month:'2026-12',spend:200}] })
+  assert.deepEqual(mixed.spark.roas, [])
+})
 
 test('computeAlignedWindows aligns yesterday, 7d, mtd, and 30d periods with equal day counts', () => {
   const wYest = computeAlignedWindows('2026-12-18', 'yesterday')

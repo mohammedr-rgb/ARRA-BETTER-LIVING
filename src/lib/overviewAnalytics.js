@@ -489,7 +489,7 @@ export function buildOverviewAnalytics({
       format: 'roas',
       higherIsGood: true,
       subline: cur.adRevenue > 0 ? `Ad Sales ₹${Math.round(cur.adRevenue).toLocaleString('en-IN')}` : 'Revenue-attributed channels',
-      sparkline: cur.spark.mer,
+      sparkline: cur.spark.roas,
     },
     {
       id: 'acos',

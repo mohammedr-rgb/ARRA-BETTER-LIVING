@@ -11,6 +11,8 @@ import { matchGlobalPlatform } from './lib/rulebook'
 import { PODetailsPage } from './components/PODetailsPage'
 import { AuthGate, UserBadge } from './components/AuthGate'
 import { fetchAllSupplementalSheets } from './lib/ai/dashboardDataHub'
+import { DashboardNav } from './components/DashboardNav'
+import './dashboard.css'
 import aaraLogo from './assets/aara_logo_clean.png'
 
 // Auto-reload once when a stale cached index.html tries to fetch a deleted chunk after a fresh deploy
@@ -99,6 +101,9 @@ function DashboardInner({ authUser, onLogout }) {
     return params.get('tab') || 'dashboard'
   })
   const [userEmail, setUserEmail] = useState(() => authUser?.email || 'mohammed.r@gemedible.com')
+  const [compactNav, setCompactNav] = useState(() => {
+    try { return localStorage.getItem('aara_compact_nav') === 'yes' } catch { return false }
+  })
   const [mobileMenu, setMobileMenu] = useState(false)
   const [globalPlatform, setGlobalPlatform] = useState(() => {
     const params = new URLSearchParams(window.location.search)
@@ -123,8 +128,14 @@ function DashboardInner({ authUser, onLogout }) {
   const [extraData, setExtraData] = useState(null)
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
+    const mobile = window.matchMedia('(max-width: 768px)')
+    const applyTheme = () => {
+      document.documentElement.dataset.theme = mobile.matches ? 'light' : theme
+    }
+    applyTheme()
+    mobile.addEventListener('change', applyTheme)
     try { localStorage.setItem('arra_theme_v1', theme) } catch { /* ignore */ }
+    return () => mobile.removeEventListener('change', applyTheme)
   }, [theme])
   const [syncingSupplemental, setSyncingSupplemental] = useState(false)
   const hasDataRef = useRef(data.length > 0)
@@ -503,18 +514,20 @@ function DashboardInner({ authUser, onLogout }) {
   }
 
   const closeNav = () => setMobileMenu(false)
-  const navItem = (key, icon, label) => (
-    <a href="#" className={tab === key ? 'active' : ''} onClick={e => { e.preventDefault(); handleTabChange(key); closeNav() }}>
-      <span className="icon">{icon}</span> {label}
-    </a>
-  )
+  const toggleCompact = () => {
+    setCompactNav(!compactNav)
+    try { localStorage.setItem('aara_compact_nav', compactNav ? 'no' : 'yes') } catch { /* optional preference */ }
+  }
 
   return (
     <>
       <div className={`mobile-overlay ${mobileMenu ? 'visible' : ''}`} onClick={closeNav} />
-      <button className="menu-toggle" onClick={() => setMobileMenu(v => !v)}>☰</button>
-      <aside className={`sidebar ${mobileMenu ? 'mobile-open' : ''}`}>
-        <button className="menu-close" onClick={closeNav}>✕</button>
+      <button className="menu-toggle" aria-expanded={mobileMenu} aria-label="Open navigation" onClick={() => setMobileMenu(v => !v)}>☰</button>
+      <aside className={`sidebar ${compactNav ? "compact-nav" : ""} ${mobileMenu ? 'mobile-open' : ''}`}>
+        <button className="nav-size" aria-expanded={!compactNav} title={compactNav ? 'Expand navigation' : 'Collapse navigation'} onClick={toggleCompact}>
+          {compactNav ? '»' : '‹ Collapse'}
+        </button>
+        <button aria-label="Close navigation" className="menu-close" onClick={closeNav}>✕</button>
         <div className="logo brand-logo-banner">
           <img src={aaraLogo} alt="AARA Better Living" className="brand-logo-banner-img" />
           <div className="better-living-animated-container">
@@ -539,7 +552,7 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
         </div>
         <div style={{ padding: '8px 16px 4px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px' }}>
+          <div className="theme-selector" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px' }}>
             <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', paddingLeft: 4 }}>THEME</span>
             <div style={{ display: 'flex', gap: 4 }}>
               {[
@@ -568,36 +581,16 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
-            <select value={platforms.includes(globalPlatform) ? globalPlatform : masterPoPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
+            <select aria-label="Dashboard platform" value={platforms.includes(globalPlatform) ? globalPlatform : masterPoPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
+              {!platforms.includes(masterPoPlatform) && <option value={masterPoPlatform}>{masterPoPlatform}</option>}
               {platforms.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
         </div>
-        <nav>
-          <div className="sidebar-nav-group-label">Overview &amp; Growth, Profit &amp; Stock</div>
-          {navItem('dashboard', '📈', 'Overview')}
-          {navItem('sales', '📊', 'Q-Commerce Sales')}
-          {navItem('ads', '📣', 'Ads')}
-          {navItem('pricing', '🏷️', 'Pricing & MRP')}
-          {navItem('jiomart', '📱', 'Jio Mart')}
-          {navItem('stock', '🗃️', 'Channel Stock')}
-          {navItem('performance', '🔬', 'Performance')}
-
-          <div className="sidebar-nav-group-label">Operations</div>
-          {navItem('operations', '⚙️', 'Operations')}
-          {navItem('orders', '📦', 'Orders')}
-          {navItem('dispatch', '📤', 'Dispatch')}
-          {navItem('inventory', '🏭', 'Inventory & Plan')}
-          {navItem('logistics', '🚚', 'Logistics')}
-
-          <div className="sidebar-nav-group-label">Finance &amp; Governance</div>
-          {navItem('finance', '💰', 'Finance')}
-          {navItem('reports', '📋', 'Reports')}
-          {navItem('settings', '⚙️', 'Settings')}
-        </nav>
+        <DashboardNav tab={tab} platform={globalPlatform} navigate={key => { handleTabChange(key); closeNav() }} />
         <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid var(--border)' }}>
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>AUTO-REFRESH</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>ORDER AUTO-REFRESH</div>
             <div style={{ display: 'flex', gap: 4 }}>
               {[0, 5, 15, 30].map(min => (
                 <button
@@ -663,7 +656,7 @@ function DashboardInner({ authUser, onLogout }) {
       </aside>
 
       <UserContext.Provider value={{ userEmail, setUserEmail }}>
-        <div className="main-content">
+        <div className={compactNav ? "main-content compact-content" : "main-content"}>
           {dataSource === 'cached' && (
             <div style={{ background: 'rgba(245, 158, 11, 0.12)', borderBottom: '1px solid rgba(245, 158, 11, 0.3)', color: '#fbbf24', padding: '8px 16px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div>⚡ <strong>Offline / Cached Mode:</strong> Showing local saved orders data from {lastUpdated ? lastUpdated.toLocaleString() : 'previous session'}.</div>
@@ -683,6 +676,8 @@ function DashboardInner({ authUser, onLogout }) {
                 <ErrorBoundary key="overview">
                   {(tab === 'dashboard' || tab === 'overview') && (
                     <OverviewTab
+                      onOpenPO={openPO}
+                      orderSource={dataSource}
                       masterPoRows={data}
                       extraData={extraData}
                       globalPlatform={globalPlatform}
