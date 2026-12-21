@@ -109,6 +109,7 @@ function DashboardInner({ authUser, onLogout }) {
     return params.get('po') || null
   })
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
+  const [financeRefresh, setFinanceRefresh] = useState(0)
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('arra_theme_v1') || 'light' } catch { return 'light' }
   })
@@ -649,7 +650,7 @@ function DashboardInner({ authUser, onLogout }) {
           }} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
             📂 Load CSV File
           </button>
-          <button onClick={() => { loadData(true); salesFeed?.refresh?.(); refreshSupplemental(true) }} disabled={isRefreshing || salesFeed?.loading || syncingSupplemental} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: (isRefreshing || salesFeed?.loading || syncingSupplemental) ? 0.6 : 1 }}>
+          <button onClick={() => { setFinanceRefresh(n => n + 1); loadData(true); salesFeed?.refresh?.(); refreshSupplemental(true) }} disabled={isRefreshing || salesFeed?.loading || syncingSupplemental} style={{ width: '100%', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, color: '#3b82f6', padding: '10px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: (isRefreshing || salesFeed?.loading || syncingSupplemental) ? 0.6 : 1 }}>
             ↻ {isRefreshing || salesFeed?.loading || syncingSupplemental ? 'Refreshing...' : 'Refresh Data'}
           </button>
           <div style={{ fontSize: 11, color: '#64748b', marginTop: 10, textAlign: 'center', lineHeight: 1.5 }}>
@@ -746,7 +747,7 @@ function DashboardInner({ authUser, onLogout }) {
                   ))}
                 </ErrorBoundary>
                 <ErrorBoundary key="finance">
-                  {tab === 'finance' && <FinanceTab data={filteredData} onOpenPO={openPO} />}
+                  {tab === 'finance' && <FinanceTab globalPlatform={globalPlatform} refreshKey={financeRefresh} onOpenPO={openPO} />}
                 </ErrorBoundary>
                 <ErrorBoundary key="performance">
                   {tab === 'performance' && <PerformanceTab data={filteredData} platformFilter={masterPoPlatform} />}

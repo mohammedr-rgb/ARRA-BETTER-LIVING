@@ -6,14 +6,19 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, Legend
 } from 'recharts'
 
-const SPREADSHEET_ID = '1d9nQ0YZU6KSmqNSin5zmSUNNAMnugAl0fb32au5JTO8'
+import { FinanceWorkspace } from '../components/FinanceWorkspace'
+import { workbook } from '../lib/finance'
 
+const statementColumns = [
+  'Total Invoice Value', 'Total Credit Note', 'Total Debit Note', 'Total GRN Value',
+  'Total Over Due', 'Total Not Due', 'GRN Not Received', 'Total Payment Received', 'Outstanding',
+]
 const FINANCE_SUBTABS = [
-  { id: 'cumulative', label: 'Cumulative Overview', icon: '📊' },
-  { id: 'instamart', label: 'Instamart Invoices', icon: '⚡' },
-  { id: 'blinkit', label: 'Blinkit Accounts', icon: '🟡' },
-  { id: 'amazon', label: 'Amazon Accounts', icon: '🛒' },
-  { id: 'channels', label: 'D2C & Other Channels', icon: '🌐' },
+  { id: 'summary', label: 'Finance overview' },
+  { id: 'cumulative', label: 'Cumulative statement' },
+  { id: 'instamart', label: 'Instamart ageing extracts' },
+  { id: 'seller', label: 'Amazon Seller' },
+  { id: 'channels', label: 'Shopify' },
 ]
 
 // Robust multi-format date parser
@@ -42,10 +47,11 @@ function parseAnyDate(val) {
   return isNaN(d.getTime()) ? null : d
 }
 
-export default function FinanceTab({ onOpenPO }) {
+export default function FinanceTab({ onOpenPO, globalPlatform, refreshKey }) {
   const [activeSubTab, setActiveSubTab] = useState(() => {
     const params = new URLSearchParams(window.location.search)
-    return params.get('subtab') || 'cumulative'
+    const sub = params.get('subtab')
+    return FINANCE_SUBTABS.some(t => t.id === sub) ? sub : 'summary'
   })
 
   // Cache fetched data by subtab id
@@ -60,9 +66,6 @@ export default function FinanceTab({ onOpenPO }) {
 
   // Sub-filters inside tabs
   const [instaFilter, setInstaFilter] = useState('All') // 'All' | 'Overdue' | 'Not Due' | 'grn_pending'
-  const [blinkitFilter, setBlinkitFilter] = useState('All') // 'All' | 'Vendor' | 'Seller' | 'grn_pending'
-  const [amazonFilter, setAmazonFilter] = useState('All') // 'All' | 'Vendor' | 'Seller' | 'pending'
-  const [channelFilter, setChannelFilter] = useState('Shopify') // 'Shopify' | 'RK'
 
   // Debounce search query
   useEffect(() => {
@@ -93,7 +96,7 @@ export default function FinanceTab({ onOpenPO }) {
   const resetMonths = () => setSelectedMonths(new Set())
 
   const fetchSheetCsv = async (gid) => {
-    const res = await fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/export?format=csv&gid=${gid}`)
+    const res = await fetch(workbook + '/export?format=csv&gid=' + gid, {cache: 'no-store'})
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
     const text = await res.text()
     if (/^\s*<!doctype html/i.test(text) || /Sign in to continue/i.test(text)) {
@@ -168,58 +171,25 @@ export default function FinanceTab({ onOpenPO }) {
             allRows: [...overdueRows, ...notDueRows]
           }
         }))
-      } else if (tabId === 'blinkit') {
-        const [vendorCsv, sellerCsv] = await Promise.all([
-          fetchSheetCsv('1450299026'),
-          fetchSheetCsv('1382971317')
-        ])
-        const vendorRows = parseCSV(vendorCsv)
-          .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
-          .map(r => ({ ...r, channel: 'Vendor' }))
-
-        const sellerRows = parseCSV(sellerCsv)
-          .filter(r => r['INVOICE NO'] && r['INVOICE NO'].trim() !== '')
-          .map(r => ({ ...r, channel: 'Seller' }))
-
-        setCache(prev => ({
-          ...prev,
-          blinkit: {
-            vendorRows,
-            sellerRows,
-            allRows: [...vendorRows, ...sellerRows]
-          }
-        }))
-      } else if (tabId === 'amazon') {
-        const [vendorCsv, sellerCsv] = await Promise.all([
-          fetchSheetCsv('1426541413'),
-          fetchSheetCsv('632311773')
-        ])
-        const vendorRows = parseCSV(vendorCsv)
-          .filter(r => r['Invoice Number'] && r['Invoice Number'].trim() !== '')
-
+      } else if (tabId === 'seller') {
+        const sellerCsv = await fetchSheetCsv('632311773')
         const sellerRows = parseCSV(sellerCsv)
           .filter(r => (r['PURCHASE INV NO'] || r['DESCRIPTION']) && (r['PURCHASE INV NO'] || r['DESCRIPTION']).trim() !== '')
 
         setCache(prev => ({
           ...prev,
-          amazon: {
-            vendorRows,
+          seller: {
             sellerRows
           }
         }))
       } else if (tabId === 'channels') {
-        const [shopifyCsv, rkCsv] = await Promise.all([
-          fetchSheetCsv('835341930'),
-          fetchSheetCsv('153736843')
-        ])
+        const shopifyCsv = await fetchSheetCsv('835341930')
         const shopifyRows = parseCSV(shopifyCsv).filter(r => r['Invoice No'] && r['Invoice No'].trim() !== '')
-        const rkRows = parseCSV(rkCsv).filter(r => r['INV NO'] && r['INV NO'].trim() !== '')
 
         setCache(prev => ({
           ...prev,
           channels: {
             shopifyRows,
-            rkRows
           }
         }))
       }
@@ -233,7 +203,7 @@ export default function FinanceTab({ onOpenPO }) {
 
   // Load active subtab data
   useEffect(() => {
-    fetchDataForTab(activeSubTab)
+    if (activeSubTab !== 'summary') fetchDataForTab(activeSubTab)
   }, [activeSubTab, fetchDataForTab])
 
   // Compute available Month options from all active sheets
@@ -253,14 +223,9 @@ export default function FinanceTab({ onOpenPO }) {
     }
 
     if (cache.instamart) scanRows(cache.instamart.allRows, ['DATE', 'GRN Date', 'DUE DATE', 'PAYMENT DATE'])
-    if (cache.blinkit) scanRows(cache.blinkit.allRows, ['DATE', 'GRN DATE', 'PAYMENT DATE', 'DN DATE'])
-    if (cache.amazon) {
-      scanRows(cache.amazon.vendorRows, ['Invoice Date', 'PAYMENT DATE', 'PAYMENT RECEIVED DATE'])
-      scanRows(cache.amazon.sellerRows, ['DATE'])
-    }
+    if (cache.seller) scanRows(cache.seller.sellerRows, ['DATE'])
     if (cache.channels) {
       scanRows(cache.channels.shopifyRows, ['Invoice Date', 'Order Date', 'Date of Supply'])
-      scanRows(cache.channels.rkRows, ['DATE', 'DUE DATE'])
     }
 
     return Object.entries(map).sort((a, b) => Number(b[0]) - Number(a[0])).map(([mk, label]) => ({ mk: Number(mk), label }))
@@ -298,24 +263,6 @@ export default function FinanceTab({ onOpenPO }) {
     const grandRow = summaryRows.find(r => r['Source Sheet'].toLowerCase().includes('grand total') || r['Source Sheet'].toLowerCase().includes('total'))
     const dataRows = summaryRows.filter(r => !r['Source Sheet'].toLowerCase().includes('grand total') && !r['Source Sheet'].toLowerCase().includes('total'))
 
-    const totalInvoiced = grandRow ? num(grandRow['Total Invoice Value']) : dataRows.reduce((s, r) => s + num(r['Total Invoice Value']), 0)
-    const totalPaymentsReceived = grandRow ? num(grandRow['Total Payment Received']) : dataRows.reduce((s, r) => s + num(r['Total Payment Received']), 0)
-    const totalOutstanding = grandRow ? num(grandRow['Outstanding']) : dataRows.reduce((s, r) => s + num(r['Outstanding']), 0)
-    const totalOverdue = grandRow ? num(grandRow['Total Over Due']) : dataRows.reduce((s, r) => s + num(r['Total Over Due']), 0)
-    const totalCreditNotes = grandRow ? num(grandRow['Total Credit Note']) : dataRows.reduce((s, r) => s + num(r['Total Credit Note']), 0)
-    const totalDebitNotes = grandRow ? num(grandRow['Total Debit Note']) : dataRows.reduce((s, r) => s + num(r['Total Debit Note']), 0)
-    const totalGRN = grandRow ? num(grandRow['Total GRN Value']) : dataRows.reduce((s, r) => s + num(r['Total GRN Value']), 0)
-    const totalGrnNotReceived = num(grandRow?.['GRN NOT RECEIVED']) || dataRows.reduce((s, r) => s + num(r['GRN NOT RECEIVED']), 0)
-
-    const stats = [
-      { label: 'Total Invoiced Value', icon: '🧾', color: '#3b82f6', value: '₹' + Math.round(totalInvoiced).toLocaleString() },
-      { label: 'Payments Received', icon: '✅', color: '#22c55e', value: '₹' + Math.round(totalPaymentsReceived).toLocaleString() },
-      { label: 'Total Outstanding', icon: '⏳', color: '#eab308', value: '₹' + Math.round(totalOutstanding).toLocaleString() },
-      { label: 'Total Overdue', icon: '🔴', color: '#ef4444', value: '₹' + Math.round(totalOverdue).toLocaleString() },
-      { label: 'GRN Not Received', icon: '⚠️', color: '#f59e0b', value: '₹' + Math.round(totalGrnNotReceived).toLocaleString() },
-      { label: 'Verified GRN Value', icon: '📦', color: '#06b6d4', value: '₹' + Math.round(totalGRN).toLocaleString() },
-      { label: 'Credit / Debit Notes', icon: '➖', color: '#a855f7', value: `₹${(totalCreditNotes / 100000).toFixed(1)}L / ₹${(totalDebitNotes / 100000).toFixed(1)}L` },
-    ]
 
     // Chart Data comparing Invoiced vs Received vs Outstanding vs GRN Not Received
     const chartData = dataRows.map(r => ({
@@ -323,10 +270,10 @@ export default function FinanceTab({ onOpenPO }) {
       Invoiced: Math.round(num(r['Total Invoice Value'])),
       Received: Math.round(num(r['Total Payment Received'])),
       Outstanding: Math.round(num(r['Outstanding'])),
-      'GRN Not Received': Math.round(num(r['GRN NOT RECEIVED'])),
+      'GRN Not Received': Math.round(num(r['GRN Not Received'])),
     }))
 
-    return { stats, summaryRows: dataRows, grandRow, monthlyRows, monthlyTitle, chartData, totalGrnNotReceived }
+    return { summaryRows: dataRows, grandRow, monthlyRows, monthlyTitle, chartData }
   }, [activeSubTab, cache.cumulative])
 
   // ==========================================
@@ -437,148 +384,18 @@ export default function FinanceTab({ onOpenPO }) {
     }
   }, [activeSubTab, cache.instamart, instaFilter, debouncedSearch, rowMatchesMonth, onOpenPO])
 
-  // ==========================================
-  // 3. BLINKIT TAB DATA & METRICS
-  // ==========================================
-  const blinkitData = useMemo(() => {
-    if (activeSubTab !== 'blinkit' || !cache.blinkit) return null
-    const { vendorRows, sellerRows, allRows } = cache.blinkit
-
-    // Month filter
-    const monthFilteredAll = allRows.filter(r => rowMatchesMonth(r, ['DATE', 'GRN DATE', 'PAYMENT DATE', 'DN DATE']))
-    const monthFilteredVendor = vendorRows.filter(r => rowMatchesMonth(r, ['DATE', 'GRN DATE', 'PAYMENT DATE', 'DN DATE']))
-    const monthFilteredSeller = sellerRows.filter(r => rowMatchesMonth(r, ['DATE', 'GRN DATE', 'PAYMENT DATE', 'DN DATE']))
-
-    const enrichedRows = monthFilteredAll.map(r => {
-      const hasGrn = Boolean(r['GRN NO'] && String(r['GRN NO']).trim() !== '' && num(r['GRN AMOUNT']) > 0)
-      const grnNotReceivedAmt = !hasGrn ? Math.max(0, num(r['INV AMOUNT']) - num(r['Credit Note']) - num(r['DiscrepancyNote'])) : 0
-      return {
-        ...r,
-        hasGrn,
-        grnNotReceivedAmt,
-      }
-    })
-
-    const totalInv = enrichedRows.reduce((s, r) => s + num(r['INV AMOUNT']), 0)
-    const totalCredit = enrichedRows.reduce((s, r) => s + num(r['Credit Note']), 0)
-    const totalDebit = enrichedRows.reduce((s, r) => s + num(r['DiscrepancyNote']), 0)
-    const totalReceived = enrichedRows.reduce((s, r) => s + num(r['PAYMENT RECEIVED AMOUNT']), 0)
-    const totalGRN = enrichedRows.reduce((s, r) => s + num(r['GRN AMOUNT']), 0)
-    const totalBlinkitGrnNotReceived = enrichedRows.filter(r => !r.hasGrn).reduce((s, r) => s + r.grnNotReceivedAmt, 0)
-
-    const stats = [
-      { label: 'Total Invoiced', icon: '🧾', color: '#3b82f6', value: '₹' + Math.round(totalInv).toLocaleString() },
-      { label: 'Credit Notes', icon: '📄', color: '#f97316', value: '₹' + Math.round(totalCredit).toLocaleString() },
-      { label: 'Discrepancy Notes (DN)', icon: '⚠️', color: '#ef4444', value: '₹' + Math.round(totalDebit).toLocaleString() },
-      { label: 'Payments Received', icon: '✅', color: '#22c55e', value: '₹' + Math.round(totalReceived).toLocaleString() },
-      { label: 'GRN Not Received', icon: '⚠️', color: '#f59e0b', value: '₹' + Math.round(totalBlinkitGrnNotReceived).toLocaleString() },
-      { label: 'Verified GRN', icon: '📦', color: '#06b6d4', value: '₹' + Math.round(totalGRN).toLocaleString() },
-    ]
-
-    let displayedRows = enrichedRows
-    if (blinkitFilter === 'Vendor') displayedRows = enrichedRows.filter(r => r.channel === 'Vendor')
-    else if (blinkitFilter === 'Seller') displayedRows = enrichedRows.filter(r => r.channel === 'Seller')
-    else if (blinkitFilter === 'grn_pending') displayedRows = enrichedRows.filter(r => !r.hasGrn)
-
-    const q = debouncedSearch.toLowerCase().trim()
-    const filtered = q
-      ? displayedRows.filter(r =>
-          (r['INVOICE NO'] && r['INVOICE NO'].toLowerCase().includes(q)) ||
-          (r['PO NO'] && r['PO NO'].toLowerCase().includes(q)) ||
-          (r['CUSTOMER NAME'] && r['CUSTOMER NAME'].toLowerCase().includes(q))
-        )
-      : displayedRows
-
-    const columns = [
-      {
-        key: 'channel',
-        label: 'Channel',
-        align: 'left',
-        render: r => (
-          <span style={{
-            padding: '2px 8px',
-            borderRadius: 12,
-            fontSize: 11,
-            fontWeight: 600,
-            background: r.channel === 'Vendor' ? 'rgba(234,179,8,0.15)' : 'rgba(59,130,246,0.15)',
-            color: r.channel === 'Vendor' ? '#eab308' : '#38bdf8'
-          }}>
-            {r.channel}
-          </span>
-        )
-      },
-      { key: 'DATE', label: 'Date', align: 'left' },
-      { key: 'INVOICE NO', label: 'Invoice No', align: 'left', render: r => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{r['INVOICE NO']}</span> },
-      { key: 'PO NO', label: 'PO No', align: 'left', render: r => r['PO NO'] && onOpenPO ? <button type="button" onClick={() => onOpenPO({ 'PO Number': r['PO NO'] })} style={{ background: 'none', border: 0, padding: 0, color: '#60a5fa', cursor: 'pointer', fontFamily: 'monospace' }}>{r['PO NO']}</button> : (r['PO NO'] || '—') },
-      { key: 'CUSTOMER NAME', label: 'Customer Name', align: 'left' },
-      { key: 'INV AMOUNT', label: 'Invoice Amt', align: 'right', accessor: r => num(r['INV AMOUNT']), render: r => '₹' + num(r['INV AMOUNT']).toLocaleString() },
-      { key: 'Credit Note', label: 'Credit Note', align: 'right', accessor: r => num(r['Credit Note']), render: r => num(r['Credit Note']) ? '₹' + num(r['Credit Note']).toLocaleString() : '—' },
-      { key: 'DiscrepancyNote', label: 'Debit Note (DN)', align: 'right', accessor: r => num(r['DiscrepancyNote']), render: r => num(r['DiscrepancyNote']) ? '₹' + num(r['DiscrepancyNote']).toLocaleString() : '—' },
-      { key: 'GRN AMOUNT', label: 'GRN Amt', align: 'right', accessor: r => num(r['GRN AMOUNT']), render: r => num(r['GRN AMOUNT']) ? '₹' + num(r['GRN AMOUNT']).toLocaleString() : '—' },
-      {
-        key: 'grnStatus',
-        label: 'GRN Status',
-        align: 'center',
-        render: r => r.hasGrn ? (
-          <span style={{ padding: '2px 6px', borderRadius: 4, background: 'rgba(34,197,94,0.15)', color: '#4ade80', fontSize: 11, fontWeight: 600 }}>✓ Received</span>
-        ) : (
-          <span style={{ padding: '2px 6px', borderRadius: 4, background: 'rgba(245,158,11,0.15)', color: '#f59e0b', fontSize: 11, fontWeight: 700 }}>⚠️ Not Received</span>
-        )
-      },
-      { key: 'PAYMENT RECEIVED AMOUNT', label: 'Received (₹)', align: 'right', accessor: r => num(r['PAYMENT RECEIVED AMOUNT']), render: r => num(r['PAYMENT RECEIVED AMOUNT']) ? <span style={{ color: '#22c55e', fontWeight: 600 }}>₹{num(r['PAYMENT RECEIVED AMOUNT']).toLocaleString()}</span> : '—' },
-      { key: 'OUTSTANDING', label: 'Outstanding', align: 'right', accessor: r => num(r['OUTSTANDING'] || r['OUTSTANDING PAYMENT']), render: r => num(r['OUTSTANDING'] || r['OUTSTANDING PAYMENT']) ? <span style={{ color: '#fbbf24', fontWeight: 600 }}>₹{num(r['OUTSTANDING'] || r['OUTSTANDING PAYMENT']).toLocaleString()}</span> : '—' },
-    ]
-
-    return {
-      stats,
-      filtered,
-      columns,
-      vendorCount: monthFilteredVendor.length,
-      sellerCount: monthFilteredSeller.length,
-      grnPendingCount: enrichedRows.filter(r => !r.hasGrn).length
-    }
-  }, [activeSubTab, cache.blinkit, blinkitFilter, debouncedSearch, rowMatchesMonth, onOpenPO])
-
-  // ==========================================
-  // 4. AMAZON TAB DATA & METRICS
-  // ==========================================
   const amazonData = useMemo(() => {
-    if (activeSubTab !== 'amazon' || !cache.amazon) return null
-    const { vendorRows, sellerRows } = cache.amazon
-
-    // Month filter
-    const monthFilteredVendor = vendorRows.filter(r => rowMatchesMonth(r, ['Invoice Date', 'PAYMENT DATE', 'PAYMENT RECEIVED DATE']))
+    if (activeSubTab !== 'seller' || !cache.seller) return null
+    const { sellerRows } = cache.seller
     const monthFilteredSeller = sellerRows.filter(r => rowMatchesMonth(r, ['DATE']))
-
-    const totalVendorInv = monthFilteredVendor.reduce((s, r) => s + num(r['Invoice Amount']), 0)
-    const totalVendorTds = monthFilteredVendor.reduce((s, r) => s + num(r['TDS AMOUNT']), 0)
-    const totalVendorReceived = monthFilteredVendor.reduce((s, r) => s + (num(r['AMOUNT']) || num(r['PAYMENT RECEIVED'])), 0)
-    const totalVendorPendingGrn = monthFilteredVendor
-      .filter(r => r['status'] !== 'FULLY PAID')
-      .reduce((s, r) => s + Math.max(0, num(r['Invoice Amount']) - (num(r['AMOUNT']) || num(r['PAYMENT RECEIVED'])) - num(r['TDS AMOUNT'])), 0)
 
     const totalSellerGross = monthFilteredSeller.reduce((s, r) => s + (num(r['G.TOTAL']) || (num(r['TOTAL']) + num(r['GST']))), 0)
 
     const stats = [
-      { label: 'Amazon Vendor Invoiced', icon: '🧾', color: '#3b82f6', value: '₹' + Math.round(totalVendorInv).toLocaleString() },
-      { label: 'Vendor Payments Received', icon: '✅', color: '#22c55e', value: '₹' + Math.round(totalVendorReceived).toLocaleString() },
-      { label: 'Vendor TDS Deductions', icon: '✂️', color: '#f97316', value: '₹' + Math.round(totalVendorTds).toLocaleString() },
-      { label: 'GRN / Pending Settlement', icon: '⚠️', color: '#f59e0b', value: '₹' + Math.round(totalVendorPendingGrn).toLocaleString() },
       { label: 'Amazon Seller Gross Value', icon: '📦', color: '#10b981', value: '₹' + Math.round(totalSellerGross).toLocaleString() },
     ]
 
     const q = debouncedSearch.toLowerCase().trim()
-
-    let displayedVendor = monthFilteredVendor
-    if (amazonFilter === 'pending') displayedVendor = monthFilteredVendor.filter(r => r['status'] !== 'FULLY PAID')
-
-    const vendorFiltered = q
-      ? displayedVendor.filter(r =>
-          (r['Invoice Number'] && r['Invoice Number'].toLowerCase().includes(q)) ||
-          (r['Reference Details'] && r['Reference Details'].toLowerCase().includes(q)) ||
-          (r['PAYMENT RECEIVED UTR'] && r['PAYMENT RECEIVED UTR'].toLowerCase().includes(q))
-        )
-      : displayedVendor
 
     const sellerFiltered = q
       ? monthFilteredSeller.filter(r =>
@@ -586,17 +403,6 @@ export default function FinanceTab({ onOpenPO }) {
           (r['DESCRIPTION'] && r['DESCRIPTION'].toLowerCase().includes(q))
         )
       : monthFilteredSeller
-
-    const vendorColumns = [
-      { key: 'Invoice Number', label: 'Invoice No', align: 'left', render: r => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{r['Invoice Number']}</span> },
-      { key: 'Invoice Date', label: 'Invoice Date', align: 'left' },
-      { key: 'Reference Details', label: 'PO / Ref Details', align: 'left' },
-      { key: 'Invoice Amount', label: 'Invoice Amt', align: 'right', accessor: r => num(r['Invoice Amount']), render: r => '₹' + num(r['Invoice Amount']).toLocaleString() },
-      { key: 'TDS AMOUNT', label: 'TDS (₹)', align: 'right', accessor: r => num(r['TDS AMOUNT']), render: r => num(r['TDS AMOUNT']) ? '₹' + num(r['TDS AMOUNT']).toLocaleString() : '—' },
-      { key: 'AFT DEDUCTION INV AMOUNT', label: 'Net Payable', align: 'right', accessor: r => num(r['AFT DEDUCTION INV AMOUNT']), render: r => num(r['AFT DEDUCTION INV AMOUNT']) ? '₹' + num(r['AFT DEDUCTION INV AMOUNT']).toLocaleString() : '—' },
-      { key: 'PAYMENT RECEIVED UTR', label: 'Payment UTR', align: 'left', render: r => <span style={{ fontSize: 11, color: '#94a3b8' }}>{r['PAYMENT RECEIVED UTR'] || '—'}</span> },
-      { key: 'status', label: 'Status', align: 'left', render: r => <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, background: r['status'] === 'FULLY PAID' ? 'rgba(34,197,94,0.15)' : 'rgba(245,158,11,0.15)', color: r['status'] === 'FULLY PAID' ? '#22c55e' : '#f59e0b', fontWeight: 600 }}>{r['status'] || 'Pending'}</span> },
-    ]
 
     const sellerColumns = [
       { key: 'DATE', label: 'Date', align: 'left' },
@@ -609,31 +415,19 @@ export default function FinanceTab({ onOpenPO }) {
       { key: 'G.TOTAL', label: 'Gross Total', align: 'right', accessor: r => num(r['G.TOTAL']), render: r => num(r['G.TOTAL']) ? <span style={{ color: '#22c55e', fontWeight: 700 }}>₹{num(r['G.TOTAL']).toLocaleString()}</span> : '—' },
     ]
 
-    return {
-      stats,
-      vendorFiltered,
-      sellerFiltered,
-      vendorColumns,
-      sellerColumns,
-      vendorCount: monthFilteredVendor.length,
-      sellerCount: monthFilteredSeller.length,
-      pendingCount: monthFilteredVendor.filter(r => r['status'] !== 'FULLY PAID').length
-    }
-  }, [activeSubTab, cache.amazon, amazonFilter, debouncedSearch, rowMatchesMonth])
+    return { stats, sellerFiltered, sellerColumns }
+  }, [activeSubTab, cache.seller, debouncedSearch, rowMatchesMonth])
 
   // ==========================================
   // 5. CHANNELS TAB DATA & METRICS
   // ==========================================
   const channelsData = useMemo(() => {
     if (activeSubTab !== 'channels' || !cache.channels) return null
-    const { shopifyRows, rkRows } = cache.channels
+    const { shopifyRows } = cache.channels
     const monthShopify = shopifyRows.filter(r => rowMatchesMonth(r, ['Invoice Date', 'Order Date', 'Date of Supply']))
-    const monthRK = rkRows.filter(r => rowMatchesMonth(r, ['DATE', 'DUE DATE']))
     const totalShopify = monthShopify.reduce((sum, row) => sum + num(row['TOTAL']), 0)
-    const totalRK = monthRK.reduce((sum, row) => sum + num(row['INV AMOUNT']), 0)
     const stats = [
       { label: 'Shopify Direct Sales', icon: '🛍️', color: '#22c55e', value: '₹' + Math.round(totalShopify).toLocaleString('en-IN') },
-      { label: 'RK Worldinfocom Billed', icon: '🏢', color: '#3b82f6', value: '₹' + Math.round(totalRK).toLocaleString('en-IN') },
     ]
     const q = debouncedSearch.toLowerCase().trim()
     const shopifyFiltered = q
@@ -643,12 +437,7 @@ export default function FinanceTab({ onOpenPO }) {
           (row['Place of Supply'] && row['Place of Supply'].toLowerCase().includes(q))
         )
       : monthShopify
-    const rkFiltered = q
-      ? monthRK.filter(row =>
-          (row['INV NO'] && row['INV NO'].toLowerCase().includes(q)) ||
-          (row['PO NO'] && row['PO NO'].toLowerCase().includes(q))
-        )
-      : monthRK
+
     const shopifyColumns = [
       { key: 'Invoice No', label: 'Invoice No', align: 'left', render: row => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{row['Invoice No']}</span> },
       { key: 'Order No', label: 'Order No', align: 'left' },
@@ -660,15 +449,12 @@ export default function FinanceTab({ onOpenPO }) {
       { key: 'RATE PER ITEM', label: 'Rate', align: 'right', accessor: row => num(row['RATE PER ITEM']), render: row => '₹' + num(row['RATE PER ITEM']).toLocaleString('en-IN') },
       { key: 'TOTAL', label: 'Total (₹)', align: 'right', accessor: row => num(row['TOTAL']), render: row => <span style={{ color: '#22c55e', fontWeight: 700 }}>₹{num(row['TOTAL']).toLocaleString('en-IN')}</span> },
     ]
-    const rkColumns = [
-      { key: 'DATE', label: 'Date', align: 'left' },
-      { key: 'INV NO', label: 'Invoice No', align: 'left', render: row => <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{row['INV NO']}</span> },
-      { key: 'PO NO', label: 'PO No', align: 'left', render: r => r['PO NO'] && onOpenPO ? <button type="button" onClick={() => onOpenPO({ 'PO Number': r['PO NO'] })} style={{ background: 'none', border: 0, padding: 0, color: '#60a5fa', cursor: 'pointer', fontFamily: 'monospace' }}>{r['PO NO']}</button> : (r['PO NO'] || '—') },
-      { key: 'COMPANY NAME', label: 'Company Name', align: 'left' },
-      { key: 'INV AMOUNT', label: 'Invoice Amount (₹)', align: 'right', accessor: row => num(row['INV AMOUNT']), render: row => <span style={{ color: '#22c55e', fontWeight: 700 }}>₹{num(row['INV AMOUNT']).toLocaleString('en-IN')}</span> },
-    ]
-    return { stats, shopifyFiltered, rkFiltered, shopifyColumns, rkColumns }
-  }, [activeSubTab, cache.channels, debouncedSearch, rowMatchesMonth, onOpenPO])
+    return { stats, shopifyFiltered, shopifyColumns }
+  }, [activeSubTab, cache.channels, debouncedSearch, rowMatchesMonth])
+
+  if (activeSubTab === 'summary') {
+    return <FinanceWorkspace {...{ globalPlatform, onOpenPO, refreshKey }} extras={FINANCE_SUBTABS.slice(1)} navigate={switchSubTab} />
+  }
 
   return (
     <>
@@ -679,13 +465,13 @@ export default function FinanceTab({ onOpenPO }) {
             <h1 style={{ margin: 0 }}>Finance &amp; Accounts Dashboard</h1>
           </div>
           <div className="date" style={{ marginTop: 4 }}>
-            Multi-Entity Accounts, Invoices, Deductions &amp; Settlements • {scopeLabel}
+            Supporting statement / Independent of platform filter / {activeSubTab === 'cumulative' ? 'All dates' : scopeLabel}
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           {/* Month-wise Period Filter Selector */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', background: '#0f172a', padding: '4px 8px', borderRadius: 8, border: '1px solid #334155' }}>
+          {activeSubTab !== 'cumulative' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', background: '#0f172a', padding: '4px 8px', borderRadius: 8, border: '1px solid #334155' }}>
             <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, letterSpacing: 0.5 }}>PERIOD:</span>
             <button
               onClick={resetMonths}
@@ -723,7 +509,7 @@ export default function FinanceTab({ onOpenPO }) {
                 </button>
               )
             })}
-          </div>
+          </div>}
 
           <button
             onClick={() => fetchDataForTab(activeSubTab, true)}
@@ -778,7 +564,6 @@ export default function FinanceTab({ onOpenPO }) {
                 transition: 'all 0.15s ease'
               }}
             >
-              <span>{tab.icon}</span>
               <span>{tab.label}</span>
             </button>
           )
@@ -821,18 +606,6 @@ export default function FinanceTab({ onOpenPO }) {
           ========================================== */}
       {activeSubTab === 'cumulative' && cumulativeData && (
         <>
-          {/* Master Stats Grid */}
-          <div className="stats-grid" style={{ marginTop: 0 }}>
-            {cumulativeData.stats.map(s => (
-              <div className="stat-card" key={s.label}>
-                <div className="stat-header">
-                  <div className="stat-label">{s.label}</div>
-                  <div className="stat-icon" style={{ background: `${s.color}26`, color: s.color }}>{s.icon}</div>
-                </div>
-                <div className="stat-value">{s.value}</div>
-              </div>
-            ))}
-          </div>
 
           {/* Accounts Comparison Bar Chart */}
           <div className="chart-card" style={{ marginTop: 20 }}>
@@ -866,16 +639,7 @@ export default function FinanceTab({ onOpenPO }) {
                   const head = 'Platform / Entity,Purchase,Total Invoiced,Credit Notes,Debit Notes,GRN Value,Overdue,Not Due,GRN Not Received,Payment Received,Outstanding'
                   const rows = cumulativeData.summaryRows.map(r => [
                     csvEscape(r['Source Sheet']),
-                    num(r['PURCHASE']),
-                    num(r['Total Invoice Value']),
-                    num(r['Total Credit Note']),
-                    num(r['Total Debit Note']),
-                    num(r['Total GRN Value']),
-                    num(r['Total Over Due']),
-                    num(r['Total Not Due']),
-                    num(r['GRN NOT RECEIVED']),
-                    num(r['Total Payment Received']),
-                    num(r['Outstanding'])
+                    ...['Purchase', ...statementColumns].map(key => r[key] ? num(r[key]) : '')
                   ].join(','))
                   return [head, ...rows]
                 }}
@@ -898,34 +662,16 @@ export default function FinanceTab({ onOpenPO }) {
                 </tr>
               </thead>
               <tbody>
-                {cumulativeData.summaryRows.map((row, i) => (
-                  <tr key={i}>
-                    <td style={{ fontWeight: 600, color: '#f1f5f9' }}>{row['Source Sheet']}</td>
-                    <td style={{ textAlign: 'right', color: '#38bdf8' }}>₹{num(row['Total Invoice Value']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#f97316' }}>{num(row['Total Credit Note']) ? '₹' + num(row['Total Credit Note']).toLocaleString() : '—'}</td>
-                    <td style={{ textAlign: 'right', color: '#ef4444' }}>{num(row['Total Debit Note']) ? '₹' + num(row['Total Debit Note']).toLocaleString() : '—'}</td>
-                    <td style={{ textAlign: 'right', color: '#06b6d4' }}>₹{num(row['Total GRN Value']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: num(row['Total Over Due']) ? '#ef4444' : '#64748b', fontWeight: 600 }}>{num(row['Total Over Due']) ? '₹' + num(row['Total Over Due']).toLocaleString() : '₹0'}</td>
-                    <td style={{ textAlign: 'right', color: '#22c55e' }}>{num(row['Total Not Due']) ? '₹' + num(row['Total Not Due']).toLocaleString() : '—'}</td>
-                    <td style={{ textAlign: 'right', color: num(row['GRN NOT RECEIVED']) ? '#f59e0b' : '#64748b', fontWeight: 600 }}>{num(row['GRN NOT RECEIVED']) ? '₹' + num(row['GRN NOT RECEIVED']).toLocaleString() : '—'}</td>
-                    <td style={{ textAlign: 'right', color: '#22c55e', fontWeight: 600 }}>₹{num(row['Total Payment Received']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#fbbf24', fontWeight: 700 }}>₹{num(row['Outstanding']).toLocaleString()}</td>
+                {[...cumulativeData.summaryRows, cumulativeData.grandRow].filter(Boolean).map((row, i) => (
+                  <tr key={i} style={{ fontWeight: row === cumulativeData.grandRow ? 700 : 400 }}>
+                    <td>{row['Source Sheet']}</td>
+                    {statementColumns.map(key => (
+                      <td key={key} style={{ textAlign: 'right' }}>
+                        {row[key] ? num(row[key]).toLocaleString('en-IN', { style:'currency', currency:'INR' }) : '—'}
+                      </td>
+                    ))}
                   </tr>
                 ))}
-                {cumulativeData.grandRow && (
-                  <tr style={{ background: 'rgba(59,130,246,0.15)', fontWeight: 700 }}>
-                    <td style={{ color: '#38bdf8', borderTop: '2px solid #334155' }}>Grand Total</td>
-                    <td style={{ textAlign: 'right', color: '#38bdf8', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Invoice Value']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#f97316', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Credit Note']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#ef4444', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Debit Note']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#06b6d4', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total GRN Value']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#ef4444', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Over Due']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#22c55e', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Not Due']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#f59e0b', borderTop: '2px solid #334155' }}>₹{Math.round(cumulativeData.totalGrnNotReceived).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#22c55e', borderTop: '2px solid #334155' }}>₹{num(cumulativeData.grandRow['Total Payment Received']).toLocaleString()}</td>
-                    <td style={{ textAlign: 'right', color: '#fbbf24', borderTop: '2px solid #334155', fontSize: 14 }}>₹{num(cumulativeData.grandRow['Outstanding']).toLocaleString()}</td>
-                  </tr>
-                )}
               </tbody>
             </table>
           </div>
@@ -1043,87 +789,7 @@ export default function FinanceTab({ onOpenPO }) {
           </div>
         </>
       )}
-
-      {/* ==========================================
-          SUBTAB 3: BLINKIT ACCOUNTS
-          ========================================== */}
-      {activeSubTab === 'blinkit' && blinkitData && (
-        <>
-          <div className="stats-grid" style={{ marginTop: 0 }}>
-            {blinkitData.stats.map(s => (
-              <div className="stat-card" key={s.label}>
-                <div className="stat-header">
-                  <div className="stat-label">{s.label}</div>
-                  <div className="stat-icon" style={{ background: `${s.color}26`, color: s.color }}>{s.icon}</div>
-                </div>
-                <div className="stat-value">{s.value}</div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ marginTop: 20 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 12 }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, letterSpacing: 0.6 }}>CHANNEL:</span>
-                {[
-                  { key: 'All', label: 'All Blinkit' },
-                  { key: 'Vendor', label: `Vendor (${blinkitData.vendorCount})` },
-                  { key: 'Seller', label: `Seller (${blinkitData.sellerCount})` },
-                  { key: 'grn_pending', label: `⚠️ GRN Not Received (${blinkitData.grnPendingCount})` }
-                ].map(opt => (
-                  <button
-                    key={opt.key}
-                    onClick={() => setBlinkitFilter(opt.key)}
-                    style={{
-                      padding: '4px 12px',
-                      borderRadius: 14,
-                      border: '1px solid ' + (blinkitFilter === opt.key ? (opt.key === 'grn_pending' ? '#f59e0b' : '#eab308') : '#334155'),
-                      background: blinkitFilter === opt.key ? (opt.key === 'grn_pending' ? 'rgba(245,158,11,0.18)' : 'rgba(234,179,8,0.18)') : '#1e293b',
-                      color: blinkitFilter === opt.key ? (opt.key === 'grn_pending' ? '#f59e0b' : '#eab308') : '#94a3b8',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                type="text"
-                placeholder="🔍 Search Invoice, PO, Customer..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                style={{
-                  background: '#1e293b',
-                  border: '1px solid #334155',
-                  borderRadius: 8,
-                  color: '#f1f5f9',
-                  padding: '7px 12px',
-                  fontSize: 12,
-                  minWidth: 260,
-                  outline: 'none'
-                }}
-              />
-            </div>
-
-            <DataTable
-              columns={blinkitData.columns}
-              rows={blinkitData.filtered}
-              pageSize={15}
-              filename={`blinkit_accounts_${blinkitFilter.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.csv`}
-              emptyMessage="No Blinkit records found matching your filter"
-            />
-          </div>
-        </>
-      )}
-
-      {/* ==========================================
-          SUBTAB 4: AMAZON ACCOUNTS
-          ========================================== */}
-      {activeSubTab === 'amazon' && amazonData && (
+      {activeSubTab === 'seller' && amazonData && (
         <>
           <div className="stats-grid" style={{ marginTop: 0 }}>
             {amazonData.stats.map(s => (
@@ -1139,37 +805,9 @@ export default function FinanceTab({ onOpenPO }) {
 
           <div style={{ marginTop: 20 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 12 }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, letterSpacing: 0.6 }}>VIEW:</span>
-                {[
-                  { key: 'All', label: 'All Amazon' },
-                  { key: 'Vendor', label: `Vendor Invoices (${amazonData.vendorCount})` },
-                  { key: 'Seller', label: `Seller Direct (${amazonData.sellerCount})` },
-                  { key: 'pending', label: `⚠️ Pending Settlement (${amazonData.pendingCount})` }
-                ].map(opt => (
-                  <button
-                    key={opt.key}
-                    onClick={() => setAmazonFilter(opt.key)}
-                    style={{
-                      padding: '4px 12px',
-                      borderRadius: 14,
-                      border: '1px solid ' + (amazonFilter === opt.key ? (opt.key === 'pending' ? '#f59e0b' : '#3b82f6') : '#334155'),
-                      background: amazonFilter === opt.key ? (opt.key === 'pending' ? 'rgba(245,158,11,0.18)' : 'rgba(59,130,246,0.18)') : '#1e293b',
-                      color: amazonFilter === opt.key ? (opt.key === 'pending' ? '#f59e0b' : '#38bdf8') : '#94a3b8',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
               <input
                 type="text"
-                placeholder="🔍 Search Invoice, UTR, Item..."
+                placeholder="🔍 Search Invoice or item..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 style={{
@@ -1185,23 +823,6 @@ export default function FinanceTab({ onOpenPO }) {
               />
             </div>
 
-            {amazonFilter !== 'Seller' && (
-              <div style={{ marginBottom: 24 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: '#f1f5f9', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span>🏢</span>
-                  <span>Amazon Vendor Direct Invoices ({amazonData.vendorFiltered.length})</span>
-                </div>
-                <DataTable
-                  columns={amazonData.vendorColumns}
-                  rows={amazonData.vendorFiltered}
-                  pageSize={10}
-                  filename="amazon_vendor_invoices.csv"
-                  emptyMessage="No Amazon vendor records found"
-                />
-              </div>
-            )}
-
-            {amazonFilter !== 'Vendor' && amazonFilter !== 'pending' && (
               <div>
                 <div style={{ fontSize: 14, fontWeight: 700, color: '#f1f5f9', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span>📦</span>
@@ -1215,7 +836,6 @@ export default function FinanceTab({ onOpenPO }) {
                   emptyMessage="No Amazon seller records found"
                 />
               </div>
-            )}
           </div>
         </>
       )}
@@ -1239,35 +859,9 @@ export default function FinanceTab({ onOpenPO }) {
 
           <div style={{ marginTop: 20 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 12 }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, letterSpacing: 0.6 }}>CHANNEL:</span>
-                {[
-                  { key: 'Shopify', label: `🛍️ Shopify D2C (${channelsData.shopifyFiltered.length})` },
-                  { key: 'RK', label: `🏢 RK Worldinfocom (${channelsData.rkFiltered.length})` },
-                ].map(opt => (
-                  <button
-                    key={opt.key}
-                    onClick={() => setChannelFilter(opt.key)}
-                    style={{
-                      padding: '4px 12px',
-                      borderRadius: 14,
-                      border: '1px solid ' + (channelFilter === opt.key ? '#22c55e' : '#334155'),
-                      background: channelFilter === opt.key ? 'rgba(34,197,94,0.18)' : '#1e293b',
-                      color: channelFilter === opt.key ? '#22c55e' : '#94a3b8',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
               <input
                 type="text"
-                placeholder="🔍 Search Invoice, PO, Customer..."
+                placeholder="🔍 Search Invoice or customer..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 style={{
@@ -1283,7 +877,6 @@ export default function FinanceTab({ onOpenPO }) {
               />
             </div>
 
-            {channelFilter === 'Shopify' && (
               <DataTable
                 columns={channelsData.shopifyColumns}
                 rows={channelsData.shopifyFiltered}
@@ -1291,19 +884,6 @@ export default function FinanceTab({ onOpenPO }) {
                 filename="shopify_direct_orders.csv"
                 emptyMessage="No Shopify direct orders found"
               />
-            )}
-
-            {channelFilter === 'RK' && (
-              <DataTable
-                columns={channelsData.rkColumns}
-                rows={channelsData.rkFiltered}
-                pageSize={10}
-                filename="rk_worldinfocom_invoices.csv"
-                emptyMessage="No RK Worldinfocom invoices found"
-              />
-            )}
-
-
           </div>
         </>
       )}

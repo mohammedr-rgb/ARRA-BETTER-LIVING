@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { FinancePreview } from '../components/FinanceWorkspace'
 import {
   Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart,
   ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis,
@@ -133,6 +134,7 @@ export default function OverviewTab({
 }) {
   const salesFeed = useSalesFeed()
   const [preset, setPreset] = useState('yesterday')
+  const [showFinance, setShowFinance] = useState(false)
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [show2dPicker, setShow2dPicker] = useState(false)
@@ -379,6 +381,10 @@ export default function OverviewTab({
         )}
       </div>
 
+      <div className="fin-tools">
+        <button aria-expanded={showFinance} onClick={() => setShowFinance(v => !v)}>{showFinance ? 'Hide finance' : 'Show finance summary'}</button>
+      </div>
+      {showFinance && <FinancePreview platform={globalPlatform} refreshKey={isRefreshing} open={() => onSelectTab('finance')} />}
       {/* BAND 1: HEADLINE KPIs (8 TILES: COMMERCIAL + MARKETING EFFICIENCY) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(225px, 1fr))', gap: 14 }}>
         {overview.headlineKpis.map(k => (
