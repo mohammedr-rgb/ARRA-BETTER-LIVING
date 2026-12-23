@@ -1,0 +1,1 @@
+import{_t as e,bt as t}from"./rulebook-gGyP8pQp.js";import{n,tt as r}from"./BarChart-Bpea6vHh.js";var i=t(e()),a=[`axis`],o=(0,i.forwardRef)((e,t)=>i.createElement(n,{chartName:`ComposedChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:r,categoricalChartProps:e,ref:t}));export{o as t};
