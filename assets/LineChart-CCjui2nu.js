@@ -1,1 +1,0 @@
-import{gt as e,yt as t}from"./rulebook-DgrQjjZ2.js";import{n,tt as r}from"./BarChart-gMbD93YE.js";var i=t(e()),a=[`axis`],o=(0,i.forwardRef)((e,t)=>i.createElement(n,{chartName:`LineChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:r,categoricalChartProps:e,ref:t}));export{o as t};
