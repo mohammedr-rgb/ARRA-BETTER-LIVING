@@ -412,7 +412,7 @@ export default function AdsTab({ globalPlatform = 'All', drillContext = null }) 
         {/* ATTRIBUTION NOTICE */}
         <div style={{ marginTop: 10, padding: '7px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)', color: '#bae6fd', fontSize: 11 }}>
           <strong>Channel Attribution Note:</strong>
-          {' '}<strong>Swiggy Instamart</strong> reports Daily campaign Impressions, Clicks, ATC, Orders &amp; GMV across <em>GEM&apos;S GOLD</em> and <em>GEM EDIBLE OILS PVT LIMITED</em> (use Brand filter to match individual portal accounts) · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold · <strong>Amazon Vendor</strong> maps <em>Campaign budget amount</em> → Total Spend &amp; <em>Total cost</em> → Ad Revenue (Monthly).
+          {' '}<strong>Swiggy Instamart</strong> reports Daily campaign Impressions, Clicks, ATC, Orders &amp; GMV unified under <em>GEM&apos;S GOLD</em> (combining GEM&apos;S GOLD &amp; GEM EDIBLE OILS PVT LIMITED accounts) · <strong>Blinkit Seller</strong> &amp; <strong>Blinkit Vendor</strong> report Daily Impressions, ATC &amp; Quantities Sold · <strong>Amazon Vendor</strong> maps <em>Ad Spend</em> → Total Spend &amp; <em>Ad Revenue</em> → Attributed Revenue (Monthly).
         </div>
 
         {loadError && (

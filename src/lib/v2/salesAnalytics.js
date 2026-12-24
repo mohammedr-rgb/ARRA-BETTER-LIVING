@@ -1,4 +1,4 @@
-import { MONTH_NAME_MAP, normalizeAlias, parseMonthNameNumber, salesDate, salesNumber } from './salesPrimitives.js'
+import { MONTH_NAME_MAP, normalizeAlias, normalizeInstamartBrand, parseMonthNameNumber, salesDate, salesNumber } from './salesPrimitives.js'
 import {
   buildCanonicalProductSignature,
   buildCityCompetitorProfile,
@@ -197,7 +197,9 @@ export function normalizeSalesSource(source, rows, mapping = source.mapping, { a
       sku: internalSku(platform, code, name, skuMaster),
       itemCode: code,
       productName: name || code,
-      brand: mapping.brand ? String(raw[mapping.brand] ?? '').trim() : '',
+      brand: mapping.brand
+        ? (platform === 'Swiggy Instamart' ? normalizeInstamartBrand(raw[mapping.brand]) : String(raw[mapping.brand] ?? '').trim())
+        : '',
       variant: mapping.variant ? String(raw[mapping.variant] ?? '').trim() : '',
       category: String(raw[mapping.category] ?? '').trim(),
       city,
@@ -459,7 +461,8 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
 
     const campaignId = String(adField(raw, mapping, 'campaignId') ?? '').trim()
     const campaignName = String(adField(raw, mapping, 'campaignName') ?? '').trim()
-    const brand = String(adField(raw, mapping, 'brand') ?? '').trim()
+    const rawBrand = String(adField(raw, mapping, 'brand') ?? '').trim()
+    const brand = platform === 'Swiggy Instamart' ? normalizeInstamartBrand(rawBrand) : rawBrand
 
     accepted.push({
       platform,
@@ -1614,13 +1617,16 @@ export function calculateQCommerceDashboard({
   let adsImpressionsTotal = 0
   let adsClicksTotal = 0
   let adsConversionsTotal = 0
-  const targetBrandNorm = adsBrand && adsBrand !== 'All' ? String(adsBrand).trim().toLowerCase() : ''
+  const targetBrandNorm = adsBrand && adsBrand !== 'All'
+    ? normalizeInstamartBrand(adsBrand).toLowerCase()
+    : ''
 
   for (const ad of ads || []) {
     const adPlatformRaw = ad.platform || 'Other'
     const adPlatform = adPlatformRaw === 'Amazon' ? 'Amazon Vendor' : adPlatformRaw
     if (platform !== 'All' && adPlatform !== platform) continue
-    const adBrand = String(ad.brand || ad.brand_name || '').trim()
+    const rawAdBrand = String(ad.brand || ad.brand_name || '').trim()
+    const adBrand = adPlatform === 'Swiggy Instamart' ? normalizeInstamartBrand(rawAdBrand) : rawAdBrand
     if (targetBrandNorm) {
       const adBrandNorm = adBrand.toLowerCase()
       if (adPlatform === 'Swiggy Instamart' || adBrandNorm) {

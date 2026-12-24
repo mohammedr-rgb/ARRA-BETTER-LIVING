@@ -98,3 +98,24 @@ export function normalizeAlias(value, aliases = {}) {
   const entry = Object.entries(aliases).find(([alias]) => alias.toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ') === key)
   return entry?.[1] || text
 }
+
+/**
+ * Unifies Instamart brand variants (GEM'S GOLD, gem's gold, GEM EDIBLE OILS PVT LIMITED)
+ * into a single canonical "GEM'S GOLD" brand across Sales and Ads feeds.
+ */
+export function normalizeInstamartBrand(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const clean = text.toLowerCase().replace(/\\x27/g, "'").replace(/[^a-z0-9]+/g, ' ').trim()
+  if (
+    clean === 'gems gold' ||
+    clean === 'gem s gold' ||
+    clean === 'gem gold' ||
+    clean.startsWith('gems gold') ||
+    clean.startsWith('gem s gold') ||
+    clean.startsWith('gem edible oils')
+  ) {
+    return "GEM'S GOLD"
+  }
+  return text
+}

@@ -786,9 +786,10 @@ test('reconcileInstamartRollupRows strips prior-month duplicates on YYYY-MM-01, 
   const decAll = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', dateFrom: '2026-12-01', dateTo: '2026-12-31' })
   assert.equal(decAll.reduce((s, r) => s + r.spend, 0), 3000)
 
-  // Brand filter isolates GEM'S GOLD (1000)
+  // GEM'S GOLD merges GEM'S GOLD + GEM EDIBLE OILS PVT LIMITED into single brand (1000 + 2000 = 3000)
   const decGold = filterAdsRows(res.rows, { accountType: 'All', platform: 'Swiggy Instamart', brand: "GEM'S GOLD", dateFrom: '2026-12-01', dateTo: '2026-12-31' })
-  assert.equal(decGold.reduce((s, r) => s + r.spend, 0), 1000)
+  assert.equal(decGold.reduce((s, r) => s + r.spend, 0), 3000)
+  assert.equal(decGold.every(r => r.brand_name === "GEM'S GOLD"), true)
 })
 
 test('reconcileInstamartRollupRows preserves real YYYY-MM-01 daily rows added alongside prior-month rollups', () => {

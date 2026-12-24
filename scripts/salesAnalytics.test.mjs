@@ -474,7 +474,7 @@ test('Blinkit sales normalization uses Col O (Net) and Col P/Q (GEM Cost / Gem S
   assert.equal(norm.rows[1].purchaseCost, 840)
 })
 
-test('calculateQCommerceDashboard filters Instamart ads by adsBrand and exposes adsByBrand & Portal CVR metrics', () => {
+test('calculateQCommerceDashboard merges GEM\'S GOLD and GEM EDIBLE OILS PVT LIMITED into single Instamart brand and exposes Portal CVR metrics', () => {
   const ads = [
     { platform: 'Swiggy Instamart', salesChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', brand: "GEM'S GOLD", granularity: 'day', date: '2026-12-02', month: '2026-12', spend: 2747.5, attributedSales: 18000, impressions: 5499, clicks: 91, conversions: 55 },
     { platform: 'Swiggy Instamart', salesChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', brand: 'GEM EDIBLE OILS PVT LIMITED', granularity: 'day', date: '2026-12-02', month: '2026-12', spend: 4532.13, attributedSales: 15000, impressions: 7491, clicks: 45, conversions: 40 },
@@ -486,20 +486,21 @@ test('calculateQCommerceDashboard filters Instamart ads by adsBrand and exposes 
 
   const allBrandDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'Swiggy Instamart', adsBrand: 'All' })
   assert.equal(Math.round(allBrandDash.kpis.adsSpendTotal * 100) / 100, 7279.63)
-  assert.equal(allBrandDash.adsByBrand.length, 2)
-  assert.equal(allBrandDash.adsBreakdown.length, 2)
+  assert.equal(allBrandDash.adsByBrand.length, 1)
+  assert.equal(allBrandDash.adsByBrand[0].brand, "GEM'S GOLD")
+  assert.equal(allBrandDash.adsBreakdown.length, 1)
 
   const gemsDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'Swiggy Instamart', adsBrand: "GEM'S GOLD" })
-  assert.equal(gemsDash.kpis.adsSpendTotal, 2747.5)
-  assert.equal(gemsDash.kpis.adsImpressionsTotal, 5499)
-  assert.equal(gemsDash.kpis.adsConversionsTotal, 55)
-  assert.ok(Math.abs(gemsDash.kpis.adsCvr - (55 / 5499) * 100) < 0.001)
+  assert.equal(Math.round(gemsDash.kpis.adsSpendTotal * 100) / 100, 7279.63)
+  assert.equal(gemsDash.kpis.adsImpressionsTotal, 12990)
+  assert.equal(gemsDash.kpis.adsConversionsTotal, 95)
+  assert.ok(Math.abs(gemsDash.kpis.adsCvr - (95 / 12990) * 100) < 0.001)
   assert.equal(gemsDash.adsByBrand.length, 1)
   assert.equal(gemsDash.adsByBrand[0].brand, "GEM'S GOLD")
 
-  // Cross-platform with adsBrand=GEM'S GOLD still keeps Blinkit/Amazon unbranded ads
+  // Cross-platform with adsBrand=GEM'S GOLD keeps merged Instamart + Blinkit/Amazon unbranded ads
   const multiDash = calculateQCommerceDashboard({ sales, ads, from: '2026-12-01', to: '2026-12-16', platform: 'All', adsBrand: "GEM'S GOLD" })
-  assert.equal(multiDash.kpis.adsSpendTotal, 3747.5)
+  assert.equal(Math.round(multiDash.kpis.adsSpendTotal * 100) / 100, 8279.63)
 })
 
 test('normalizeSalesSource parses updated live sheet schemas (Instamart Selling Cost/Profit Loss, Blinkit Commissions/Final NET, Amazon netUnits/NET/INV -SOLD/PRD-SOLD)', () => {

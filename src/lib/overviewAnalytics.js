@@ -9,6 +9,7 @@ import {
   matchGlobalPlatform,
 } from './rulebook.js'
 import { calculateQCommerceDashboard } from './v2/salesAnalytics.js'
+import { normalizeInstamartBrand } from './v2/salesPrimitives.js'
 import { getWeekStartIso, formatWeekShortLabel } from './ads/adsMetrics.js'
 
 const OVERVIEW_PLATFORMS = [
@@ -54,10 +55,11 @@ function safeRate(num, den, mult = 1) {
 
 function filterInstamartBrand(ad, instamartBrand) {
   if (!instamartBrand || instamartBrand === 'All') return true
-  const b = String(ad?.brand_name || ad?.brand || '').trim().toLowerCase()
+  const b = normalizeInstamartBrand(ad?.brand_name || ad?.brand || '').toLowerCase()
+  const target = normalizeInstamartBrand(instamartBrand).toLowerCase()
   const p = String(ad?.platform || '').toLowerCase()
   if (p.includes('instamart') || b) {
-    return b === String(instamartBrand).trim().toLowerCase()
+    return b === target
   }
   return true
 }

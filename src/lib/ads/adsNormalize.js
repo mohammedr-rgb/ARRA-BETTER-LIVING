@@ -1,6 +1,6 @@
 import adsConfig from '../../../config/adsConfig.json' with { type: 'json' }
 import { parseCSVRaw, recordsToObjects } from '../utils.js'
-import { MONTH_NAME_MAP, parseMonthNameNumber } from '../v2/salesPrimitives.js'
+import { MONTH_NAME_MAP, normalizeInstamartBrand, parseMonthNameNumber } from '../v2/salesPrimitives.js'
 
 const KNOWN_HEADERS_BY_SCHEMA = new Set([
   'Month', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE',
@@ -392,7 +392,7 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       campaignName = cleanAdStr(obj['Campaign Name'] ?? obj['CAMPAIGN_NAME'])
       campaignStatus = cleanAdStr(obj['Campaign Status'] ?? obj['CAMPAIGN_STATUS'])
       adGroup = cleanAdStr(obj['Goal'] ?? obj['GOAL']) || null
-      brandName = cleanAdStr(obj['Brand Name'] ?? obj['BRAND_NAME'])
+      brandName = normalizeInstamartBrand(cleanAdStr(obj['Brand Name'] ?? obj['BRAND_NAME']))
       cityCount = cleanAdNumber(obj['City Count'] ?? obj['CITY_COUNT'])
       keywordCount = cleanAdNumber(obj['Keyword Count'] ?? obj['KEYWORD_COUNT'])
       productCount = cleanAdNumber(obj['Product Count'] ?? obj['PRODUCT_COUNT'])

@@ -1,5 +1,6 @@
 import { num, parseMMDDDate, uniqueByPO, isClosedPOStatus } from './utils.js'
 import { resolveSaleSheetEconomics } from './v2/masterPoAnalytics.js'
+import { normalizeInstamartBrand } from './v2/salesPrimitives.js'
 import { parseSheetDate, parseMoneyPaise, parseQuantity } from './jiomartAnalytics.js'
 
 export const METRIC_DEFINITIONS = {
@@ -367,12 +368,14 @@ export function summarizeWindowSlice({
   const adChannelStats = new Map()
   const dailyChannels = new Map()
   let hasMonthlyAds = false
-  const brandTargetNorm = instamartBrand && instamartBrand !== 'All' ? String(instamartBrand).trim().toLowerCase() : ''
+  const brandTargetNorm = instamartBrand && instamartBrand !== 'All'
+    ? normalizeInstamartBrand(instamartBrand).toLowerCase()
+    : ''
   const windowDays = daysBetweenIso(from, to)
   for (const r of adsRows) {
     if (!matchGlobalPlatform(r?.platform, globalPlatform)) continue
     if (brandTargetNorm) {
-      const rb = String(r?.brand_name || r?.brand || '').trim().toLowerCase()
+      const rb = normalizeInstamartBrand(r?.brand_name || r?.brand || '').toLowerCase()
       if ((String(r?.platform || '').toLowerCase().includes('instamart') || rb) && rb !== brandTargetNorm) continue
     }
     const sp = r?.spend ?? 0

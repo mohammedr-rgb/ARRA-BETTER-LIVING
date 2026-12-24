@@ -51,9 +51,9 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
   const roas = ov.headlineKpis.find(k => k.id === 'roas')
   const acos = ov.headlineKpis.find(k => k.id === 'acos')
   assert.equal(net.value, 40000) // 15000 + 12500 + 10000 + 2500
-  // GEM'S GOLD Instamart (2000 spend, 16000 rev) + Blinkit Vendor (1000 spend, 2000 rev) = 3000 spend, 18000 rev -> 6.00x ROAS, 16.67% ACOS
-  assert.equal(Math.round(roas.value * 100) / 100, 6)
-  assert.ok(Math.abs(acos.value - (3000 / 18000) * 100) < 0.01)
+  // Merged GEM'S GOLD Instamart (2000 + 9000 spend, 16000 + 18000 rev) + Blinkit Vendor (1000 spend, 2000 rev) = 12000 spend, 36000 rev -> 3.00x ROAS, 33.33% ACOS
+  assert.equal(Math.round(roas.value * 100) / 100, 3)
+  assert.ok(Math.abs(acos.value - (12000 / 36000) * 100) < 0.01)
 
   // Time horizons & weekly buckets
   assert.ok(ov.timeComparisons.twoDay.netDeltaPct > 0)
@@ -63,7 +63,7 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
   const wfNet = ov.waterfall.find(w => w.id === 'net')
   const wfMargin = ov.waterfall.find(w => w.id === 'contribution')
   assert.equal(wfNet.value, 40000)
-  assert.equal(wfMargin.value, 40000 - 24000 - 1000 - 3000)
+  assert.equal(wfMargin.value, 40000 - 24000 - 1000 - 12000)
 
   // Root cause catches Blinkit ROAS drop (5.00x -> 2.00x) and 100% stockout
   assert.ok(ov.rootCauses.some(r => r.platform === 'Blinkit' && r.category === 'Ads ROAS'))
@@ -72,10 +72,10 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
   // Dual P&L (Invoice vs GEM/Production), Current Month Tonnage, and Platform GMV/Ads/ROAS/P&L
   assert.equal(ov.pnlSummary.invoiceCost, 29600) // 11000 + 9200 + 7300 + 2100
   assert.equal(ov.pnlSummary.invPnlPreAds, 40000 - 29600)
-  assert.equal(ov.pnlSummary.invPnlPostAds, 40000 - 29600 - 3000)
+  assert.equal(ov.pnlSummary.invPnlPostAds, 40000 - 29600 - 12000)
   assert.equal(ov.pnlSummary.gemCost, 24000)
   assert.equal(ov.pnlSummary.gemPnlPreAds, 40000 - 24000)
-  assert.equal(ov.pnlSummary.gemPnlPostAds, 40000 - 24000 - 3000)
+  assert.equal(ov.pnlSummary.gemPnlPostAds, 40000 - 24000 - 12000)
 
   // Current month tonnage (Dec MTD includes Dec 10 + 15 + 16 + 17 = 200 1L units -> 200 * 0.91 = 182 KG)
   assert.equal(ov.currentMonthTonnage.month, '2026-12')
@@ -84,9 +84,9 @@ test('buildOverviewAnalytics computes 8 KPIs (incl. ROAS & ACOS), 2D/WoW/MoM, D/
   const swiggyRow = ov.platformGrowDegrow.find(p => p.id === 'Swiggy Instamart')
   assert.equal(swiggyRow.grossSales, 45000)
   assert.equal(swiggyRow.netSales, 37500)
-  assert.equal(swiggyRow.adSpend, 2000)
-  assert.equal(swiggyRow.roas, 8)
-  assert.equal(swiggyRow.invPnlPostAds, 37500 - 27500 - 2000)
-  assert.equal(swiggyRow.gemPnlPostAds, 37500 - 22500 - 2000)
+  assert.equal(swiggyRow.adSpend, 11000)
+  assert.ok(Math.abs(swiggyRow.roas - 34000 / 11000) < 0.01)
+  assert.equal(swiggyRow.invPnlPostAds, 37500 - 27500 - 11000)
+  assert.equal(swiggyRow.gemPnlPostAds, 37500 - 22500 - 11000)
   assert.ok(ov.waterfallInv.some(w => w.id === 'cogs' && w.value === -29600))
 })

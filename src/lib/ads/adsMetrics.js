@@ -1,5 +1,6 @@
 import adsConfig from '../../../config/adsConfig.json' with { type: 'json' }
 import { resolveYesterdayIso } from '../rulebook.js'
+import { normalizeInstamartBrand } from '../v2/salesPrimitives.js'
 
 export function resolveAdsConfig(customConfig = {}) {
   const merged = {
@@ -254,7 +255,11 @@ export function filterAdsRows(rows = [], filters = {}) {
     if (platform && platform !== 'All' && r.platform !== platform && r.channel_label !== platform) return false
     if (adType && adType !== 'All' && r.ad_type !== adType && r.ad_type_detail !== adType) return false
     if (campaign && campaign !== 'All' && r.campaign_name !== campaign && r.campaign_id !== campaign) return false
-    if (brand && brand !== 'All' && (r.brand_name || '') !== brand) return false
+    if (brand && brand !== 'All') {
+      const targetBrand = normalizeInstamartBrand(brand).toLowerCase()
+      const rowBrand = normalizeInstamartBrand(r.brand_name || '').toLowerCase()
+      if (rowBrand !== targetBrand) return false
+    }
     if (dateFrom || dateTo) {
       if (r.date) {
         if (dateFrom && r.date < dateFrom) return false
