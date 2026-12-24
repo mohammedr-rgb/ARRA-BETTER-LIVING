@@ -109,10 +109,10 @@ test('computes 3-month trend 15d forecast with zero buffer, platform+box plan, a
   assert.equal(swiggyPouch.sales91dUnits, 750)
   assert.ok(Math.abs(swiggyPouch.rr91d - 750 / 91) < 1e-9)
   assert.ok(Math.abs(swiggyPouch.doh91d - 40 / (750 / 91)) < 1e-9)
-  assert.ok(swiggyPouch.forecast15dDemand > 130)
+  assert.equal(swiggyPouch.forecast15dDemand, Math.round((750 / 91) * 15))
   assert.equal(swiggyPouch.incomingPoQty, 50)
   assert.equal(swiggyPouch.nextAppointmentDate, '2026-12-19')
-  assert.ok(swiggyPouch.recommendedPlanQty > 0)
+  assert.equal(swiggyPouch.recommendedPlanQty, Math.round((750 / 91) * 15) - 90)
 
   const swiggyPlatSummary = plan.platformSummaryRows.find(r => r.platform === 'Swiggy Instamart')
   assert.ok(swiggyPlatSummary)
@@ -200,4 +200,87 @@ test('classifies Normal Box vs White Box uniformly across cities and Amazon Vend
     assert.equal(boxTypeForLocation({ platform, city: 'GURGAON -HARYANA' }), 'White Box')
     assert.equal(boxTypeForLocation({ platform, city: 'Kolkata' }), 'White Box')
   }
+})
+
+test('filters 91d RR, stock hold, DOH, open POs, and production plan by normalized city while keeping window anchor and specs', () => {
+  const salesRows = [
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'bengaluru', date: '2026-10-10', units: 91 },
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'Bangalore_2', date: '2026-12-20', units: 91 },
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'Chennai', date: '2026-12-23', units: 182 },
+    { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Chennai', date: '2026-12-22', units: 91 },
+  ]
+  const inventoryRows = [
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'Bangalore', stockQty: 30 },
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'Bangalore_2', stockQty: 10 },
+    { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", city: 'Chennai', stockQty: 20 },
+    { platform: 'Blinkit', productName: "Gem's Gold Cold Pressed Groundnut Oil 1 ltr", city: 'Chennai', stockQty: 15 },
+  ]
+  const masterPoRows = [
+    {
+      Platform: 'Swiggy',
+      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
+      City: 'BENGALURU ',
+      'PO Number': 'PO-BLR-1',
+      'PO Qty': '24',
+      'Delivered QTY': '0',
+      Tonnage: "21.84 KG'S",
+      'Box Count': '2',
+      Status: 'In-Transit',
+      'Appointment Date(MM-DD-YYYY)': '12-26-2026',
+    },
+    {
+      Platform: 'Swiggy',
+      Product: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr",
+      City: 'CHENNAI',
+      'PO Number': 'PO-MAA-1',
+      'PO Qty': '50',
+      'Delivered QTY': '0',
+      Tonnage: "45.5 KG'S",
+      'Box Count': '',
+      Status: 'Pending for Dispatch',
+      'Appointment Date(MM-DD-YYYY)': '12-25-2026',
+    },
+  ]
+
+  const blrPlan = buildDemandAndInventoryPlan({
+    aliases: ALIASES,
+    salesRows,
+    inventoryRows,
+    masterPoRows,
+    cityFilter: 'Bangalore',
+  })
+
+  assert.equal(blrPlan.cityFilter, 'Bangalore')
+  assert.deepEqual(blrPlan.availableCities, ['Bangalore', 'Chennai'])
+  assert.deepEqual(blrPlan.citiesByPlatform['Swiggy Instamart'], ['Bangalore', 'Chennai'])
+  assert.deepEqual(blrPlan.citiesByPlatform['Blinkit'], ['Chennai'])
+  // Window remains anchored to global max sales date (2026-12-23)
+  assert.equal(blrPlan.windows.last91d.end, '2026-12-23')
+  assert.equal(blrPlan.windows.last91d.start, '2026-09-24')
+
+  const swiggyBlr = blrPlan.platformSummaryRows.find(r => r.platform === 'Swiggy Instamart')
+  assert.ok(swiggyBlr)
+  assert.equal(swiggyBlr.sales91dUnits, 182)
+  assert.equal(swiggyBlr.rr91d, 2)
+  assert.equal(swiggyBlr.stockHoldQty, 40)
+  assert.equal(swiggyBlr.doh91d, 20)
+  assert.equal(swiggyBlr.openPoQty, 24)
+  assert.equal(blrPlan.platformSummaryRows.find(r => r.platform === 'Blinkit'), undefined)
+
+  const chennaiPlan = buildDemandAndInventoryPlan({
+    aliases: ALIASES,
+    salesRows,
+    inventoryRows,
+    masterPoRows,
+    cityFilter: 'Chennai',
+  })
+  assert.equal(chennaiPlan.totals.sales91dUnits, 273)
+  assert.equal(chennaiPlan.totals.stockHoldQty, 35)
+  assert.equal(chennaiPlan.totals.openPoQty, 50)
+  assert.equal(chennaiPlan.platformSummaryRows.length, 2)
+  const swiggyChennaiSku = chennaiPlan.platformSkuInventory.find(r => r.platform === 'Swiggy Instamart')
+  assert.equal(swiggyChennaiSku.poCount, 1)
+  assert.equal(swiggyChennaiSku.poRecords[0].poNumber, 'PO-MAA-1')
+  // Preserves unitsPerBox learned from masterPoRows
+  assert.equal(swiggyChennaiSku.unitsPerBox, 12)
 })

@@ -72,6 +72,7 @@ test('handles month-first-auto dates and normalizes city/facility names', () => 
   assert.equal(salesDate('11/30/2026', 'month-first-auto'), '2026-11-30')
   assert.equal(salesDate('12/11/2026', 'month-first-auto'), '2026-12-11')
   assert.equal(normalizeCityName('bengaluru'), 'Bangalore')
+  assert.equal(normalizeCityName('Bangalore_2'), 'Bangalore')
   assert.equal(normalizeCityName('', 'Bengaluru B5 - Feeder Warehouse'), 'Bangalore')
 })
 

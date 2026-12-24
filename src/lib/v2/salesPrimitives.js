@@ -119,3 +119,60 @@ export function normalizeInstamartBrand(value) {
   }
   return text
 }
+
+const CITY_ALIASES = {
+  bengaluru: 'Bangalore',
+  bangalore: 'Bangalore',
+  gurugram: 'Gurgaon',
+  gurgaon: 'Gurgaon',
+  visakhapatnam: 'Vizag',
+  vishakhapatnam: 'Vizag',
+  vizag: 'Vizag',
+  puducherry: 'Pondicherry',
+  pondicherry: 'Pondicherry',
+  mysuru: 'Mysore',
+  mysore: 'Mysore',
+  cochin: 'Kochi',
+  kochi: 'Kochi',
+  thiruvananthapuram: 'Trivandrum',
+  trivandrum: 'Trivandrum',
+  tiruchirappalli: 'Trichy',
+  trichy: 'Trichy',
+  tiruppur: 'Tirupur',
+  tirupur: 'Tirupur',
+  'central goa': 'Central Goa',
+  newdelhi: 'New Delhi',
+  'new delhi': 'New Delhi',
+  delhi: 'Delhi',
+  mumbai: 'Mumbai',
+  hyderabad: 'Hyderabad',
+  chennai: 'Chennai',
+  coimbatore: 'Coimbatore',
+  pune: 'Pune',
+}
+
+export function titleCaseWords(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+export function normalizeCityName(city, clusterFallback = '') {
+  let raw = String(city || '').trim()
+  if (!raw && clusterFallback) {
+    const cleaned = String(clusterFallback).trim()
+    // Extract leading city word from warehouse/feeder names like "Bengaluru B5 - Feeder Warehouse"
+    const match = cleaned.match(/^([A-Za-z]+)(?:\s+[A-Z]\d+|\s+-|\s+Feeder|\s+IM\d+)/i)
+    if (match) raw = match[1]
+  }
+  if (!raw) return ''
+  // Merge numbered hub suffixes such as Swiggy Instamart's "Bangalore_2".
+  raw = raw.replace(/_\d+$/, '').trim()
+  if (!raw) return ''
+  const key = raw.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (CITY_ALIASES[key]) return CITY_ALIASES[key]
+  return titleCaseWords(key)
+}

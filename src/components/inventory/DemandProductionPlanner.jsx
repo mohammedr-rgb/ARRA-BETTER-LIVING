@@ -60,6 +60,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
   const [targetCoverDays, setTargetCoverDays] = useState(15)
   const [planFilter, setPlanFilter] = useState('All')
   const [planSearch, setPlanSearch] = useState('')
+  const [cityFilter, setCityFilter] = useState('All')
   const [invPlatformFilter, setInvPlatformFilter] = useState(globalPlatform || 'All')
   const [expandedPlatform, setExpandedPlatform] = useState(null)
   const [drillSearch, setDrillSearch] = useState('')
@@ -83,15 +84,34 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
     aliases: config.platformAliases,
     targetCoverDays,
     safetyDays: 0,
-  }), [sourceData.sales, sourceData.inventory, effectivePoRows, config.platformAliases, targetCoverDays])
+    cityFilter,
+  }), [sourceData.sales, sourceData.inventory, effectivePoRows, config.platformAliases, targetCoverDays, cityFilter])
+
+  const cityOptions = useMemo(() => {
+    if (globalPlatform && globalPlatform !== 'All') {
+      return plan.citiesByPlatform?.[globalPlatform] || plan.availableCities || []
+    }
+    return plan.availableCities || []
+  }, [plan.availableCities, plan.citiesByPlatform, globalPlatform])
+
+  useEffect(() => {
+    if (cityFilter !== 'All' && cityOptions.length > 0 && !cityOptions.includes(cityFilter)) {
+      setCityFilter('All')
+    }
+  }, [cityFilter, cityOptions])
+
+  const citySlug = useMemo(
+    () => (cityFilter !== 'All' ? `_${cityFilter.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}` : ''),
+    [cityFilter],
+  )
 
   const downloadDetailedCsv = useCallback(() => {
-    downloadCSV(buildDetailedPlanCsvLines(plan), 'production_plan_detailed.csv')
-  }, [plan])
+    downloadCSV(buildDetailedPlanCsvLines(plan), `production_plan_detailed${citySlug}.csv`)
+  }, [plan, citySlug])
 
   const downloadDetailedXlsx = useCallback(() => {
-    downloadMultiSheetXLSX(buildDetailedPlanWorkbookSheets(plan), 'production_plan_detailed.xlsx')
-  }, [plan])
+    downloadMultiSheetXLSX(buildDetailedPlanWorkbookSheets(plan), `production_plan_detailed${citySlug}.xlsx`)
+  }, [plan, citySlug])
 
   const filteredPlanRows = useMemo(() => {
     const q = planSearch.trim().toLowerCase()
@@ -433,29 +453,66 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       <section className="recent-orders" style={{ padding: 20, marginBottom: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
-            <div className="orders-title">Platform-Wise Run Rate (RR) &amp; Days on Hand (DOH) — 91-Day Sales</div>
+            <div className="orders-title">
+              Platform-Wise Run Rate (RR) &amp; Days on Hand (DOH) — 91-Day Sales
+              {cityFilter !== 'All' && (
+                <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, color: '#1d4ed8' }}>
+                  · {cityFilter}
+                </span>
+              )}
+            </div>
             <div className="chart-period">
-              91-Day Window: {plan.windows.last91d?.label || `${plan.windows.w1.label} → ${plan.windows.w3.label}`} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR · Click any platform row to expand SKU details below
+              91-Day (Last 3 Months) Window: {plan.windows.last91d?.label || `${plan.windows.w1.label} → ${plan.windows.w3.label}`} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR · Click any platform row to expand SKU details below
+              {cityFilter !== 'All' && ' · City-level stock is tracked for Swiggy Instamart & Blinkit (Amazon Vendor stock feed is national)'}
             </div>
           </div>
-          {expandedPlatform && (
-            <button
-              type="button"
-              onClick={() => { setExpandedPlatform(null); if (globalPlatform === 'All') setInvPlatformFilter('All') }}
-              style={{
-                padding: '5px 10px',
-                borderRadius: 999,
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: 'pointer',
-                background: 'rgba(37, 99, 235, 0.10)',
-                color: '#1d4ed8',
-                border: '1px solid rgba(37, 99, 235, 0.30)',
-              }}
-            >
-              Showing {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform} SKUs · ✕ Close
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 11, color: '#475569', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+              City
+              <select aria-label="City filter" value={cityFilter} onChange={e => setCityFilter(e.target.value)} style={controlStyle}>
+                <option value="All">All Cities ({cityOptions.length})</option>
+                {cityOptions.map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            {cityFilter !== 'All' && (
+              <button
+                type="button"
+                onClick={() => setCityFilter('All')}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: 'rgba(217, 119, 6, 0.12)',
+                  color: '#b45309',
+                  border: '1px solid rgba(217, 119, 6, 0.30)',
+                }}
+              >
+                City: {cityFilter} · ✕ Clear
+              </button>
+            )}
+            {expandedPlatform && (
+              <button
+                type="button"
+                onClick={() => { setExpandedPlatform(null); if (globalPlatform === 'All') setInvPlatformFilter('All') }}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: 'rgba(37, 99, 235, 0.10)',
+                  color: '#1d4ed8',
+                  border: '1px solid rgba(37, 99, 235, 0.30)',
+                }}
+              >
+                Showing {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform} SKUs · ✕ Close
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ overflowX: 'auto' }}>
@@ -582,10 +639,11 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div>
                 <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)' }}>
-                  {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform} — SKU-Level 91d Run Rate, DOH &amp; Open PO Details ({expandedPlatformSkuRows.length} SKUs)
+                  {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform}
+                  {cityFilter !== 'All' ? ` (${cityFilter})` : ''} — SKU-Level 91d Run Rate, DOH &amp; Open PO Details ({expandedPlatformSkuRows.length} SKUs)
                 </div>
                 <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                  91d Sales ({plan.windows.last91d?.label}) · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR
+                  91d Sales ({plan.windows.last91d?.label}){cityFilter !== 'All' ? ` · City: ${cityFilter}` : ''} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -610,7 +668,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
               columns={platformInvColumns}
               rows={expandedPlatformSkuRows}
               pageSize={20}
-              filename={`${(expandedPlatform === 'ALL' ? 'all_platforms' : expandedPlatform.toLowerCase().replace(/\s+/g, '_'))}_sku_rr_doh.csv`}
+              filename={`${(expandedPlatform === 'ALL' ? 'all_platforms' : expandedPlatform.toLowerCase().replace(/\s+/g, '_'))}${citySlug}_sku_rr_doh.csv`}
               emptyMessage="No SKUs match your search in this platform."
             />
           </div>
@@ -621,9 +679,16 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       <section className="recent-orders" style={{ padding: 20, marginBottom: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
-            <div className="orders-title">Demand Planning &amp; Production Plan (Summary)</div>
+            <div className="orders-title">
+              Demand Planning &amp; Production Plan (Summary)
+              {cityFilter !== 'All' && (
+                <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, color: '#1d4ed8' }}>
+                  · {cityFilter}
+                </span>
+              )}
+            </div>
             <div className="chart-period">
-              91d Sales ({plan.windows.last91d?.label}) · 3-Month Trend ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Next {targetCoverDays}d Forecast (No Buffer)
+              Last 3 Months / 91d Sales ({plan.windows.last91d?.label}) · Daily RR = 91d Sales ÷ 91 · Next {targetCoverDays}d Forecast = {targetCoverDays} × 91d RR (No Buffer){cityFilter !== 'All' ? ` · Filtered to ${cityFilter}` : ''}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -653,7 +718,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
             </button>
             <CSVButton
               makeRows={() => buildDetailedPlanCsvLines(plan)}
-              filename="production_plan_detailed.csv"
+              filename={`production_plan_detailed${citySlug}.csv`}
             >
               ⬇ Download Plan
             </CSVButton>
@@ -769,7 +834,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
           columns={planColumns}
           rows={filteredPlanRows}
           pageSize={15}
-          filename="demand_production_plan.csv"
+          filename={`demand_production_plan${citySlug}.csv`}
           onExportCSV={downloadDetailedCsv}
           onExportXLSX={downloadDetailedXlsx}
           emptyMessage={loading ? 'Computing demand forecast & production plan…' : 'No SKUs match the selected filters.'}
@@ -780,9 +845,16 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       <section className="recent-orders" style={{ padding: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
-            <div className="orders-title">Platform-Wise &amp; SKU-Wise Inventory Hold, 91d Run Rate &amp; Open PO Refills</div>
+            <div className="orders-title">
+              Platform-Wise &amp; SKU-Wise Inventory Hold, 91d Run Rate &amp; Open PO Refills
+              {cityFilter !== 'All' && (
+                <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 700, color: '#1d4ed8' }}>
+                  · {cityFilter}
+                </span>
+              )}
+            </div>
             <div className="chart-period">
-              Live warehouse stock hold, 91-day sales daily run rate (91d Sales ÷ 91), days on stock hold (DOH = Hold ÷ 91d RR), open PO quantities, appointment dates, and refill actions
+              Live warehouse stock hold, last 3 months (91-day) daily run rate (91d Sales ÷ 91), days on stock hold (DOH = Hold ÷ 91d RR), open PO quantities, appointment dates, and refill actions
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -791,6 +863,12 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
               <option value="Swiggy Instamart">Swiggy Instamart</option>
               <option value="Blinkit">Blinkit</option>
               <option value="Amazon Vendor">Amazon Vendor</option>
+            </select>
+            <select aria-label="Inventory city filter" value={cityFilter} onChange={e => setCityFilter(e.target.value)} style={controlStyle}>
+              <option value="All">All Cities ({cityOptions.length})</option>
+              {cityOptions.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
             </select>
             <input
               type="search"
@@ -835,7 +913,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
           columns={platformInvColumns}
           rows={filteredInvRows}
           pageSize={15}
-          filename="platform_sku_inventory_open_po_refills.csv"
+          filename={`platform_sku_inventory_open_po_refills${citySlug}.csv`}
           emptyMessage={loading ? 'Loading platform inventory & open POs…' : 'No platform SKU inventory rows match the active filters.'}
         />
       </section>

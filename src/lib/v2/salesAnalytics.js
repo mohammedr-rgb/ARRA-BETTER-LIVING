@@ -1,4 +1,4 @@
-import { MONTH_NAME_MAP, normalizeAlias, normalizeInstamartBrand, parseMonthNameNumber, salesDate, salesNumber } from './salesPrimitives.js'
+import { MONTH_NAME_MAP, normalizeAlias, normalizeCityName, normalizeInstamartBrand, parseMonthNameNumber, salesDate, salesNumber, titleCaseWords } from './salesPrimitives.js'
 import {
   buildCanonicalProductSignature,
   buildCityCompetitorProfile,
@@ -9,64 +9,10 @@ import {
 import { normalizeMasterPoForPlanning } from './demandPlanning.js'
 import { sanitizeInstamartSpend, reconcileInstamartRollupRows } from '../ads/adsNormalize.js'
 
-export { normalizeAlias, salesDate, salesNumber }
+export { normalizeAlias, normalizeCityName, salesDate, salesNumber }
 
 export function normalizeSkuName(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
-}
-
-const CITY_ALIASES = {
-  bengaluru: 'Bangalore',
-  bangalore: 'Bangalore',
-  gurugram: 'Gurgaon',
-  gurgaon: 'Gurgaon',
-  visakhapatnam: 'Vizag',
-  vishakhapatnam: 'Vizag',
-  vizag: 'Vizag',
-  puducherry: 'Pondicherry',
-  pondicherry: 'Pondicherry',
-  mysuru: 'Mysore',
-  mysore: 'Mysore',
-  cochin: 'Kochi',
-  kochi: 'Kochi',
-  thiruvananthapuram: 'Trivandrum',
-  trivandrum: 'Trivandrum',
-  tiruchirappalli: 'Trichy',
-  trichy: 'Trichy',
-  tiruppur: 'Tirupur',
-  tirupur: 'Tirupur',
-  'central goa': 'Central Goa',
-  newdelhi: 'New Delhi',
-  'new delhi': 'New Delhi',
-  delhi: 'Delhi',
-  mumbai: 'Mumbai',
-  hyderabad: 'Hyderabad',
-  chennai: 'Chennai',
-  coimbatore: 'Coimbatore',
-  pune: 'Pune',
-}
-
-function titleCaseWords(text) {
-  return String(text || '')
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ')
-}
-
-export function normalizeCityName(city, clusterFallback = '') {
-  let raw = String(city || '').trim()
-  if (!raw && clusterFallback) {
-    const cleaned = String(clusterFallback).trim()
-    // Extract leading city word from warehouse/feeder names like "Bengaluru B5 - Feeder Warehouse"
-    const match = cleaned.match(/^([A-Za-z]+)(?:\s+[A-Z]\d+|\s+-|\s+Feeder|\s+IM\d+)/i)
-    if (match) raw = match[1]
-  }
-  if (!raw) return ''
-  const key = raw.toLowerCase().replace(/\s+/g, ' ').trim()
-  if (CITY_ALIASES[key]) return CITY_ALIASES[key]
-  return titleCaseWords(key)
 }
 
 function formatClusterLabel(cluster, city, platform) {

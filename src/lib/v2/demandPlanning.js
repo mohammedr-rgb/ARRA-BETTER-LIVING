@@ -1,5 +1,5 @@
 import { buildCanonicalProductSignature } from './masterPoAnalytics.js'
-import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
+import { normalizeAlias, normalizeCityName, salesDate, salesNumber } from './salesPrimitives.js'
 
 const CLOSED_PO_STATUSES = new Set([
   'delivered',
@@ -134,10 +134,6 @@ function shiftIso(iso, deltaDays) {
   return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10)
 }
 
-function clamp(val, min, max) {
-  return Math.max(min, Math.min(max, val))
-}
-
 function formatWindowLabel(fromIso, toIso) {
   if (!fromIso || !toIso) return ''
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -156,12 +152,21 @@ function round1(val) {
   return Math.round((Number(val) || 0) * 10) / 10
 }
 
-export function normalizeMasterPoForPlanning(poRows = [], aliases = {}) {
+function normalizeCityFilterValue(cityFilter) {
+  const raw = String(cityFilter ?? '').trim()
+  if (!raw || raw.toLowerCase() === 'all') return 'All'
+  return normalizeCityName(raw) || raw
+}
+
+export function normalizeMasterPoForPlanning(poRows = [], aliases = {}, { cityFilter = 'All' } = {}) {
+  const activeCity = normalizeCityFilterValue(cityFilter)
   const specsBySig = new Map()
   const openPosByPlatSig = new Map()
   const openPosByPlatBoxSig = new Map()
   const openPosByDetailKey = new Map()
   const allOpenPoRecords = []
+  const availableCities = new Set()
+  const citiesByPlatform = new Map()
 
   for (const raw of poRows || []) {
     const productName = String(raw['Product'] ?? '').trim()
@@ -208,10 +213,18 @@ export function normalizeMasterPoForPlanning(poRows = [], aliases = {}) {
 
     const appointmentDate = salesDate(raw['Appointment Date(MM-DD-YYYY)'], 'month-first-auto')
     const releasedDate = salesDate(raw['PO Released Date(MM-DD-YYYY)'], 'month-first-auto')
-    const city = String(raw['City'] ?? raw['City '] ?? raw['CITY'] ?? '').trim()
+    const rawCity = String(raw['City'] ?? raw['City '] ?? raw['CITY'] ?? '').trim()
     const state = String(raw['State'] ?? '').trim()
     const facilityName = String(raw['FacilityName'] ?? '').trim()
-    const boxType = boxTypeForLocation({ platform, city, state, facilityName })
+    const city = normalizeCityName(rawCity, facilityName)
+    if (city && city !== 'Unspecified') {
+      availableCities.add(city)
+      if (!citiesByPlatform.has(platform)) citiesByPlatform.set(platform, new Set())
+      citiesByPlatform.get(platform).add(city)
+    }
+    if (activeCity !== 'All' && city !== activeCity) continue
+
+    const boxType = boxTypeForLocation({ platform, city: rawCity || city, state, facilityName })
     const isNoStockBacklog = statusLower.includes('no stock')
 
     const key = `${platform}|${sig}`
@@ -310,6 +323,8 @@ export function normalizeMasterPoForPlanning(poRows = [], aliases = {}) {
     openPosByPlatBoxSig,
     openPosByDetailKey,
     allOpenPoRecords,
+    availableCities,
+    citiesByPlatform,
   }
 }
 
@@ -335,10 +350,12 @@ export function buildDemandAndInventoryPlan({
   aliases = {},
   targetCoverDays = 15,
   safetyDays = 0,
+  cityFilter = 'All',
 } = {}) {
-  const poData = normalizeMasterPoForPlanning(masterPoRows, aliases)
+  const activeCity = normalizeCityFilterValue(cityFilter)
+  const poData = normalizeMasterPoForPlanning(masterPoRows, aliases, { cityFilter: activeCity })
 
-  // Determine 3 rolling 30-day windows AND exact 91-day window (13 weeks inclusive) ending on max sales date
+  // Determine 3 rolling 30-day windows AND exact 91-day window (13 weeks inclusive) ending on max sales date across all cities
   const maxSalesDate = salesRows.reduce((max, r) => (!max || r.date > max ? r.date : max), '')
   const w3End = maxSalesDate || new Date().toISOString().slice(0, 10)
   const w3Start = shiftIso(w3End, -29)
@@ -356,6 +373,19 @@ export function buildDemandAndInventoryPlan({
     last91d: { start: sales91dStart, end: w3End, days: 91, label: formatWindowLabel(sales91dStart, w3End) },
   }
 
+  const allCitiesSet = new Set(poData.availableCities || [])
+  const citiesByPlatSet = new Map()
+  for (const [plat, set] of (poData.citiesByPlatform || new Map()).entries()) {
+    citiesByPlatSet.set(plat, new Set(set))
+  }
+  const trackCity = (platform, city) => {
+    if (!city || city === 'Unspecified') return
+    allCitiesSet.add(city)
+    if (!platform) return
+    if (!citiesByPlatSet.has(platform)) citiesByPlatSet.set(platform, new Set())
+    citiesByPlatSet.get(platform).add(city)
+  }
+
   // Aggregate sales by (platform, signature) and detailed (platform, city, boxType, signature)
   const salesByPlatSig = new Map()
   const salesDetailMap = new Map()
@@ -368,11 +398,15 @@ export function buildDemandAndInventoryPlan({
     const sig = sigInfo.signature
     if (row.itemCode) sigByPlatCode.set(`${row.platform}|${row.itemCode}`, sig)
 
-    const units = row.units ?? 0
     const rawCity = String(row.city || '').trim()
-    const cityLabel = rawCity || 'Unspecified'
+    const normalizedCity = normalizeCityName(rawCity, row.cluster)
+    trackCity(row.platform, normalizedCity)
+    if (activeCity !== 'All' && normalizedCity !== activeCity) continue
+
+    const units = row.units ?? 0
+    const cityLabel = normalizedCity || rawCity || 'Unspecified'
     const stateLabel = String(row.state || '').trim()
-    const boxType = boxTypeForLocation({ platform: row.platform, city: rawCity, state: stateLabel, facilityName: row.cluster })
+    const boxType = boxTypeForLocation({ platform: row.platform, city: rawCity || cityLabel, state: stateLabel, facilityName: row.cluster })
 
     const key = `${row.platform}|${sig}`
     const agg = salesByPlatSig.get(key) || {
@@ -399,23 +433,28 @@ export function buildDemandAndInventoryPlan({
       agg.w1Units += units
     }
     salesByPlatSig.set(key, agg)
-    if (row.date < w1Start) continue
 
-    // Platform + SKU box-type split weighted by 3-month demand
+    // Platform + SKU box-type split using last 3 months (91d) sales volume
     const pBoxAgg = boxDemandByPlatSig.get(key) || emptyBoxDem()
-    const weight = row.date >= w3Start ? 0.5 : row.date >= w2Start ? 0.3 : 0.2
-    if (boxType === 'Normal Box') {
-      pBoxAgg.normalWeighted += units * weight
-      if (row.date >= w3Start) pBoxAgg.normalW3 += units
-      else if (row.date >= w2Start) pBoxAgg.normalW2 += units
-      else pBoxAgg.normalW1 += units
-      if (cityLabel !== 'Unspecified') pBoxAgg.normalCities.add(cityLabel)
-    } else {
-      pBoxAgg.whiteWeighted += units * weight
-      if (row.date >= w3Start) pBoxAgg.whiteW3 += units
-      else if (row.date >= w2Start) pBoxAgg.whiteW2 += units
-      else pBoxAgg.whiteW1 += units
-      if (cityLabel !== 'Unspecified') pBoxAgg.whiteCities.add(cityLabel)
+    if (row.date >= sales91dStart) {
+      if (boxType === 'Normal Box') {
+        pBoxAgg.normalWeighted += units
+        if (cityLabel !== 'Unspecified') pBoxAgg.normalCities.add(cityLabel)
+      } else {
+        pBoxAgg.whiteWeighted += units
+        if (cityLabel !== 'Unspecified') pBoxAgg.whiteCities.add(cityLabel)
+      }
+    }
+    if (row.date >= w1Start) {
+      if (boxType === 'Normal Box') {
+        if (row.date >= w3Start) pBoxAgg.normalW3 += units
+        else if (row.date >= w2Start) pBoxAgg.normalW2 += units
+        else pBoxAgg.normalW1 += units
+      } else {
+        if (row.date >= w3Start) pBoxAgg.whiteW3 += units
+        else if (row.date >= w2Start) pBoxAgg.whiteW2 += units
+        else pBoxAgg.whiteW1 += units
+      }
     }
     boxDemandByPlatSig.set(key, pBoxAgg)
 
@@ -429,11 +468,17 @@ export function buildDemandAndInventoryPlan({
       signature: sig,
       productName: row.variant ? `${row.productName} (${row.variant})` : row.productName,
       volumeMl: sigInfo.volumeMl,
+      sales91dUnits: 0,
       w1Units: 0,
       w2Units: 0,
       w3Units: 0,
     }
     if (stateLabel && !dAgg.state) dAgg.state = stateLabel
+    if (row.date >= sales91dStart) dAgg.sales91dUnits += units
+    if (row.date < w1Start) {
+      salesDetailMap.set(dKey, dAgg)
+      continue
+    }
     if (row.date >= w3Start) dAgg.w3Units += units
     else if (row.date >= w2Start) dAgg.w2Units += units
     else if (row.date >= w1Start) dAgg.w1Units += units
@@ -458,6 +503,10 @@ export function buildDemandAndInventoryPlan({
   // Aggregate latest inventory snapshot by (platform, signature)
   const invByPlatSig = new Map()
   for (const row of inventoryRows) {
+    const normalizedCity = normalizeCityName(row.city, row.cluster)
+    trackCity(row.platform, normalizedCity)
+    if (activeCity !== 'All' && normalizedCity !== activeCity) continue
+
     const sigInfo = buildCanonicalProductSignature(row.productName)
     const sig = (row.itemCode && sigByPlatCode.get(`${row.platform}|${row.itemCode}`)) || sigInfo.signature
     const key = `${row.platform}|${sig}`
@@ -519,17 +568,15 @@ export function buildDemandAndInventoryPlan({
     const avgMonthlySalesQty = sales91dUnits / 3
     const avgMonthlySalesTonnageKg = avgMonthlySalesQty * kgPerUnit
 
-    // Trend-weighted monthly velocity: 50% latest 30d + 30% prior 30d + 20% 60-90d ago
-    const baseMonthlyVelocity = (0.5 * w3Units) + (0.3 * w2Units) + (0.2 * w1Units)
+    // Last 3 months (91-day) sales run rate used uniformly across RR, DOH, Forecast, and Production Plan
     const priorAvg = (w1Units + w2Units) / 2
     const trendPct = priorAvg > 0 ? ((w3Units - priorAvg) / priorAvg) * 100 : (w3Units > 0 && total90dUnits === w3Units ? 0 : null)
-    const trendMultiplier = trendPct != null ? clamp(1 + (trendPct / 100) * 0.25, 0.80, 1.30) : 1
 
-    const forecast30dDemand = Math.round(baseMonthlyVelocity * trendMultiplier)
     const rr91d = sales91dUnits / 91
-    const forecastDailyRunRate = forecast30dDemand / 30
     const dailyRunRate = rr91d
-    const forecast15dDemand = Math.round(forecastDailyRunRate * 15)
+    const forecastDailyRunRate = rr91d
+    const forecast30dDemand = Math.round(rr91d * 30)
+    const forecast15dDemand = Math.round(rr91d * 15)
     const forecast15dTonnageKg = forecast15dDemand * kgPerUnit
     const forecastTonnageKg = forecast30dDemand * kgPerUnit
     const last30dRunRate = w3Units / 30
@@ -856,10 +903,11 @@ export function buildDemandAndInventoryPlan({
     const unitsPerBox = skuSummary?.unitsPerBox ?? spec?.unitsPerBox ?? packFallback.unitsPerBox
     const canonicalName = skuSummary?.canonicalName || spec?.canonicalName || s?.productName || po?.productName || sig
 
+    const sales91dUnits = s?.sales91dUnits ?? 0
     const w1Units = s?.w1Units ?? 0
     const w2Units = s?.w2Units ?? 0
     const w3Units = s?.w3Units ?? 0
-    const weighted = (0.5 * w3Units) + (0.3 * w2Units) + (0.2 * w1Units) + ((po?.noStockBacklogQty ?? 0) * 0.5)
+    const weighted = (sales91dUnits || (w1Units + w2Units + w3Units)) + ((po?.noStockBacklogQty ?? 0) * 0.5)
     const psKey = `${platform}|${sig}`
     detailWeightedTotalByPlatSig.set(psKey, (detailWeightedTotalByPlatSig.get(psKey) || 0) + weighted)
 
@@ -1046,9 +1094,18 @@ export function buildDemandAndInventoryPlan({
     },
   ]
 
+  const availableCities = [...allCitiesSet].sort((a, b) => a.localeCompare(b))
+  const citiesByPlatform = {}
+  for (const [plat, set] of citiesByPlatSet.entries()) {
+    citiesByPlatform[plat] = [...set].sort((a, b) => a.localeCompare(b))
+  }
+
   return {
     windows,
     targetCoverDays,
+    cityFilter: activeCity,
+    availableCities,
+    citiesByPlatform,
     productionPlanRows,
     platformBoxPlanRows,
     platformBoxSummary,
