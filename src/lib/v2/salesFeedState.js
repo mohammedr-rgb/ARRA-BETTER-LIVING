@@ -26,7 +26,11 @@ export function readSalesFeedConfig() {
         if (override.tab && override.tab !== source.tab) {
           return structuredClone(source)
         }
-        if (source.id === 'ads-instamart' && source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') {
+        if (
+          source.id === 'ads-instamart' &&
+          ((source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') ||
+            override.mapping?.spend === 'TOTAL_BUDGET_BURNT')
+        ) {
           return structuredClone(source)
         }
         if (

@@ -891,3 +891,52 @@ test('parses updated Ads - Amazon Vendor schema (month-only labels, repeated hea
   assert.equal(instaRes.rows.length, 1)
   assert.equal(instaRes.rows[0].date, '2026-12-22')
 })
+
+test('normalizes Title Case Ads - Instamart columns across both normalizeAdsTabRows and normalizeAdsSource', () => {
+  const instaCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+  }
+  const grid = [
+    ['Date', 'Campaign ID', 'Campaign Name', 'Goal', 'Campaign Start Date', 'Campaign End Date', 'Campaign Status', 'Bidding Type', 'Budget Type', 'Brand Name', 'eCPM', 'eCPC', 'Total Impressions', 'Total Budget', 'Total Budget Burnt', 'Total Clicks', 'Total CTR', 'Total A2C', 'A2C Rate', 'Total GMV', 'Total Conversions', 'Total Direct GMV (7 Days)', 'Total Direct GMV (14 Days)'],
+    ['22/12/2026', 'c1', 'Ads 1', 'VISIBILITY', '01/12/2026', '31/12/2026', 'BOOKED', 'BIDDING_STRATEGY_TYPE_CPM', 'Daily', "GEM'S GOLD", '0.50', 'NA', '2,002', '1000', '1,000.00', '19', '0.95%', '10', '52.6%', '8,856', '25', '7,000', '8,000'],
+  ]
+  const res = normalizeAdsTabRows(instaCfg, grid)
+  assert.equal(res.health.unknownColumns.length, 0)
+  assert.equal(res.rows.length, 1)
+  assert.equal(res.rows[0].date, '2026-12-22')
+  assert.equal(res.rows[0].brand_name, "GEM'S GOLD")
+  assert.equal(res.rows[0].spend, 1000)
+  assert.equal(res.rows[0].ad_revenue, 8856)
+  assert.equal(res.rows[0].impressions, 2002)
+  assert.equal(res.rows[0].clicks, 19)
+  assert.equal(res.rows[0].orders, 25)
+  assert.equal(res.rows[0].ad_type_detail, 'INSTAMART_CPM')
+
+  const objs = [Object.fromEntries(grid[0].map((h, i) => [h, grid[1][i]]))]
+  const v2 = normalizeAdsSource(
+    { id: 'ads-instamart', platform: 'Swiggy Instamart', subChannel: 'Swiggy Instamart', adType: 'INSTAMART_CAMPAIGNS', granularity: 'day', dateFormat: 'day-first' },
+    objs,
+    {
+      date: 'Date',
+      startDate: 'Campaign Start Date',
+      endDate: 'Campaign End Date',
+      campaignId: 'Campaign ID',
+      campaignName: 'Campaign Name',
+      brand: 'Brand Name',
+      impressions: 'Total Impressions',
+      clicks: 'Total Clicks',
+      spend: 'Total Budget Burnt',
+      attributedGmv: 'Total GMV',
+      conversions: 'Total Conversions',
+    },
+  )
+  assert.equal(v2.rows.length, 1)
+  assert.equal(v2.totalSpend, 1000)
+  assert.equal(v2.rows[0].brand, "GEM'S GOLD")
+  assert.equal(v2.rows[0].attributedSales, 8856)
+})

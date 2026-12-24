@@ -22,6 +22,14 @@ const KNOWN_HEADERS_BY_SCHEMA = new Set([
   'ACOS', 'ROAS', 'CVR %', 'CTR %', 'Top-of-search Impression',
   'Purchase (NTB)', '% Purchases (NTB)', 'Sales (NTB)', '% Sales (NTB)',
   'Viewable Impresson', 'Viewable Impression',
+  'Goal', 'Campaign Start Date', 'Campaign End Date', 'Campaign Status',
+  'Bidding Type', 'Budget Type', 'Ad Property Count', 'City Count',
+  'Keyword Count', 'Product Count', 'Brand Name', 'Total Impressions',
+  'Total Budget', 'Total Budget Burnt', 'Total Clicks', 'Total CTR',
+  'Total A2C', 'A2C Rate', 'Total GMV', 'Total Conversions',
+  'Total Attributed User Count', 'Total ROI',
+  'Total Direct GMV (7 Days)', 'Total Direct ROI (7 Days)',
+  'Total Direct GMV (14 Days)', 'Total Direct ROI (14 Days)',
 ])
 
 /**
@@ -207,7 +215,7 @@ function resolveChannelLabel(tabCfg) {
 
 function normalizeAdTypeLabel(tabCfg, obj) {
   if (tabCfg.tab === 'Ads - Instamart') {
-    const bid = cleanAdStr(obj['BIDDING_TYPE'])
+    const bid = cleanAdStr(obj['Bidding Type'] ?? obj['BIDDING_TYPE'])
     if (/cpc/i.test(bid)) return 'INSTAMART_CPC'
     if (/cpm/i.test(bid)) return 'INSTAMART_CPM'
     return 'INSTAMART'
@@ -320,11 +328,13 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     const rawPeriod = isInstamart
       ? obj['Month']
       : (isAmazon ? (obj['Month'] ?? obj['Month-Year'] ?? rawDateCell) : rawDateCell)
+    const rawInstStart = obj['Campaign Start Date'] ?? obj['CAMPAIGN_START_DATE']
+    const rawInstEnd = obj['Campaign End Date'] ?? obj['CAMPAIGN_END_DATE']
     const startIso = isInstamart
-      ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_START_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE']))
+      ? (dailyParsed?.date ? (standardizeAdDate(rawInstStart, 'day').date || parseMonthFirstIsoDate(rawInstStart)) : parseMonthFirstIsoDate(rawInstStart))
       : (isAmazon ? standardizeAdDate(obj['Start Date'] ?? obj['Campaign start date'], 'day').date : null)
     const endIso = isInstamart
-      ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_END_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE']))
+      ? (dailyParsed?.date ? (standardizeAdDate(rawInstEnd, 'day').date || parseMonthFirstIsoDate(rawInstEnd)) : parseMonthFirstIsoDate(rawInstEnd))
       : (isAmazon ? standardizeAdDate(obj['Campaign end date'], 'day').date : null)
     let parsedDt = (dailyParsed && dailyParsed.date)
       ? dailyParsed
@@ -378,23 +388,23 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     let ecpc = null
 
     if (isInstamart) {
-      campaignId = cleanAdStr(obj['CAMPAIGN_ID'])
-      campaignName = cleanAdStr(obj['CAMPAIGN_NAME'])
-      campaignStatus = cleanAdStr(obj['CAMPAIGN_STATUS'])
-      adGroup = cleanAdStr(obj['GOAL']) || null
-      brandName = cleanAdStr(obj['BRAND_NAME'])
-      cityCount = cleanAdNumber(obj['CITY_COUNT'])
-      keywordCount = cleanAdNumber(obj['KEYWORD_COUNT'])
-      productCount = cleanAdNumber(obj['PRODUCT_COUNT'])
+      campaignId = cleanAdStr(obj['Campaign ID'] ?? obj['CAMPAIGN_ID'])
+      campaignName = cleanAdStr(obj['Campaign Name'] ?? obj['CAMPAIGN_NAME'])
+      campaignStatus = cleanAdStr(obj['Campaign Status'] ?? obj['CAMPAIGN_STATUS'])
+      adGroup = cleanAdStr(obj['Goal'] ?? obj['GOAL']) || null
+      brandName = cleanAdStr(obj['Brand Name'] ?? obj['BRAND_NAME'])
+      cityCount = cleanAdNumber(obj['City Count'] ?? obj['CITY_COUNT'])
+      keywordCount = cleanAdNumber(obj['Keyword Count'] ?? obj['KEYWORD_COUNT'])
+      productCount = cleanAdNumber(obj['Product Count'] ?? obj['PRODUCT_COUNT'])
       ecpm = cleanAdNumber(obj['eCPM'])
       ecpc = cleanAdNumber(obj['eCPC'])
-      impressions = cleanAdNumber(obj['TOTAL_IMPRESSIONS'])
-      clicks = cleanAdNumber(obj['TOTAL_CLICKS'])
-      addToCarts = cleanAdNumber(obj['TOTAL_A2C'])
-      sheetCtr = cleanAdNumber(obj['TOTAL_CTR'])
-      a2cRate = cleanAdNumber(obj['A2C_RATE'])
+      impressions = cleanAdNumber(obj['Total Impressions'] ?? obj['TOTAL_IMPRESSIONS'])
+      clicks = cleanAdNumber(obj['Total Clicks'] ?? obj['TOTAL_CLICKS'])
+      addToCarts = cleanAdNumber(obj['Total A2C'] ?? obj['TOTAL_A2C'])
+      sheetCtr = cleanAdNumber(obj['Total CTR'] ?? obj['TOTAL_CTR'])
+      a2cRate = cleanAdNumber(obj['A2C Rate'] ?? obj['A2C_RATE'])
       const spendCheck = sanitizeInstamartSpend({
-        rawSpend: cleanAdNumber(obj['TOTAL_BUDGET_BURNT']),
+        rawSpend: cleanAdNumber(obj['Total Budget Burnt'] ?? obj['TOTAL_BUDGET_BURNT']),
         clicks,
         ecpc,
         impressions,
@@ -405,15 +415,15 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       if (parsedDt.date && endIso && endIso.slice(0, 7) < parsedDt.date.slice(0, 7)) {
         rollupDateCount += 1
       }
-      orders = cleanAdNumber(obj['TOTAL_CONVERSIONS'])
-      adRevenue = cleanAdNumber(obj['TOTAL_GMV'])
-      directSales = cleanAdNumber(obj['TOTAL_DIRECT_GMV_7_DAYS'])
-      const direct14 = cleanAdNumber(obj['TOTAL_DIRECT_GMV_14_DAYS'])
+      orders = cleanAdNumber(obj['Total Conversions'] ?? obj['TOTAL_CONVERSIONS'])
+      adRevenue = cleanAdNumber(obj['Total GMV'] ?? obj['TOTAL_GMV'])
+      directSales = cleanAdNumber(obj['Total Direct GMV (7 Days)'] ?? obj['TOTAL_DIRECT_GMV_7_DAYS'])
+      const direct14 = cleanAdNumber(obj['Total Direct GMV (14 Days)'] ?? obj['TOTAL_DIRECT_GMV_14_DAYS'])
       const bestDirect = direct14 ?? directSales
       indirectSales = (adRevenue != null && bestDirect != null) ? Math.max(0, adRevenue - bestDirect) : null
-      newToBrand = cleanAdNumber(obj['TOTAL_ATTRIBUTED_USER_COUNT'])
-      budgetDaily = cleanAdNumber(obj['TOTAL_BUDGET'])
-      pacingType = cleanAdStr(obj['BUDGET_TYPE'])
+      newToBrand = cleanAdNumber(obj['Total Attributed User Count'] ?? obj['TOTAL_ATTRIBUTED_USER_COUNT'])
+      budgetDaily = cleanAdNumber(obj['Total Budget'] ?? obj['TOTAL_BUDGET'])
+      pacingType = cleanAdStr(obj['Budget Type'] ?? obj['BUDGET_TYPE'])
     } else if (isAmazon) {
       const isNewAmazonSchema =
         Object.prototype.hasOwnProperty.call(obj, 'Ad Spend') ||

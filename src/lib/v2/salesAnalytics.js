@@ -376,6 +376,14 @@ function resolveAdsCampaignMonth(startIso, endIso) {
   return chosen ? chosen.slice(0, 7) : null
 }
 
+function adField(raw, mapping, key, defaultCol = null) {
+  const col = mapping?.[key] || defaultCol
+  const primary = col ? raw?.[col] : undefined
+  if (primary !== undefined && String(primary).trim() !== '') return primary
+  const fbCol = mapping?.[`${key}Fallback`]
+  return fbCol ? raw?.[fbCol] : primary
+}
+
 export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}) {
   const accepted = []
   let totalSpend = 0
@@ -394,8 +402,8 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     if (parsedDaily && (source?.granularity === 'day' || mapping.date || source?.id === 'ads-instamart')) {
       date = parsedDaily
       month = date.slice(0, 7)
-      const rawStart = raw[mapping.startDate || 'CAMPAIGN_START_DATE']
-      const rawEnd = raw[mapping.endDate || 'CAMPAIGN_END_DATE']
+      const rawStart = adField(raw, mapping, 'startDate', 'CAMPAIGN_START_DATE')
+      const rawEnd = adField(raw, mapping, 'endDate', 'CAMPAIGN_END_DATE')
       campaignStartDate = rawStart ? salesDate(rawStart, 'day-first-auto') : null
       campaignEndDate = rawEnd ? salesDate(rawEnd, 'day-first-auto') : null
     } else if (source?.granularity === 'day' || (mapping.date && !mapping.month)) {
@@ -403,9 +411,9 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       if (!date) continue
       month = date.slice(0, 7)
     } else {
-      const rawMonthCell = raw[mapping.month || 'Month'] ?? (mapping.monthFallback ? raw[mapping.monthFallback] : undefined)
-      const rawStart = raw[mapping.startDate || 'CAMPAIGN_START_DATE']
-      const rawEnd = raw[mapping.endDate || 'CAMPAIGN_END_DATE']
+      const rawMonthCell = adField(raw, mapping, 'month', 'Month')
+      const rawStart = adField(raw, mapping, 'startDate', 'CAMPAIGN_START_DATE')
+      const rawEnd = adField(raw, mapping, 'endDate', 'CAMPAIGN_END_DATE')
       const campaignFmt = source?.dateFormat && source.dateFormat !== 'month-name-year' ? source.dateFormat : 'day-first-auto'
       campaignStartDate = rawStart ? salesDate(rawStart, campaignFmt) : null
       campaignEndDate = rawEnd ? salesDate(rawEnd, campaignFmt) : null
@@ -415,15 +423,19 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       }
       if (!month) continue
     }
-    const rawSpend = salesNumber(raw[mapping.spend])
-      ?? (mapping.spendFallback ? salesNumber(raw[mapping.spendFallback]) : null)
-      ?? 0
+    const rawSpend = salesNumber(adField(raw, mapping, 'spend')) ?? 0
     const directSales = mapping.directSales ? (salesNumber(raw[mapping.directSales]) ?? 0) : 0
     const indirectSales = mapping.indirectSales ? (salesNumber(raw[mapping.indirectSales]) ?? 0) : 0
-    const attributedGmv = mapping.attributedGmv ? (salesNumber(raw[mapping.attributedGmv]) ?? 0) : 0
+    const attributedGmv = (mapping.attributedGmv || mapping.attributedGmvFallback)
+      ? (salesNumber(adField(raw, mapping, 'attributedGmv')) ?? 0)
+      : 0
     const attributedSales = attributedGmv > 0 ? attributedGmv : (directSales + indirectSales)
-    const impressions = mapping.impressions ? (salesNumber(raw[mapping.impressions]) ?? 0) : 0
-    const clicks = mapping.clicks ? (salesNumber(raw[mapping.clicks]) ?? 0) : 0
+    const impressions = (mapping.impressions || mapping.impressionsFallback)
+      ? (salesNumber(adField(raw, mapping, 'impressions')) ?? 0)
+      : 0
+    const clicks = (mapping.clicks || mapping.clicksFallback)
+      ? (salesNumber(adField(raw, mapping, 'clicks')) ?? 0)
+      : 0
     const ecpm = salesNumber(raw[mapping.ecpm || 'eCPM'])
     const ecpc = salesNumber(raw[mapping.ecpc || 'eCPC'])
     const spend = (source?.platform === 'Swiggy Instamart' || source?.id === 'ads-instamart')
@@ -431,7 +443,9 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       : rawSpend
     const directUnits = mapping.directUnits ? (salesNumber(raw[mapping.directUnits]) ?? 0) : 0
     const indirectUnits = mapping.indirectUnits ? (salesNumber(raw[mapping.indirectUnits]) ?? 0) : 0
-    const convField = mapping.conversions ? (salesNumber(raw[mapping.conversions]) ?? 0) : 0
+    const convField = (mapping.conversions || mapping.conversionsFallback)
+      ? (salesNumber(adField(raw, mapping, 'conversions')) ?? 0)
+      : 0
     const conversions = convField || (directUnits + indirectUnits)
 
     if (spend === 0 && attributedSales === 0 && clicks === 0 && impressions === 0) continue
@@ -443,19 +457,17 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     if (period > latestPeriod) latestPeriod = period
     totalSpend += spend
 
-    const campaignName = String(
-      raw[mapping.campaignName] ??
-      (mapping.campaignNameFallback ? raw[mapping.campaignNameFallback] : '') ??
-      ''
-    ).trim()
+    const campaignId = String(adField(raw, mapping, 'campaignId') ?? '').trim()
+    const campaignName = String(adField(raw, mapping, 'campaignName') ?? '').trim()
+    const brand = String(adField(raw, mapping, 'brand') ?? '').trim()
 
     accepted.push({
       platform,
       salesChannel,
       adType,
-      campaignId: String(raw[mapping.campaignId] ?? '').trim(),
+      campaignId,
       campaignName,
-      brand: String(raw[mapping.brand] ?? '').trim(),
+      brand,
       granularity: date ? 'day' : 'month',
       date,
       month,
