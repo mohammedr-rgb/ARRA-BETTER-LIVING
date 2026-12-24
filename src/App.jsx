@@ -115,9 +115,6 @@ function DashboardInner({ authUser, onLogout }) {
   })
   const [autoRefresh, setAutoRefresh] = useState(0) // 0 = off, 5/15/30 = minutes
   const [financeRefresh, setFinanceRefresh] = useState(0)
-  const [theme, setTheme] = useState(() => {
-    try { return localStorage.getItem('arra_theme_v1') || 'light' } catch { return 'light' }
-  })
   const [drillContext, setDrillContext] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     const from = params.get('from') || ''
@@ -128,15 +125,9 @@ function DashboardInner({ authUser, onLogout }) {
   const [extraData, setExtraData] = useState(null)
 
   useEffect(() => {
-    const mobile = window.matchMedia('(max-width: 768px)')
-    const applyTheme = () => {
-      document.documentElement.dataset.theme = mobile.matches ? 'light' : theme
-    }
-    applyTheme()
-    mobile.addEventListener('change', applyTheme)
-    try { localStorage.setItem('arra_theme_v1', theme) } catch { /* ignore */ }
-    return () => mobile.removeEventListener('change', applyTheme)
-  }, [theme])
+    document.documentElement.dataset.theme = 'light'
+    try { localStorage.removeItem('arra_theme_v1') } catch { /* ignore */ }
+  }, [])
   const [syncingSupplemental, setSyncingSupplemental] = useState(false)
   const hasDataRef = useRef(data.length > 0)
   useEffect(() => { hasDataRef.current = data.length > 0 }, [data.length])
@@ -552,33 +543,6 @@ function DashboardInner({ authUser, onLogout }) {
           </div>
         </div>
         <div style={{ padding: '8px 16px 4px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="theme-selector" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px' }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', paddingLeft: 4 }}>THEME</span>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {[
-                { id: 'light', label: '☀️ Light' },
-                { id: 'dark', label: '🌙 Dark' },
-              ].map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTheme(opt.id)}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid ' + (theme === opt.id ? 'var(--accent)' : 'transparent'),
-                    background: theme === opt.id ? 'var(--accent)' : 'transparent',
-                    color: theme === opt.id ? '#fff' : 'var(--text-secondary)',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Platform Filter</div>
             <select aria-label="Dashboard platform" value={platforms.includes(globalPlatform) ? globalPlatform : masterPoPlatform} onChange={e => handlePlatformChange(e.target.value)} style={{ width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', padding: '8px 10px', fontSize: 13, cursor: 'pointer', outline: 'none' }}>
