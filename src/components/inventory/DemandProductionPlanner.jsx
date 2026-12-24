@@ -61,11 +61,14 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
   const [planFilter, setPlanFilter] = useState('All')
   const [planSearch, setPlanSearch] = useState('')
   const [invPlatformFilter, setInvPlatformFilter] = useState(globalPlatform || 'All')
+  const [expandedPlatform, setExpandedPlatform] = useState(null)
+  const [drillSearch, setDrillSearch] = useState('')
   const [refillFilter, setRefillFilter] = useState('All')
   const [invSearch, setInvSearch] = useState('')
 
   useEffect(() => {
     setInvPlatformFilter(globalPlatform || 'All')
+    setExpandedPlatform(null)
   }, [globalPlatform])
 
   const effectivePoRows = useMemo(
@@ -118,6 +121,26 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       return true
     })
   }, [plan.platformSkuInventory, invPlatformFilter, refillFilter, invSearch])
+
+  const expandedPlatformSkuRows = useMemo(() => {
+    if (!expandedPlatform) return []
+    const q = drillSearch.trim().toLowerCase()
+    return plan.platformSkuInventory.filter(row => {
+      if (expandedPlatform !== 'ALL' && row.platform !== expandedPlatform) return false
+      if (q && !`${row.canonicalName} ${row.itemCode} ${row.platform} ${row.poRecords.map(p => p.poNumber).join(' ')}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [plan.platformSkuInventory, expandedPlatform, drillSearch])
+
+  const handleTogglePlatformDrill = useCallback((platformName) => {
+    setDrillSearch('')
+    setExpandedPlatform(curr => {
+      const next = curr === platformName ? null : platformName
+      if (next && next !== 'ALL') setInvPlatformFilter(next)
+      else if (!next && globalPlatform === 'All') setInvPlatformFilter('All')
+      return next
+    })
+  }, [globalPlatform])
 
   const refillCounts = useMemo(() => {
     const counts = { All: plan.platformSkuInventory.length }
@@ -412,13 +435,13 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
           <div>
             <div className="orders-title">Platform-Wise Run Rate (RR) &amp; Days on Hand (DOH) — 91-Day Sales</div>
             <div className="chart-period">
-              91-Day Window: {plan.windows.last91d?.label || `${plan.windows.w1.label} → ${plan.windows.w3.label}`} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR · Click a platform row to filter SKU breakdown below
+              91-Day Window: {plan.windows.last91d?.label || `${plan.windows.w1.label} → ${plan.windows.w3.label}`} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR · Click any platform row to expand SKU details below
             </div>
           </div>
-          {invPlatformFilter !== 'All' && (
+          {expandedPlatform && (
             <button
               type="button"
-              onClick={() => setInvPlatformFilter('All')}
+              onClick={() => { setExpandedPlatform(null); if (globalPlatform === 'All') setInvPlatformFilter('All') }}
               style={{
                 padding: '5px 10px',
                 borderRadius: 999,
@@ -430,7 +453,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                 border: '1px solid rgba(37, 99, 235, 0.30)',
               }}
             >
-              Showing {invPlatformFilter} · Reset to All Platforms
+              Showing {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform} SKUs · ✕ Close
             </button>
           )}
         </div>
@@ -463,20 +486,21 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                 <>
                   {(plan.platformSummaryRows || []).map(row => {
                     const c = PLATFORM_COLORS[row.platform] || '#475569'
-                    const active = invPlatformFilter === row.platform
+                    const active = expandedPlatform === row.platform
                     return (
                       <tr
                         key={row.platform}
-                        onClick={() => setInvPlatformFilter(curr => (curr === row.platform ? 'All' : row.platform))}
+                        onClick={() => handleTogglePlatformDrill(row.platform)}
                         style={{
                           cursor: 'pointer',
-                          background: active ? 'rgba(37, 99, 235, 0.06)' : undefined,
+                          background: active ? 'rgba(37, 99, 235, 0.08)' : undefined,
                         }}
-                        title={`Click to filter SKU table below to ${row.platform}`}
+                        title={`Click to ${active ? 'hide' : 'show'} ${row.skuCount} SKU details for ${row.platform}`}
                       >
                         <td>
-                          <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: `${c}18`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
-                            {row.platform}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: `${c}18`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
+                            <span>{active ? '▾' : '▸'}</span>
+                            <span>{row.platform}</span>
                           </span>
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{row.skuCount}</td>
@@ -515,8 +539,21 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                       </tr>
                     )
                   })}
-                  <tr style={{ background: 'rgba(37, 99, 235, 0.06)', fontWeight: 700 }}>
-                    <td style={{ borderTop: '2px solid var(--border)' }}>ALL PLATFORMS</td>
+                  <tr
+                    onClick={() => handleTogglePlatformDrill('ALL')}
+                    style={{
+                      background: expandedPlatform === 'ALL' ? 'rgba(37, 99, 235, 0.10)' : 'rgba(37, 99, 235, 0.06)',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                    title="Click to show all platform SKU details below"
+                  >
+                    <td style={{ borderTop: '2px solid var(--border)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <span>{expandedPlatform === 'ALL' ? '▾' : '▸'}</span>
+                        <span>ALL PLATFORMS</span>
+                      </span>
+                    </td>
                     <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>
                       {(plan.platformSummaryRows || []).reduce((s, r) => s + r.skuCount, 0)}
                     </td>
@@ -539,6 +576,45 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
             </tbody>
           </table>
         </div>
+
+        {expandedPlatform && (
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: '2px solid rgba(37, 99, 235, 0.25)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)' }}>
+                  {expandedPlatform === 'ALL' ? 'All Platforms' : expandedPlatform} — SKU-Level 91d Run Rate, DOH &amp; Open PO Details ({expandedPlatformSkuRows.length} SKUs)
+                </div>
+                <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                  91d Sales ({plan.windows.last91d?.label}) · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  type="search"
+                  aria-label="Filter expanded platform SKUs"
+                  value={drillSearch}
+                  onChange={e => setDrillSearch(e.target.value)}
+                  placeholder="Search SKU or PO #…"
+                  style={{ ...controlStyle, minWidth: 190 }}
+                />
+                <button
+                  type="button"
+                  onClick={() => { setExpandedPlatform(null); if (globalPlatform === 'All') setInvPlatformFilter('All') }}
+                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 8, color: '#475569', padding: '6px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  ✕ Collapse
+                </button>
+              </div>
+            </div>
+            <DataTable
+              columns={platformInvColumns}
+              rows={expandedPlatformSkuRows}
+              pageSize={20}
+              filename={`${(expandedPlatform === 'ALL' ? 'all_platforms' : expandedPlatform.toLowerCase().replace(/\s+/g, '_'))}_sku_rr_doh.csv`}
+              emptyMessage="No SKUs match your search in this platform."
+            />
+          </div>
+        )}
       </section>
 
       {/* SECTION 1: DEMAND PLANNING & PRODUCTION PLAN */}
