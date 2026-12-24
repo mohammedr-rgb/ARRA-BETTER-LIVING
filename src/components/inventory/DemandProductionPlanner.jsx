@@ -10,38 +10,47 @@ import { downloadCSV, downloadMultiSheetXLSX } from '../../lib/utils'
 import { useSalesFeed } from '../../lib/v2/salesFeedState'
 
 const PLATFORM_COLORS = {
-  Blinkit: '#eab308',
-  'Amazon Vendor': '#3b82f6',
-  'Swiggy Instamart': '#f97316',
+  Blinkit: '#b45309',
+  'Amazon Vendor': '#1d4ed8',
+  'Swiggy Instamart': '#c2410c',
 }
 
 const PLAN_BADGE = {
-  'Urgent Produce': { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.35)' },
-  'Refill Soon': { bg: 'rgba(234, 179, 8, 0.16)', color: '#facc15', border: 'rgba(234, 179, 8, 0.35)' },
-  'PO Covered': { bg: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: 'rgba(56, 189, 248, 0.35)' },
-  Healthy: { bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.32)' },
-  Overstock: { bg: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', border: 'rgba(168, 85, 247, 0.35)' },
+  'Urgent Produce': { bg: 'rgba(220, 38, 38, 0.10)', color: '#b91c1c', border: 'rgba(220, 38, 38, 0.30)' },
+  'Refill Soon': { bg: 'rgba(217, 119, 6, 0.10)', color: '#b45309', border: 'rgba(217, 119, 6, 0.30)' },
+  'PO Covered': { bg: 'rgba(2, 132, 199, 0.10)', color: '#0369a1', border: 'rgba(2, 132, 199, 0.30)' },
+  Healthy: { bg: 'rgba(22, 163, 74, 0.10)', color: '#15803d', border: 'rgba(22, 163, 74, 0.30)' },
+  Overstock: { bg: 'rgba(126, 34, 206, 0.10)', color: '#7e22ce', border: 'rgba(126, 34, 206, 0.30)' },
 }
 
 const REFILL_BADGE = {
-  'Urgent: No Stock PO': { bg: 'rgba(239, 68, 68, 0.18)', color: '#f87171', border: 'rgba(239, 68, 68, 0.4)' },
-  'Urgent Refill': { bg: 'rgba(249, 115, 22, 0.16)', color: '#fb923c', border: 'rgba(249, 115, 22, 0.35)' },
-  'Refill Soon': { bg: 'rgba(234, 179, 8, 0.16)', color: '#facc15', border: 'rgba(234, 179, 8, 0.35)' },
-  'Incoming PO Covered': { bg: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: 'rgba(56, 189, 248, 0.35)' },
-  Healthy: { bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.32)' },
-  Overstock: { bg: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', border: 'rgba(168, 85, 247, 0.35)' },
-  'No Stock Feed': { bg: 'rgba(100, 116, 139, 0.16)', color: '#94a3b8', border: 'rgba(100, 116, 139, 0.3)' },
+  'Urgent: No Stock PO': { bg: 'rgba(220, 38, 38, 0.12)', color: '#b91c1c', border: 'rgba(220, 38, 38, 0.32)' },
+  'Urgent Refill': { bg: 'rgba(234, 88, 12, 0.12)', color: '#c2410c', border: 'rgba(234, 88, 12, 0.32)' },
+  'Refill Soon': { bg: 'rgba(217, 119, 6, 0.12)', color: '#b45309', border: 'rgba(217, 119, 6, 0.32)' },
+  'Incoming PO Covered': { bg: 'rgba(2, 132, 199, 0.10)', color: '#0369a1', border: 'rgba(2, 132, 199, 0.30)' },
+  Healthy: { bg: 'rgba(22, 163, 74, 0.10)', color: '#15803d', border: 'rgba(22, 163, 74, 0.30)' },
+  Overstock: { bg: 'rgba(126, 34, 206, 0.10)', color: '#7e22ce', border: 'rgba(126, 34, 206, 0.30)' },
+  'No Stock Feed': { bg: 'rgba(100, 116, 139, 0.12)', color: '#475569', border: 'rgba(100, 116, 139, 0.30)' },
 }
 
 const number = (value, digits = 0) => (value == null || !Number.isFinite(value))
   ? '—'
   : Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits })
 
+const dohTextColor = (doh) => {
+  if (doh == null) return '#64748b'
+  if (doh === 0) return '#dc2626'
+  if (doh < 7) return '#c2410c'
+  if (doh < 14) return '#b45309'
+  if (doh > 45) return '#7e22ce'
+  return '#15803d'
+}
+
 const controlStyle = {
-  background: '#0f172a',
-  border: '1px solid #334155',
+  background: 'var(--bg-card)',
+  border: '1px solid var(--border)',
   borderRadius: 8,
-  color: '#f1f5f9',
+  color: 'var(--text-primary)',
   padding: '6px 10px',
   fontSize: 12,
 }
@@ -129,7 +138,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.canonicalName,
       render: r => (
         <div style={{ maxWidth: 250 }}>
-          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName}>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName}>
             {r.canonicalName}
           </div>
           <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
@@ -145,8 +154,8 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.avgMonthlySalesQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#4ade80' }}>{number(r.avgMonthlySalesQty, 0)} u/mo</div>
-          <div style={{ fontSize: 10, color: '#cbd5e1' }}>{number(r.avgMonthlySalesTonnageKg, 1)} KG/mo</div>
+          <div style={{ fontWeight: 700, color: '#15803d' }}>{number(r.avgMonthlySalesQty, 0)} u/mo</div>
+          <div style={{ fontSize: 10, color: '#475569' }}>{number(r.avgMonthlySalesTonnageKg, 1)} KG/mo · 91d: {number(r.sales91dUnits)} u</div>
         </div>
       ),
     },
@@ -157,11 +166,11 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.forecast15dDemand,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{number(r.forecast15dDemand)} u</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+          <div style={{ fontWeight: 700, color: '#0369a1' }}>{number(r.forecast15dDemand)} u</div>
+          <div style={{ fontSize: 10, color: '#64748b' }}>
             {number(r.forecast15dTonnageKg, 1)} KG
             {r.trendPct != null && (
-              <span style={{ marginLeft: 5, fontWeight: 700, color: r.trendPct >= 0 ? '#4ade80' : '#f87171' }}>
+              <span style={{ marginLeft: 5, fontWeight: 700, color: r.trendPct >= 0 ? '#15803d' : '#dc2626' }}>
                 ({r.trendPct >= 0 ? '▲' : '▼'}{Math.abs(r.trendPct).toFixed(0)}%)
               </span>
             )}
@@ -176,9 +185,9 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.stockHoldQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: r.stockHoldQty === 0 ? '#f87171' : '#f1f5f9' }}>{number(r.stockHoldQty)} u</div>
-          <div style={{ fontSize: 10, color: r.daysOnStockHold != null && r.daysOnStockHold < 14 ? '#facc15' : '#64748b' }}>
-            {r.daysOnStockHold != null ? `${r.daysOnStockHold.toFixed(1)}d hold` : '—'}
+          <div style={{ fontWeight: 700, color: r.stockHoldQty === 0 ? '#dc2626' : 'var(--text-primary)' }}>{number(r.stockHoldQty)} u</div>
+          <div style={{ fontSize: 10, color: dohTextColor(r.daysOnStockHold), fontWeight: 600 }}>
+            {r.daysOnStockHold != null ? `${r.daysOnStockHold.toFixed(1)}d DOH (91d)` : '—'}
           </div>
         </div>
       ),
@@ -190,9 +199,9 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.openPoQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ color: '#cbd5e1', fontWeight: 600 }}>In: {number(r.incomingPoQty)} u</div>
+          <div style={{ color: '#334155', fontWeight: 600 }}>In: {number(r.incomingPoQty)} u</div>
           {r.noStockBacklogQty > 0 ? (
-            <div style={{ fontSize: 10, color: '#f87171', fontWeight: 700 }}>No Stock: {number(r.noStockBacklogQty)}</div>
+            <div style={{ fontSize: 10, color: '#dc2626', fontWeight: 700 }}>No Stock: {number(r.noStockBacklogQty)}</div>
           ) : (
             <div style={{ fontSize: 10, color: '#64748b' }}>{r.nextAppointmentDate ? `Appt ${r.nextAppointmentDate}` : 'No backlog'}</div>
           )}
@@ -206,8 +215,8 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.planQty,
       render: r => r.planQty > 0 ? (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 800, fontSize: 13, color: '#3b82f6' }}>{number(r.planQty)} u</div>
-          <div style={{ fontSize: 10, color: '#eab308' }}>{number(r.planBoxes)} boxes · {number(r.planTonnageKg, 1)} KG</div>
+          <div style={{ fontWeight: 800, fontSize: 13, color: '#1d4ed8' }}>{number(r.planQty)} u</div>
+          <div style={{ fontSize: 10, color: '#b45309', fontWeight: 600 }}>{number(r.planBoxes)} boxes · {number(r.planTonnageKg, 1)} KG</div>
         </div>
       ) : <span style={{ color: '#64748b' }}>0</span>,
     },
@@ -218,8 +227,8 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.normalBoxCount + r.whiteBoxCount,
       render: r => r.planQty > 0 ? (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 11 }}>
-          <div style={{ color: '#4ade80' }}>Normal: {number(r.normalBoxCount)}b ({number(r.normalBoxQty)}u)</div>
-          <div style={{ color: '#cbd5e1' }}>White: {number(r.whiteBoxCount)}b ({number(r.whiteBoxQty)}u)</div>
+          <div style={{ color: '#15803d', fontWeight: 600 }}>Normal: {number(r.normalBoxCount)}b ({number(r.normalBoxQty)}u)</div>
+          <div style={{ color: '#475569' }}>White: {number(r.whiteBoxCount)}b ({number(r.whiteBoxQty)}u)</div>
         </div>
       ) : '—',
     },
@@ -258,10 +267,22 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.canonicalName,
       render: r => (
         <div style={{ maxWidth: 250 }}>
-          <div style={{ fontWeight: 600, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName}>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.canonicalName}>
             {r.canonicalName}
           </div>
           {r.itemCode && <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>{r.itemCode}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'sales91dUnits',
+      label: '91d Sales',
+      align: 'right',
+      accessor: r => r.sales91dUnits,
+      render: r => (
+        <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{number(r.sales91dUnits)} u</div>
+          <div style={{ fontSize: 10, color: '#64748b' }}>Last 30d: {number(r.w3Units)} u</div>
         </div>
       ),
     },
@@ -272,11 +293,11 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.stockHoldQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: r.hasStockFeed && r.stockHoldQty === 0 ? '#f87171' : '#f1f5f9' }}>
+          <div style={{ fontWeight: 700, color: r.hasStockFeed && r.stockHoldQty === 0 ? '#dc2626' : 'var(--text-primary)' }}>
             {r.hasStockFeed ? number(r.stockHoldQty) : '—'}
           </div>
           {r.totalNodes > 0 && (
-            <div style={{ fontSize: 10, color: r.oosNodes > 0 ? '#fb923c' : '#64748b' }}>
+            <div style={{ fontSize: 10, color: r.oosNodes > 0 ? '#c2410c' : '#64748b' }}>
               {r.oosNodes}/{r.totalNodes} nodes OOS
             </div>
           )}
@@ -284,26 +305,32 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       ),
     },
     {
-      key: 'dailyRunRate',
-      label: 'Daily Run Rate',
+      key: 'rr91d',
+      label: 'Daily RR (91d)',
       align: 'right',
-      accessor: r => r.dailyRunRate,
+      accessor: r => r.rr91d,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#38bdf8' }}>{number(r.dailyRunRate, 1)} / day</div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>Last 30d: {number(r.w3Units)} u</div>
+          <div style={{ fontWeight: 700, color: '#0369a1' }}>{number(r.rr91d, 1)} / day</div>
+          <div style={{ fontSize: 10, color: '#64748b' }}>30d RR: {number(r.last30dRunRate, 1)}/d</div>
         </div>
       ),
     },
     {
       key: 'daysOnStockHold',
-      label: 'Days on Stock Hold',
+      label: 'DOH (91d RR)',
       align: 'right',
       accessor: r => r.daysOnStockHold ?? 99999,
       render: r => {
         if (r.daysOnStockHold == null) return <span style={{ color: '#64748b' }}>—</span>
-        const color = r.daysOnStockHold === 0 ? '#f87171' : r.daysOnStockHold < 7 ? '#fb923c' : r.daysOnStockHold < 14 ? '#facc15' : r.daysOnStockHold > 45 ? '#c084fc' : '#4ade80'
-        return <span style={{ fontWeight: 800, color, fontVariantNumeric: 'tabular-nums' }}>{r.daysOnStockHold.toFixed(1)}d</span>
+        return (
+          <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            <div style={{ fontWeight: 800, color: dohTextColor(r.daysOnStockHold) }}>{r.daysOnStockHold.toFixed(1)}d</div>
+            {r.dohWithPo91d != null && r.incomingPoQty > 0 && (
+              <div style={{ fontSize: 10, color: '#64748b' }}>+PO: {r.dohWithPo91d.toFixed(1)}d</div>
+            )}
+          </div>
+        )
       },
     },
     {
@@ -313,7 +340,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.openPoQty,
       render: r => (
         <div style={{ fontVariantNumeric: 'tabular-nums', minWidth: 135 }}>
-          <div style={{ fontWeight: 700, color: r.openPoQty > 0 ? '#f8fafc' : '#64748b' }}>
+          <div style={{ fontWeight: 700, color: r.openPoQty > 0 ? 'var(--text-primary)' : '#64748b' }}>
             {number(r.openPoQty)} u {r.poCount > 0 ? `(${r.poCount} PO${r.poCount > 1 ? 's' : ''})` : ''}
           </div>
           {r.poRecords.length > 0 && (
@@ -324,16 +351,16 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                   type="button"
                   onClick={() => onOpenPO?.({ 'PO Number': p.poNumber })}
                   title={`${p.poNumber}: ${p.qty}u (${p.status})`}
-                  style={{ background: 'rgba(59,130,246,0.14)', border: '1px solid rgba(59,130,246,0.35)', color: '#60a5fa', borderRadius: 4, padding: '1px 5px', fontSize: 10, cursor: 'pointer', fontFamily: 'monospace' }}
+                  style={{ background: 'rgba(37,99,235,0.10)', border: '1px solid rgba(37,99,235,0.32)', color: '#1d4ed8', borderRadius: 4, padding: '1px 5px', fontSize: 10, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 600 }}
                 >
                   {p.poNumber} ({p.qty})
                 </button>
               ))}
-              {r.poRecords.length > 2 && <span style={{ fontSize: 10, color: '#94a3b8' }}>+{r.poRecords.length - 2}</span>}
+              {r.poRecords.length > 2 && <span style={{ fontSize: 10, color: '#64748b' }}>+{r.poRecords.length - 2}</span>}
             </div>
           )}
           {r.noStockBacklogQty > 0 && (
-            <div style={{ fontSize: 10, color: '#f87171', fontWeight: 700 }}>No Stock in Gem: {number(r.noStockBacklogQty)}</div>
+            <div style={{ fontSize: 10, color: '#dc2626', fontWeight: 700 }}>No Stock in Gem: {number(r.noStockBacklogQty)}</div>
           )}
         </div>
       ),
@@ -343,7 +370,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       label: 'Appointment Date',
       accessor: r => r.nextAppointmentDate || '9999-12-31',
       render: r => r.nextAppointmentDate
-        ? <span style={{ color: '#38bdf8', fontWeight: 700, whiteSpace: 'nowrap' }}>{r.nextAppointmentDate}</span>
+        ? <span style={{ color: '#0369a1', fontWeight: 700, whiteSpace: 'nowrap' }}>{r.nextAppointmentDate}</span>
         : <span style={{ color: '#64748b', fontSize: 11 }}>{r.openPoQty > 0 ? 'Pending Appt' : '—'}</span>,
     },
     {
@@ -353,8 +380,8 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       accessor: r => r.recommendedTonnageKg,
       render: r => r.recommendedPlanQty > 0 ? (
         <div style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          <div style={{ fontWeight: 700, color: '#3b82f6' }}>{number(r.recommendedPlanQty)} u ({number(r.recommendedBoxes)}b)</div>
-          <div style={{ fontSize: 10, color: '#eab308' }}>{number(r.recommendedTonnageKg, 1)} KG</div>
+          <div style={{ fontWeight: 700, color: '#1d4ed8' }}>{number(r.recommendedPlanQty)} u ({number(r.recommendedBoxes)}b)</div>
+          <div style={{ fontSize: 10, color: '#b45309', fontWeight: 600 }}>{number(r.recommendedTonnageKg, 1)} KG</div>
         </div>
       ) : <span style={{ color: '#64748b' }}>0</span>,
     },
@@ -370,7 +397,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
             <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: 6, fontSize: 10, fontWeight: 700, background: b.bg, color: b.color, border: `1px solid ${b.border}` }}>
               {r.refillStatus}
             </span>
-            <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3, lineHeight: 1.35 }}>{r.refillAction}</div>
+            <div style={{ fontSize: 11, color: '#475569', marginTop: 3, lineHeight: 1.35 }}>{r.refillAction}</div>
           </div>
         )
       },
@@ -379,17 +406,152 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
 
   return (
     <div style={{ marginTop: 24 }}>
+      {/* PLATFORM-WISE RR & DOH SUMMARY (91-DAY SALES BASIS) */}
+      <section className="recent-orders" style={{ padding: 20, marginBottom: 20 }}>
+        <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+          <div>
+            <div className="orders-title">Platform-Wise Run Rate (RR) &amp; Days on Hand (DOH) — 91-Day Sales</div>
+            <div className="chart-period">
+              91-Day Window: {plan.windows.last91d?.label || `${plan.windows.w1.label} → ${plan.windows.w3.label}`} · Daily RR = 91d Sales ÷ 91 · DOH = Stock Hold ÷ 91d RR · Click a platform row to filter SKU breakdown below
+            </div>
+          </div>
+          {invPlatformFilter !== 'All' && (
+            <button
+              type="button"
+              onClick={() => setInvPlatformFilter('All')}
+              style={{
+                padding: '5px 10px',
+                borderRadius: 999,
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: 'rgba(37, 99, 235, 0.10)',
+                color: '#1d4ed8',
+                border: '1px solid rgba(37, 99, 235, 0.30)',
+              }}
+            >
+              Showing {invPlatformFilter} · Reset to All Platforms
+            </button>
+          )}
+        </div>
+
+        <div style={{ overflowX: 'auto' }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th style={{ textAlign: 'right' }}>SKUs</th>
+                <th style={{ textAlign: 'right' }}>91d Sales (Units)</th>
+                <th style={{ textAlign: 'right' }}>Last 30d Sales</th>
+                <th style={{ textAlign: 'right' }}>Daily RR (91d)</th>
+                <th style={{ textAlign: 'right' }}>30d RR</th>
+                <th style={{ textAlign: 'right' }}>Stock Hold (Units)</th>
+                <th style={{ textAlign: 'right' }}>DOH (91d RR)</th>
+                <th style={{ textAlign: 'right' }}>Open POs</th>
+                <th style={{ textAlign: 'right' }}>DOH (Stock + PO)</th>
+                <th style={{ textAlign: 'right' }}>{targetCoverDays}d Plan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(plan.platformSummaryRows || []).length === 0 ? (
+                <tr>
+                  <td colSpan={11} style={{ textAlign: 'center', padding: 18, color: '#64748b' }}>
+                    {loading ? 'Syncing platform-wise 91-day sales, inventory, and open PO feeds…' : 'No platform RR / DOH rows available yet.'}
+                  </td>
+                </tr>
+              ) : (
+                <>
+                  {(plan.platformSummaryRows || []).map(row => {
+                    const c = PLATFORM_COLORS[row.platform] || '#475569'
+                    const active = invPlatformFilter === row.platform
+                    return (
+                      <tr
+                        key={row.platform}
+                        onClick={() => setInvPlatformFilter(curr => (curr === row.platform ? 'All' : row.platform))}
+                        style={{
+                          cursor: 'pointer',
+                          background: active ? 'rgba(37, 99, 235, 0.06)' : undefined,
+                        }}
+                        title={`Click to filter SKU table below to ${row.platform}`}
+                      >
+                        <td>
+                          <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: `${c}18`, color: c, border: `1px solid ${c}44`, whiteSpace: 'nowrap' }}>
+                            {row.platform}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{row.skuCount}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{number(row.sales91dUnits)} u</td>
+                        <td style={{ textAlign: 'right', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>{number(row.w3Units)} u</td>
+                        <td style={{ textAlign: 'right', fontWeight: 800, color: '#0369a1', fontVariantNumeric: 'tabular-nums' }}>{number(row.rr91d, 1)} / day</td>
+                        <td style={{ textAlign: 'right', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>{number(row.rr30d, 1)} / day</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                          {number(row.stockHoldQty)} u
+                          {row.totalNodes > 0 && (
+                            <div style={{ fontSize: 10, color: row.oosNodes > 0 ? '#c2410c' : '#64748b', fontWeight: 500 }}>
+                              {row.oosNodes}/{row.totalNodes} OOS nodes
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 800, color: dohTextColor(row.doh91d), fontVariantNumeric: 'tabular-nums' }}>
+                          {row.doh91d != null ? `${row.doh91d.toFixed(1)}d` : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ fontWeight: 700 }}>{number(row.openPoQty)} u</span>
+                          {row.noStockBacklogQty > 0 && (
+                            <div style={{ fontSize: 10, color: '#dc2626', fontWeight: 700 }}>No Stock: {number(row.noStockBacklogQty)}</div>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: dohTextColor(row.dohWithPo91d), fontVariantNumeric: 'tabular-nums' }}>
+                          {row.dohWithPo91d != null ? `${row.dohWithPo91d.toFixed(1)}d` : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ fontWeight: 700, color: row.recommendedPlanQty > 0 ? '#1d4ed8' : '#64748b' }}>
+                            {number(row.recommendedPlanQty)} u
+                          </span>
+                          {row.recommendedBoxes > 0 && (
+                            <div style={{ fontSize: 10, color: '#b45309', fontWeight: 600 }}>{number(row.recommendedBoxes)}b</div>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  <tr style={{ background: 'rgba(37, 99, 235, 0.06)', fontWeight: 700 }}>
+                    <td style={{ borderTop: '2px solid var(--border)' }}>ALL PLATFORMS</td>
+                    <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>
+                      {(plan.platformSummaryRows || []).reduce((s, r) => s + r.skuCount, 0)}
+                    </td>
+                    <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>{number(plan.totals.sales91dUnits)} u</td>
+                    <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>{number(plan.totals.w3Units)} u</td>
+                    <td style={{ textAlign: 'right', color: '#0369a1', borderTop: '2px solid var(--border)' }}>{number(plan.totals.rr91d, 1)} / day</td>
+                    <td style={{ textAlign: 'right', color: '#64748b', borderTop: '2px solid var(--border)' }}>{number(plan.totals.rr30d, 1)} / day</td>
+                    <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>{number(plan.totals.stockHoldQty)} u</td>
+                    <td style={{ textAlign: 'right', color: dohTextColor(plan.totals.doh91d), borderTop: '2px solid var(--border)' }}>
+                      {plan.totals.doh91d != null ? `${plan.totals.doh91d.toFixed(1)}d` : '—'}
+                    </td>
+                    <td style={{ textAlign: 'right', borderTop: '2px solid var(--border)' }}>{number(plan.totals.openPoQty)} u</td>
+                    <td style={{ textAlign: 'right', color: dohTextColor(plan.totals.dohWithPo91d), borderTop: '2px solid var(--border)' }}>
+                      {plan.totals.dohWithPo91d != null ? `${plan.totals.dohWithPo91d.toFixed(1)}d` : '—'}
+                    </td>
+                    <td style={{ textAlign: 'right', color: '#1d4ed8', borderTop: '2px solid var(--border)' }}>{number(plan.totals.planQty)} u</td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* SECTION 1: DEMAND PLANNING & PRODUCTION PLAN */}
       <section className="recent-orders" style={{ padding: 20, marginBottom: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
             <div className="orders-title">Demand Planning &amp; Production Plan (Summary)</div>
             <div className="chart-period">
-              3-Month Sales ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Next {targetCoverDays}d Forecast (No Buffer) · Platform &amp; Box-Type breakdown in CSV / XLSX
+              91d Sales ({plan.windows.last91d?.label}) · 3-Month Trend ({plan.windows.w1.label} → {plan.windows.w2.label} → {plan.windows.w3.label}) · Next {targetCoverDays}d Forecast (No Buffer)
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 11, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <label style={{ fontSize: 11, color: '#475569', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
               Forecast Horizon
               <select value={targetCoverDays} onChange={e => setTargetCoverDays(Number(e.target.value))} style={controlStyle}>
                 <option value={15}>15d (No Buffer)</option>
@@ -445,18 +607,18 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
             change={`Normal: ${number(plan.totals.normalBoxCount)} · White: ${number(plan.totals.whiteBoxCount)}`}
           />
           <StatCard
-            label="Avg Monthly Sales Qty"
+            label="91d Daily RR / Monthly Avg"
             icon="📈"
             color="#22c55e"
-            value={number(plan.totals.avgMonthlySalesQty, 0)}
-            change={`${number(plan.totals.avgMonthlySalesTonnageKg, 0)} KG avg/mo (3-month avg)`}
+            value={`${number(plan.totals.rr91d, 1)} / day`}
+            change={`91d: ${number(plan.totals.sales91dUnits)} u · ${number(plan.totals.avgMonthlySalesQty, 0)} u/mo (${number(plan.totals.avgMonthlySalesTonnageKg, 0)} KG)`}
           />
           <StatCard
-            label="Avg Monthly Sales Tonnage"
-            icon="⚖️"
+            label="Overall DOH (91d RR)"
+            icon="⏱️"
             color="#10b981"
-            value={`${number(plan.totals.avgMonthlySalesTonnageKg, 0)} KG`}
-            change={`${(plan.totals.avgMonthlySalesTonnageKg / 1000).toFixed(2)} MT avg monthly weight`}
+            value={plan.totals.doh91d != null ? `${plan.totals.doh91d.toFixed(1)}d` : '—'}
+            change={`${number(plan.totals.stockHoldQty)} u hold · +PO: ${plan.totals.dohWithPo91d != null ? `${plan.totals.dohWithPo91d.toFixed(1)}d` : '—'}`}
           />
           <StatCard
             label="Stock Hold + Open POs"
@@ -469,7 +631,7 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
           {plan.boxTypeSummary.map(bt => {
-            const color = bt.boxType === 'Normal Box' ? '#22c55e' : '#38bdf8'
+            const color = bt.boxType === 'Normal Box' ? '#15803d' : '#0369a1'
             return (
               <span
                 key={bt.boxType}
@@ -480,13 +642,13 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                   borderRadius: 20,
                   fontSize: 12,
                   fontWeight: 600,
-                  background: `${color}1a`,
+                  background: `${color}14`,
                   color,
-                  border: `1px solid ${color}40`,
+                  border: `1px solid ${color}35`,
                 }}
               >
                 {bt.boxType}: {number(bt.planBoxes)} boxes · {number(bt.planQty)} qty · {number(bt.planTonnageKg, 0)} KG
-                <span style={{ color: '#94a3b8', fontWeight: 500, marginLeft: 6 }}>
+                <span style={{ color: '#475569', fontWeight: 500, marginLeft: 6 }}>
                   ({bt.boxType === 'Normal Box' ? 'Chennai, Coimbatore, TN, Bangalore, Hyderabad' : 'Other Cities'})
                 </span>
               </span>
@@ -511,9 +673,9 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                   fontSize: 11,
                   fontWeight: 700,
                   cursor: 'pointer',
-                  background: active ? (b ? b.bg : 'rgba(59,130,246,0.2)') : '#0f172a',
-                  color: active ? (b ? b.color : '#60a5fa') : '#94a3b8',
-                  border: `1px solid ${active ? (b ? b.border : '#3b82f6') : '#334155'}`,
+                  background: active ? (b ? b.bg : 'rgba(37,99,235,0.14)') : 'var(--bg-elevated)',
+                  color: active ? (b ? b.color : '#1d4ed8') : '#475569',
+                  border: `1px solid ${active ? (b ? b.border : '#2563eb') : 'var(--border)'}`,
                 }}
               >
                 {status} ({count})
@@ -542,9 +704,9 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
       <section className="recent-orders" style={{ padding: 20 }}>
         <div className="orders-header" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
           <div>
-            <div className="orders-title">Platform-Wise &amp; SKU-Wise Inventory Hold, Run Rate &amp; Open PO Refills</div>
+            <div className="orders-title">Platform-Wise &amp; SKU-Wise Inventory Hold, 91d Run Rate &amp; Open PO Refills</div>
             <div className="chart-period">
-              Live warehouse stock hold, days on stock hold (DOH), daily run rate, open PO quantities, appointment dates, and refill actions
+              Live warehouse stock hold, 91-day sales daily run rate (91d Sales ÷ 91), days on stock hold (DOH = Hold ÷ 91d RR), open PO quantities, appointment dates, and refill actions
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -582,9 +744,9 @@ export default function DemandProductionPlanner({ masterPoRows = [], globalPlatf
                   fontSize: 11,
                   fontWeight: 700,
                   cursor: 'pointer',
-                  background: active ? (b ? b.bg : 'rgba(59,130,246,0.2)') : '#0f172a',
-                  color: active ? (b ? b.color : '#60a5fa') : '#94a3b8',
-                  border: `1px solid ${active ? (b ? b.border : '#3b82f6') : '#334155'}`,
+                  background: active ? (b ? b.bg : 'rgba(37,99,235,0.14)') : 'var(--bg-elevated)',
+                  color: active ? (b ? b.color : '#1d4ed8') : '#475569',
+                  border: `1px solid ${active ? (b ? b.border : '#2563eb') : 'var(--border)'}`,
                 }}
               >
                 {status} ({count})

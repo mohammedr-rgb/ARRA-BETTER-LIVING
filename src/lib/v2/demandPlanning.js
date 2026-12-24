@@ -338,7 +338,7 @@ export function buildDemandAndInventoryPlan({
 } = {}) {
   const poData = normalizeMasterPoForPlanning(masterPoRows, aliases)
 
-  // Determine 3 rolling 30-day windows ending on max sales date
+  // Determine 3 rolling 30-day windows AND exact 91-day window (13 weeks inclusive) ending on max sales date
   const maxSalesDate = salesRows.reduce((max, r) => (!max || r.date > max ? r.date : max), '')
   const w3End = maxSalesDate || new Date().toISOString().slice(0, 10)
   const w3Start = shiftIso(w3End, -29)
@@ -346,11 +346,14 @@ export function buildDemandAndInventoryPlan({
   const w2Start = shiftIso(w2End, -29)
   const w1End = shiftIso(w2Start, -1)
   const w1Start = shiftIso(w1End, -29)
+  const sales91dStart = shiftIso(w3End, -90)
+  const minWindowStart = sales91dStart < w1Start ? sales91dStart : w1Start
 
   const windows = {
     w1: { start: w1Start, end: w1End, label: formatWindowLabel(w1Start, w1End) },
     w2: { start: w2Start, end: w2End, label: formatWindowLabel(w2Start, w2End) },
     w3: { start: w3Start, end: w3End, label: formatWindowLabel(w3Start, w3End) },
+    last91d: { start: sales91dStart, end: w3End, days: 91, label: formatWindowLabel(sales91dStart, w3End) },
   }
 
   // Aggregate sales by (platform, signature) and detailed (platform, city, boxType, signature)
@@ -360,7 +363,7 @@ export function buildDemandAndInventoryPlan({
   const sigByPlatCode = new Map()
 
   for (const row of salesRows) {
-    if (!row.date || row.date < w1Start || row.date > w3End) continue
+    if (!row.date || row.date < minWindowStart || row.date > w3End) continue
     const sigInfo = buildCanonicalProductSignature(row.productName, row.variant)
     const sig = sigInfo.signature
     if (row.itemCode) sigByPlatCode.set(`${row.platform}|${row.itemCode}`, sig)
@@ -377,11 +380,15 @@ export function buildDemandAndInventoryPlan({
       signature: sig,
       productName: row.variant ? `${row.productName} (${row.variant})` : row.productName,
       itemCode: row.itemCode,
+      sales91dUnits: 0,
       w1Units: 0,
       w2Units: 0,
       w3Units: 0,
       w3NetRevenue: 0,
       volumeMl: sigInfo.volumeMl,
+    }
+    if (row.date >= sales91dStart) {
+      agg.sales91dUnits += units
     }
     if (row.date >= w3Start) {
       agg.w3Units += units
@@ -392,6 +399,7 @@ export function buildDemandAndInventoryPlan({
       agg.w1Units += units
     }
     salesByPlatSig.set(key, agg)
+    if (row.date < w1Start) continue
 
     // Platform + SKU box-type split weighted by 3-month demand
     const pBoxAgg = boxDemandByPlatSig.get(key) || emptyBoxDem()
@@ -507,7 +515,8 @@ export function buildDemandAndInventoryPlan({
     const w2Units = s?.w2Units ?? 0
     const w3Units = s?.w3Units ?? 0
     const total90dUnits = w1Units + w2Units + w3Units
-    const avgMonthlySalesQty = total90dUnits / 3
+    const sales91dUnits = s?.sales91dUnits ?? total90dUnits
+    const avgMonthlySalesQty = sales91dUnits / 3
     const avgMonthlySalesTonnageKg = avgMonthlySalesQty * kgPerUnit
 
     // Trend-weighted monthly velocity: 50% latest 30d + 30% prior 30d + 20% 60-90d ago
@@ -517,17 +526,20 @@ export function buildDemandAndInventoryPlan({
     const trendMultiplier = trendPct != null ? clamp(1 + (trendPct / 100) * 0.25, 0.80, 1.30) : 1
 
     const forecast30dDemand = Math.round(baseMonthlyVelocity * trendMultiplier)
-    const dailyRunRate = forecast30dDemand / 30
-    const forecast15dDemand = Math.round(dailyRunRate * 15)
+    const rr91d = sales91dUnits / 91
+    const forecastDailyRunRate = forecast30dDemand / 30
+    const dailyRunRate = rr91d
+    const forecast15dDemand = Math.round(forecastDailyRunRate * 15)
     const forecast15dTonnageKg = forecast15dDemand * kgPerUnit
     const forecastTonnageKg = forecast30dDemand * kgPerUnit
     const last30dRunRate = w3Units / 30
 
     const stockHoldQty = inv?.stockHoldQty ?? 0
     const hasStockFeed = Boolean(inv)
-    const daysOnStockHold = dailyRunRate > 0
-      ? stockHoldQty / dailyRunRate
+    const doh91d = rr91d > 0
+      ? stockHoldQty / rr91d
       : (hasStockFeed && stockHoldQty === 0 ? 0 : (inv?.dohCount > 0 ? inv.dohSum / inv.dohCount : null))
+    const daysOnStockHold = doh91d
 
     const masterOpenPoQty = po?.openPoQty ?? 0
     const masterIncomingPoQty = po?.incomingPoQty ?? 0
@@ -538,7 +550,7 @@ export function buildDemandAndInventoryPlan({
     const nextAppointmentDate = po?.nextAppointmentDate ?? null
 
     // Target stock cover = exact forecast horizon (default 15d, zero additional buffer)
-    const grossTargetUnits = Math.round(dailyRunRate * (targetCoverDays + safetyDays))
+    const grossTargetUnits = Math.round(forecastDailyRunRate * (targetCoverDays + safetyDays))
     const netPosition = stockHoldQty + effectiveIncomingPoQty
     const recommendedPlanQty = Math.max(0, grossTargetUnits - netPosition) + noStockBacklogQty
 
@@ -551,17 +563,18 @@ export function buildDemandAndInventoryPlan({
     const normalPlanBoxes = boxesForQty(normalPlanQty, unitsPerBox)
     const whitePlanBoxes = boxesForQty(whitePlanQty, unitsPerBox)
 
-    const daysAfterIncomingPo = dailyRunRate > 0
-      ? (stockHoldQty + effectiveIncomingPoQty) / dailyRunRate
-      : daysOnStockHold
+    const dohWithPo91d = rr91d > 0
+      ? (stockHoldQty + effectiveIncomingPoQty) / rr91d
+      : doh91d
+    const daysAfterIncomingPo = dohWithPo91d
 
     let refillStatus = 'Healthy'
     let refillAction = 'Sufficient cover'
     if (noStockBacklogQty > 0) {
       refillStatus = 'Urgent: No Stock PO'
       refillAction = `Produce & ship ${noStockBacklogQty.toLocaleString('en-IN')} backlog units immediately`
-    } else if (hasStockFeed && stockHoldQty === 0 && effectiveIncomingPoQty === 0 && dailyRunRate > 0) {
-      const targetRefill = Math.max(1, Math.round(dailyRunRate * (targetCoverDays + safetyDays)))
+    } else if (hasStockFeed && stockHoldQty === 0 && effectiveIncomingPoQty === 0 && (rr91d > 0 || forecastDailyRunRate > 0)) {
+      const targetRefill = Math.max(1, grossTargetUnits)
       refillStatus = 'Urgent Refill'
       refillAction = `Out of stock — refill ${targetRefill.toLocaleString('en-IN')} units (${boxesForQty(targetRefill, unitsPerBox)} boxes)`
     } else if (daysOnStockHold != null && daysOnStockHold < targetCoverDays) {
@@ -586,6 +599,7 @@ export function buildDemandAndInventoryPlan({
       signature: sig,
       canonicalName,
       itemCode: s?.itemCode || inv?.itemCode || '',
+      sales91dUnits,
       w1Units,
       w2Units,
       w3Units,
@@ -596,10 +610,14 @@ export function buildDemandAndInventoryPlan({
       forecast15dTonnageKg,
       forecast30dDemand,
       forecastTonnageKg,
+      rr91d,
+      forecastDailyRunRate,
       dailyRunRate,
       last30dRunRate,
       stockHoldQty,
       hasStockFeed,
+      doh91d,
+      dohWithPo91d,
       daysOnStockHold,
       oosNodes: inv?.oosNodes ?? 0,
       totalNodes: inv?.nodes ?? 0,
@@ -684,6 +702,7 @@ export function buildDemandAndInventoryPlan({
       kgPerUnit,
       unitsPerBox,
       platforms: new Set(),
+      sales91dUnits: 0,
       w1Units: 0,
       w2Units: 0,
       w3Units: 0,
@@ -703,6 +722,7 @@ export function buildDemandAndInventoryPlan({
       whiteBoxCount: 0,
     }
     pAgg.platforms.add(platform)
+    pAgg.sales91dUnits += sales91dUnits
     pAgg.w1Units += w1Units
     pAgg.w2Units += w2Units
     pAgg.w3Units += w3Units
@@ -726,11 +746,12 @@ export function buildDemandAndInventoryPlan({
   }
 
   const productionPlanRows = [...skuPlanMap.values()].map(r => {
-    const avgMonthlySalesQty = (r.w1Units + r.w2Units + r.w3Units) / 3
+    const avgMonthlySalesQty = r.sales91dUnits / 3
     const avgMonthlySalesTonnageKg = avgMonthlySalesQty * r.kgPerUnit
     const forecast15dTonnageKg = r.forecast15dDemand * r.kgPerUnit
     const forecastTonnageKg = r.forecast30dDemand * r.kgPerUnit
-    const dailyRunRate = r.forecast30dDemand / 30
+    const rr91d = r.sales91dUnits / 91
+    const dailyRunRate = rr91d
     const priorAvg = (r.w1Units + r.w2Units) / 2
     const trendPct = priorAvg > 0 ? ((r.w3Units - priorAvg) / priorAvg) * 100 : null
     const netPosition = r.stockHoldQty + r.incomingPoQty
@@ -753,10 +774,12 @@ export function buildDemandAndInventoryPlan({
     return {
       ...r,
       platforms: [...r.platforms].sort(),
+      sales91dUnits: r.sales91dUnits,
       avgMonthlySalesQty,
       avgMonthlySalesTonnageKg,
       forecast15dTonnageKg,
       forecastTonnageKg,
+      rr91d,
       dailyRunRate,
       trendPct,
       netPosition,
@@ -887,6 +910,7 @@ export function buildDemandAndInventoryPlan({
   })
 
   const totals = productionPlanRows.reduce((acc, r) => ({
+    sales91dUnits: acc.sales91dUnits + r.sales91dUnits,
     w1Units: acc.w1Units + r.w1Units,
     w2Units: acc.w2Units + r.w2Units,
     w3Units: acc.w3Units + r.w3Units,
@@ -914,6 +938,7 @@ export function buildDemandAndInventoryPlan({
     whiteBoxCount: acc.whiteBoxCount + r.whiteBoxCount,
     whiteBoxTonnageKg: acc.whiteBoxTonnageKg + r.whiteBoxTonnageKg,
   }), {
+    sales91dUnits: 0,
     w1Units: 0,
     w2Units: 0,
     w3Units: 0,
@@ -941,6 +966,64 @@ export function buildDemandAndInventoryPlan({
     whiteBoxCount: 0,
     whiteBoxTonnageKg: 0,
   })
+  totals.rr91d = totals.sales91dUnits / 91
+  totals.rr30d = totals.w3Units / 30
+  totals.doh91d = totals.rr91d > 0 ? totals.stockHoldQty / totals.rr91d : null
+  totals.dohWithPo91d = totals.rr91d > 0 ? (totals.stockHoldQty + totals.incomingPoQty) / totals.rr91d : null
+
+  // Platform-Wise Summary Rollup (91-day Sales RR, Stock Hold, DOH, Open POs, 15d Plan)
+  const platSummaryMap = new Map()
+  for (const row of platformSkuInventory) {
+    const agg = platSummaryMap.get(row.platform) || {
+      platform: row.platform,
+      skuCount: 0,
+      sales91dUnits: 0,
+      w1Units: 0,
+      w2Units: 0,
+      w3Units: 0,
+      stockHoldQty: 0,
+      oosNodes: 0,
+      totalNodes: 0,
+      openPoQty: 0,
+      incomingPoQty: 0,
+      noStockBacklogQty: 0,
+      forecast15dDemand: 0,
+      recommendedPlanQty: 0,
+      recommendedBoxes: 0,
+      recommendedTonnageKg: 0,
+    }
+    agg.skuCount += 1
+    agg.sales91dUnits += row.sales91dUnits || 0
+    agg.w1Units += row.w1Units || 0
+    agg.w2Units += row.w2Units || 0
+    agg.w3Units += row.w3Units || 0
+    agg.stockHoldQty += row.stockHoldQty || 0
+    agg.oosNodes += row.oosNodes || 0
+    agg.totalNodes += row.totalNodes || 0
+    agg.openPoQty += row.openPoQty || 0
+    agg.incomingPoQty += row.incomingPoQty || 0
+    agg.noStockBacklogQty += row.noStockBacklogQty || 0
+    agg.forecast15dDemand += row.forecast15dDemand || 0
+    agg.recommendedPlanQty += row.recommendedPlanQty || 0
+    agg.recommendedBoxes += row.recommendedBoxes || 0
+    agg.recommendedTonnageKg += row.recommendedTonnageKg || 0
+    platSummaryMap.set(row.platform, agg)
+  }
+  const platformSummaryRows = [...platSummaryMap.values()]
+    .map(p => {
+      const rr91d = p.sales91dUnits / 91
+      const rr30d = p.w3Units / 30
+      const doh91d = rr91d > 0 ? p.stockHoldQty / rr91d : (p.stockHoldQty === 0 ? 0 : null)
+      const dohWithPo91d = rr91d > 0 ? (p.stockHoldQty + p.incomingPoQty) / rr91d : doh91d
+      return {
+        ...p,
+        rr91d,
+        rr30d,
+        doh91d,
+        dohWithPo91d,
+      }
+    })
+    .sort((a, b) => b.rr91d - a.rr91d || b.stockHoldQty - a.stockHoldQty)
 
   const boxTypeSummary = [
     {
@@ -969,6 +1052,7 @@ export function buildDemandAndInventoryPlan({
     productionPlanRows,
     platformBoxPlanRows,
     platformBoxSummary,
+    platformSummaryRows,
     detailedPlanRows,
     boxTypeSummary,
     platformSkuInventory,
@@ -1151,7 +1235,8 @@ export function buildDetailedPlanWorkbookSheets(plan) {
   const refillsAoa = [
     [
       'Platform', 'Product / SKU', 'Item Code', 'Stock Hold Qty', 'OOS Nodes', 'Total Nodes',
-      'Daily Run Rate', 'Days on Stock Hold', 'Open PO Qty', 'Incoming PO Qty', 'No Stock Backlog Qty',
+      '91d Sales Qty', '30d Sales Qty', 'Daily RR (91d)', 'Days on Stock Hold (DOH)', 'DOH (Stock + Open PO)',
+      'Open PO Qty', 'Incoming PO Qty', 'No Stock Backlog Qty',
       '15d Forecast Qty', '15d Plan Qty', '15d Plan Boxes', '15d Plan Tonnage (KG)',
       'Open PO Numbers', 'Next Appointment Date', 'Refill Status', 'Refill Action',
     ],
@@ -1162,8 +1247,11 @@ export function buildDetailedPlanWorkbookSheets(plan) {
       Math.round(p.stockHoldQty),
       p.oosNodes,
       p.totalNodes,
-      round1(p.dailyRunRate),
+      Math.round(p.sales91dUnits ?? 0),
+      Math.round(p.w3Units ?? 0),
+      round1(p.rr91d ?? p.dailyRunRate),
       p.daysOnStockHold != null ? round1(p.daysOnStockHold) : '',
+      p.dohWithPo91d != null ? round1(p.dohWithPo91d) : '',
       Math.round(p.openPoQty),
       Math.round(p.incomingPoQty),
       Math.round(p.noStockBacklogQty),

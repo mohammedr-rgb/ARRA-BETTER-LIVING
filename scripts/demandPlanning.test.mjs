@@ -105,10 +105,20 @@ test('computes 3-month trend 15d forecast with zero buffer, platform+box plan, a
   assert.equal(plan.targetCoverDays, 15)
   const swiggyPouch = plan.platformSkuInventory.find(r => r.platform === 'Swiggy Instamart')
   assert.ok(swiggyPouch)
+  assert.equal(plan.windows.last91d.days, 91)
+  assert.equal(swiggyPouch.sales91dUnits, 750)
+  assert.ok(Math.abs(swiggyPouch.rr91d - 750 / 91) < 1e-9)
+  assert.ok(Math.abs(swiggyPouch.doh91d - 40 / (750 / 91)) < 1e-9)
   assert.ok(swiggyPouch.forecast15dDemand > 130)
   assert.equal(swiggyPouch.incomingPoQty, 50)
   assert.equal(swiggyPouch.nextAppointmentDate, '2026-12-19')
   assert.ok(swiggyPouch.recommendedPlanQty > 0)
+
+  const swiggyPlatSummary = plan.platformSummaryRows.find(r => r.platform === 'Swiggy Instamart')
+  assert.ok(swiggyPlatSummary)
+  assert.equal(swiggyPlatSummary.sales91dUnits, 750)
+  assert.equal(swiggyPlatSummary.stockHoldQty, 40)
+  assert.ok(Math.abs(swiggyPlatSummary.doh91d - 40 / (750 / 91)) < 1e-9)
 
   const blinkitBottle = plan.platformSkuInventory.find(r => r.platform === 'Blinkit')
   assert.ok(blinkitBottle)
@@ -150,7 +160,31 @@ test('computes 3-month trend 15d forecast with zero buffer, platform+box plan, a
   assert.match(csvText, /Normal Box/)
   assert.match(csvText, /White Box/)
   assert.match(csvText, /15d Forecast Qty/)
+  assert.match(csvText, /91d Sales Qty/)
+  assert.match(csvText, /Daily RR \(91d\)/)
   assert.match(csvText, /Plan Tonnage \(KG\)/)
+})
+
+test('includes day -90 (full 91 inclusive days) in 91-day sales RR & DOH and excludes day -91', () => {
+  const plan = buildDemandAndInventoryPlan({
+    aliases: ALIASES,
+    salesRows: [
+      // maxSalesDate = 2026-12-23 -> 91d start inclusive = 2026-09-24
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", date: '2026-09-23', units: 500 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", date: '2026-09-24', units: 91 },
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", date: '2026-12-23', units: 91 },
+    ],
+    inventoryRows: [
+      { platform: 'Swiggy Instamart', productName: "GEM'S GOLD Cold Pressed Groundnut oil Pouch 1.0 ltr", stockQty: 40 },
+    ],
+  })
+  assert.equal(plan.windows.last91d.start, '2026-09-24')
+  assert.equal(plan.windows.last91d.end, '2026-12-23')
+  const row = plan.platformSkuInventory.find(r => r.platform === 'Swiggy Instamart')
+  assert.equal(row.sales91dUnits, 182)
+  assert.equal(row.rr91d, 2)
+  assert.equal(row.doh91d, 20)
+  assert.equal(row.daysOnStockHold, 20)
 })
 
 test('classifies Normal Box vs White Box uniformly across cities and Amazon Vendor', () => {

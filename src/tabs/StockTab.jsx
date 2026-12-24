@@ -1471,11 +1471,13 @@ export default function StockTab() {
     })
   }, [channelInventory, channelInvPlatform, channelInvCity, channelInvStock, searchQuery])
 
+  const channelSales = useMemo(() => feed?.sourceData?.sales || [], [feed?.sourceData?.sales])
+
   const channelInvPlatformStats = useMemo(() => {
     const byPlat = new Map()
     for (const row of channelInventory) {
       const plat = row.platform || 'Other'
-      const cur = byPlat.get(plat) || { platform: plat, nodes: 0, oos: 0, units: 0, openPoQty: 0, latestDate: '' }
+      const cur = byPlat.get(plat) || { platform: plat, nodes: 0, oos: 0, units: 0, openPoQty: 0, latestDate: '', sales91dUnits: 0 }
       cur.nodes++
       if (row.stockQty != null && row.stockQty <= 0) cur.oos++
       cur.units += row.stockQty || 0
@@ -1483,8 +1485,25 @@ export default function StockTab() {
       if (!cur.latestDate || row.date > cur.latestDate) cur.latestDate = row.date
       byPlat.set(plat, cur)
     }
-    return [...byPlat.values()].sort((a, b) => b.units - a.units)
-  }, [channelInventory])
+    const maxSalesDate = channelSales.reduce((m, r) => (!m || (r.date && r.date > m) ? r.date : m), '')
+    if (maxSalesDate) {
+      const d = new Date(Date.parse(`${maxSalesDate}T00:00:00Z`))
+      d.setUTCDate(d.getUTCDate() - 90)
+      const start91d = d.toISOString().slice(0, 10)
+      for (const s of channelSales) {
+        if (!s.date || s.date < start91d || s.date > maxSalesDate) continue
+        const cur = byPlat.get(s.platform)
+        if (cur) cur.sales91dUnits += s.units || 0
+      }
+    }
+    return [...byPlat.values()]
+      .map(p => {
+        const rr91d = p.sales91dUnits / 91
+        const doh91d = rr91d > 0 ? p.units / rr91d : null
+        return { ...p, rr91d, doh91d }
+      })
+      .sort((a, b) => b.units - a.units)
+  }, [channelInventory, channelSales])
 
   const channelInvColumns = [
     {
@@ -2311,8 +2330,12 @@ export default function StockTab() {
                     {Math.round(p.units).toLocaleString()} units
                   </div>
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-                    {p.nodes.toLocaleString()} SKU/store nodes · <span style={{ color: p.oos > 0 ? '#f87171' : '#4ade80', fontWeight: 700 }}>{p.oos} OOS</span>
+                    {p.nodes.toLocaleString()} SKU/store nodes · <span style={{ color: p.oos > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>{p.oos} OOS</span>
                     {p.openPoQty > 0 ? ` · ${Math.round(p.openPoQty).toLocaleString()} open PO` : ''}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#475569', marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span>91d RR: <strong style={{ color: '#0369a1' }}>{p.rr91d.toFixed(1)}/d</strong> ({Math.round(p.sales91dUnits).toLocaleString()}u)</span>
+                    <span>DOH: <strong style={{ color: p.doh91d != null && p.doh91d < 14 ? '#b45309' : '#15803d' }}>{p.doh91d != null ? `${p.doh91d.toFixed(1)}d` : '—'}</strong></span>
                   </div>
                 </div>
               ))}
