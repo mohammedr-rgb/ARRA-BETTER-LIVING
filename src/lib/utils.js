@@ -61,6 +61,7 @@ const MASTER_PO_HEADER_ALIASES = [
   ['Rejected QTY', 'Rejected Qty'],
   ['DN Amount', 'DN amount'],
   ['GRN Details', 'GRN details'],
+  ['RTO Value At Risk', 'RTO Value at Risk'],
 ]
 
 export function parseCSVRaw(text) {
