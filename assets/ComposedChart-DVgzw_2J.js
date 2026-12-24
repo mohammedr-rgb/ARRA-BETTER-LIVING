@@ -1,1 +1,0 @@
-import{$ as e,X as t}from"./ui-dy7e3s_J.js";import{n,tt as r}from"./BarChart-C0w2BSVZ.js";var i=e(t()),a=[`axis`],o=(0,i.forwardRef)((e,t)=>i.createElement(n,{chartName:`ComposedChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:r,categoricalChartProps:e,ref:t}));export{o as t};
