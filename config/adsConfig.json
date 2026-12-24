@@ -29,7 +29,7 @@
     },
     {
       "id": "ads-blinkit-seller-listing",
-      "tab": "Ads - Blinkit Seller PRODUCT_LISTING",
+      "tab": "Ads - Blinkit Seller Product Listing",
       "gid": "1772848100",
       "platform": "Blinkit",
       "account_type": "Seller",
@@ -38,7 +38,7 @@
     },
     {
       "id": "ads-blinkit-seller-reco",
-      "tab": "Ads - Blinkit Seller PRODUCT_RECOMMENDATION",
+      "tab": "Ads - Blinkit Seller Product Recommendation",
       "gid": "101860314",
       "platform": "Blinkit",
       "account_type": "Seller",
@@ -47,7 +47,7 @@
     },
     {
       "id": "ads-blinkit-seller-booster",
-      "tab": "Ads - Blinkit Seller BRAND_BOOSTER",
+      "tab": "Ads - Blinkit Seller Brand Booster",
       "gid": "1880180610",
       "platform": "Blinkit",
       "account_type": "Seller",
@@ -65,7 +65,7 @@
     },
     {
       "id": "ads-blinkit-vendor-listing",
-      "tab": "Ads - Blinkit Vendor PRODUCT_LISTING",
+      "tab": "Ads - Blinkit Vendor Product Listing",
       "gid": "316457874",
       "platform": "Blinkit",
       "account_type": "Vendor",
@@ -74,7 +74,7 @@
     },
     {
       "id": "ads-blinkit-vendor-reco",
-      "tab": "Ads - Blinkit Vendor PRODUCT_RECOMMENDATION",
+      "tab": "Ads - Blinkit Vendor Product Recommendation",
       "gid": "1193611105",
       "platform": "Blinkit",
       "account_type": "Vendor",

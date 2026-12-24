@@ -1,4 +1,4 @@
-import { normalizeAlias, salesDate, salesNumber } from './salesPrimitives.js'
+import { MONTH_NAME_MAP, normalizeAlias, parseMonthNameNumber, salesDate, salesNumber } from './salesPrimitives.js'
 import {
   buildCanonicalProductSignature,
   buildCityCompetitorProfile,
@@ -84,16 +84,26 @@ function rowHasContent(row) {
 }
 
 function isRepeatedHeader(row, mapping) {
-  return ['productCode', 'productName', 'date', 'units', 'grossValue', 'netSales', 'stockQty'].some(key => {
+  return ['productCode', 'productName', 'date', 'units', 'grossValue', 'netSales', 'stockQty', 'campaignName', 'month', 'spend'].some(key => {
     const header = mapping?.[key]
     return header && String(row?.[header] || '').trim().toLowerCase() === String(header).trim().toLowerCase()
   })
 }
 
 function isTotalRow(row, mapping) {
-  const code = String(row?.[mapping?.productCode] ?? '').trim()
-  const name = String(row?.[mapping?.productName] ?? '').trim()
-  return !code && /^(grand\s+)?total(?:\s+sales)?$/i.test(name)
+  const code = String(row?.[mapping?.productCode] ?? row?.[mapping?.campaignId] ?? '').trim()
+  const name = String(
+    row?.[mapping?.productName] ??
+    row?.[mapping?.campaignName] ??
+    (mapping?.campaignNameFallback ? row?.[mapping.campaignNameFallback] : '') ??
+    ''
+  ).trim()
+  const monthCell = String(
+    row?.[mapping?.month] ??
+    (mapping?.monthFallback ? row?.[mapping.monthFallback] : '') ??
+    ''
+  ).trim()
+  return (!code && /^(grand\s+)?total(?:\s+sales)?$/i.test(name)) || /^(grand\s+)?total$/i.test(monthCell)
 }
 
 function validDate(year, month, day) {
@@ -103,7 +113,12 @@ function validDate(year, month, day) {
 }
 
 function sourceDate(row, source, mapping) {
-  if (mapping.date) return salesDate(row[mapping.date], source.dateFormat)
+  if (mapping.date) {
+    const monthHint = source.dateFormat === 'mixed-blinkit'
+      ? (row[mapping.dateMonthHint || 'Month'] ?? row['Month'])
+      : undefined
+    return salesDate(row[mapping.date], source.dateFormat, monthHint ? { monthHint } : undefined)
+  }
   if (mapping.dateDay && mapping.dateMonth && mapping.dateYear) {
     const monthText = String(row[mapping.dateMonth] || '').trim()
     const monthName = new Date(`${monthText} 1, 2000`).getMonth()
@@ -297,21 +312,6 @@ export function normalizeParitySource(source, rows, mapping = source?.mapping ||
   return { rows: accepted, latestDate }
 }
 
-const MONTH_NAME_MAP = {
-  jan: 1, january: 1,
-  feb: 2, february: 2,
-  mar: 3, march: 3,
-  apr: 4, april: 4,
-  may: 5,
-  jun: 6, june: 6,
-  jul: 7, july: 7,
-  aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9,
-  oct: 10, october: 10,
-  nov: 11, november: 11,
-  dec: 12, december: 12,
-}
-
 export function classifySalesChannel(platform, productName = '', brand = '') {
   if (platform === 'Blinkit') {
     return /\bn\.?\s*t\.?\s*h\b/i.test(`${productName || ''} ${brand || ''}`)
@@ -321,7 +321,7 @@ export function classifySalesChannel(platform, productName = '', brand = '') {
   return platform || 'Other'
 }
 
-export function parseAdsMonth(value) {
+export function parseAdsMonth(value, { defaultYear = null } = {}) {
   const text = String(value ?? '').trim()
   if (!text) return null
   const ym = text.match(/^(\d{4})[-/](\d{1,2})/)
@@ -330,11 +330,38 @@ export function parseAdsMonth(value) {
     return m >= 1 && m <= 12 ? `${ym[1]}-${String(m).padStart(2, '0')}` : null
   }
   const named = text.match(/^([a-z]{3,9})[-\s,/]+(\d{2,4})$/i)
-  if (!named) return null
-  const m = MONTH_NAME_MAP[named[1].toLowerCase()]
-  if (!m) return null
-  const y = Number(named[2]) < 100 ? 2000 + Number(named[2]) : Number(named[2])
-  return `${y}-${String(m).padStart(2, '0')}`
+  if (named) {
+    const m = MONTH_NAME_MAP[named[1].toLowerCase()]
+    if (!m) return null
+    const y = Number(named[2]) < 100 ? 2000 + Number(named[2]) : Number(named[2])
+    return `${y}-${String(m).padStart(2, '0')}`
+  }
+  if (defaultYear) {
+    const monthOnly = parseMonthNameNumber(text)
+    if (monthOnly && !/^\d+$/.test(text)) {
+      return `${defaultYear}-${String(monthOnly).padStart(2, '0')}`
+    }
+  }
+  return null
+}
+
+function inferAdsSheetYear(rows, mapping) {
+  let maxYear = 0
+  for (const raw of rows || []) {
+    const rawMonth = raw?.[mapping.month || 'Month'] ?? (mapping.monthFallback ? raw?.[mapping.monthFallback] : '')
+    const explicit = parseAdsMonth(rawMonth)
+    if (explicit) {
+      const y = Number(explicit.slice(0, 4))
+      if (y > maxYear) maxYear = y
+    }
+    const rawStart = raw?.[mapping.startDate || 'Start Date'] ?? raw?.['CAMPAIGN_START_DATE']
+    const startIso = rawStart ? salesDate(rawStart, 'day-first-auto') : null
+    if (startIso) {
+      const y = Number(startIso.slice(0, 4))
+      if (y > maxYear) maxYear = y
+    }
+  }
+  return maxYear || new Date().getFullYear()
 }
 
 function resolveAdsCampaignMonth(startIso, endIso) {
@@ -353,8 +380,11 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
   const accepted = []
   let totalSpend = 0
   let latestPeriod = ''
+  const defaultYear = (source?.granularity === 'month' || (!mapping.date && mapping.month))
+    ? inferAdsSheetYear(rows, mapping)
+    : null
   for (const raw of rows || []) {
-    if (!rowHasContent(raw) || isTotalRow(raw, mapping)) continue
+    if (!rowHasContent(raw) || isRepeatedHeader(raw, mapping) || isTotalRow(raw, mapping)) continue
     let date = null
     let month = null
     let campaignStartDate = null
@@ -373,12 +403,13 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
       if (!date) continue
       month = date.slice(0, 7)
     } else {
-      month = parseAdsMonth(raw[mapping.month || 'Month'])
+      const rawMonthCell = raw[mapping.month || 'Month'] ?? (mapping.monthFallback ? raw[mapping.monthFallback] : undefined)
       const rawStart = raw[mapping.startDate || 'CAMPAIGN_START_DATE']
       const rawEnd = raw[mapping.endDate || 'CAMPAIGN_END_DATE']
-      const campaignFmt = source?.dateFormat && source.dateFormat !== 'month-name-year' ? source.dateFormat : 'month-first'
+      const campaignFmt = source?.dateFormat && source.dateFormat !== 'month-name-year' ? source.dateFormat : 'day-first-auto'
       campaignStartDate = rawStart ? salesDate(rawStart, campaignFmt) : null
       campaignEndDate = rawEnd ? salesDate(rawEnd, campaignFmt) : null
+      month = parseAdsMonth(rawMonthCell, { defaultYear })
       if (!month) {
         month = resolveAdsCampaignMonth(campaignStartDate, campaignEndDate)
       }
@@ -412,12 +443,18 @@ export function normalizeAdsSource(source, rows, mapping = source?.mapping || {}
     if (period > latestPeriod) latestPeriod = period
     totalSpend += spend
 
+    const campaignName = String(
+      raw[mapping.campaignName] ??
+      (mapping.campaignNameFallback ? raw[mapping.campaignNameFallback] : '') ??
+      ''
+    ).trim()
+
     accepted.push({
       platform,
       salesChannel,
       adType,
       campaignId: String(raw[mapping.campaignId] ?? '').trim(),
-      campaignName: String(raw[mapping.campaignName] ?? '').trim(),
+      campaignName,
       brand: String(raw[mapping.brand] ?? '').trim(),
       granularity: date ? 'day' : 'month',
       date,

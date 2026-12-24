@@ -22,15 +22,19 @@ export function readSalesFeedConfig() {
       skuMaster: saved.skuMaster || {},
       sources: defaultConfig.sources.map(source => {
         const override = saved.sources?.find(row => row.id === source.id) || {}
-        // Upgrade legacy monthly ads-instamart cache when defaultConfig switched to daily Date schema
+        // Upgrade cached overrides whenever sheet tab names, date formats, or column schemas migrate in defaultConfig
+        if (override.tab && override.tab !== source.tab) {
+          return structuredClone(source)
+        }
         if (source.id === 'ads-instamart' && source.granularity === 'day' && override.granularity === 'month' && override.mapping?.month === 'Month') {
           return structuredClone(source)
         }
-        // Upgrade legacy sales sheet column mappings when sheets migrated to NLC COST / Offer Cost / Final NET / NET / Profit/ Loss / PRD-SOLD / Net( After Commisions)
         if (
-          (source.id === 'insta-sales' && (!override.mapping?.netUnitSales || !override.mapping?.sheetUnitProfitLoss || override.mapping?.invoiceUnitCost === 'Inv')) ||
-          (source.id === 'blinkit-sales' && (override.mapping?.netSales === 'Net' || !override.mapping?.netAfterCommission)) ||
-          (source.id === 'amazon-sales' && (override.mapping?.netSales === 'Final net' || !override.mapping?.sheetGemPnl || override.mapping?.units === 'grossUnits'))
+          (source.id === 'insta-sales' && (!override.mapping?.netUnitSales || !override.mapping?.sheetUnitProfitLoss || override.mapping?.invoiceUnitCost === 'Inv' || override.mapping?.invoiceCost === 'Inv Sold')) ||
+          (source.id === 'blinkit-sales' && (override.dateFormat !== source.dateFormat || override.mapping?.netSales === 'Net' || !override.mapping?.netAfterCommission || override.mapping?.offerValue === 'OFFER VALUE')) ||
+          (source.id === 'amazon-sales' && (override.mapping?.netSales === 'Final net' || !override.mapping?.sheetGemPnl || override.mapping?.units === 'grossUnits')) ||
+          (source.id === 'ads-amazon' && (override.mapping?.month === 'Month-Year' || override.mapping?.spend === 'Total cost')) ||
+          (source.kind === 'inventory' && source.dateFormat === 'day-first-auto' && override.dateFormat === 'month-first-auto')
         ) {
           return structuredClone(source)
         }

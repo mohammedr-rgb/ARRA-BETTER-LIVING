@@ -11,7 +11,8 @@ import { readSalesFeedConfig, SALES_SETTINGS_KEY, SalesFeedContext } from './sal
 
 const CONSULTANT_SOURCE = {
   id: 'consultant-working',
-  tab: 'Consultant working',
+  tab: 'Consultant Working',
+  gid: '659559226',
   kind: 'po_working',
   headerRow: 1,
 }

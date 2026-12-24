@@ -7,7 +7,7 @@ import { normalizeAlias } from './v2/salesPrimitives.js'
 
 export const PRICING_SPREADSHEET_ID = '14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI'
 export const PRICING_DETAILS_GID = '1200702496'
-export const PRICING_DETAILS_TAB = 'Pricing Details '
+export const PRICING_DETAILS_TAB = 'Pricing Details'
 
 export const ADS_COST_PER_UNIT = 10
 export const OFFICE_EXPENSE_PER_UNIT = 5

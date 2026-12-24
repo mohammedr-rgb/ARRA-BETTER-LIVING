@@ -82,3 +82,25 @@ test('delivery rate distinguishes pending-only from resolved orders', () => {
   assert.equal(deliveryRatePercent(3, 0), 100)
   assert.equal(deliveryRatePercent(2, 1), 67)
 })
+
+test('parseCSV aliases live Master PO Data spaced headers to legacy keys and computes fill rate', () => {
+  const csv = [
+    'Date (MM-DD-YYYY),PO Number,Platform,Status,Facility Name,PO QTY,Delivered QTY,Rejected QTY,PO Value With Tax,PO Released Date (MM-DD-YYYY),Appointment Date (MM-DD-YYYY),Actual Delivery Date (MM-DD-YYYY),Expiry Date (MM-DD-YYYY),RTO Received Date (MM-DD-YYYY),DN Amount,GRN Details',
+    '12-20-2026,PO-901,Blinkit,Delivered,BLR B2,100,90,10,45000,12-18-2026,12-20-2026,12-20-2026,12-30-2026,,500,GRN-77',
+  ].join('\n')
+  const rows = parseCSV(csv)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]['DATE(MM-DD-YYYY)'], '12-20-2026')
+  assert.equal(rows[0]['FacilityName'], 'BLR B2')
+  assert.equal(rows[0]['PO Qty'], '100')
+  assert.equal(rows[0]['PO Value with Tax'], '45000')
+  assert.equal(rows[0]['PO Released Date(MM-DD-YYYY)'], '12-18-2026')
+  assert.equal(rows[0]['Appointment Date(MM-DD-YYYY)'], '12-20-2026')
+  assert.equal(rows[0]['Actual Delivery Date(MM-DD-YYYY)'], '12-20-2026')
+  assert.equal(rows[0]['Expiry Date(MM-DD-YYYY)'], '12-30-2026')
+  assert.equal(rows[0]['RTO Received Date(MM-DD-YYYY)'], '')
+  assert.equal(rows[0]['Rejected Qty'], '10')
+  assert.equal(rows[0]['DN amount'], '500')
+  assert.equal(rows[0]['GRN details'], 'GRN-77')
+  assert.equal(calcFillRate(rows), 90)
+})

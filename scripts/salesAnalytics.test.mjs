@@ -644,3 +644,87 @@ test('normalizeSalesSource parses updated live sheet schemas (Instamart Selling 
   assert.equal(blinkit.rows[0].commissionValue, 700) // 3143 - 2443
   assert.equal(blinkit.rows[0].offerValue, 244) // 2443 - 2199
 })
+
+test('handles mixed-blinkit dates with Month hints, updated Raw Sales - Insta costs, and DD/MM/YYYY inventory headers', () => {
+  const blinkitMixed = normalizeSalesSource(
+    { id: 'blinkit-sales', platform: 'Blinkit', dateFormat: 'mixed-blinkit' },
+    [
+      { date: '8/20/2026', Month: 'August', city_name: 'Bangalore', item_id: '101', SKU: 'GN 1L', qty_sold: '2', mrp: '900', 'Final NET( After offer spend)': '600', 'Blinkitt vendor Offer': '50' },
+      { date: '22-12-2026', Month: 'December', city_name: 'Bangalore', item_id: '101', SKU: 'GN 1L', qty_sold: '3', mrp: '1350', 'Final NET( After offer spend)': '900', 'Blinkitt vendor Offer': '75' },
+      { date: '12-10-2026', Month: 'December', city_name: 'Chennai', item_id: '102', SKU: 'SS 1L', qty_sold: '1', mrp: '450', 'Final NET( After offer spend)': '300', 'Blinkitt vendor Offer': '0' },
+    ],
+    {
+      productCode: 'item_id',
+      productName: 'SKU',
+      date: 'date',
+      dateMonthHint: 'Month',
+      city: 'city_name',
+      units: 'qty_sold',
+      grossValue: 'mrp',
+      netSales: 'Final NET( After offer spend)',
+      offerValue: 'Blinkitt vendor Offer',
+    },
+  )
+  assert.equal(blinkitMixed.rows.length, 3)
+  assert.deepEqual(blinkitMixed.rows.map(r => r.date), ['2026-08-20', '2026-12-22', '2026-12-10'])
+  assert.equal(blinkitMixed.rows[1].offerValue, 75)
+
+  const instaUpdated = normalizeSalesSource(
+    { id: 'insta-sales', platform: 'Swiggy Instamart', dateFormat: 'year-first' },
+    [{
+      ORDERED_DATE: '2026-12-23',
+      CITY: 'Hyderabad',
+      ITEM_CODE: '240961',
+      PRODUCT_NAME: "Gem's Gold Oil 1L",
+      UNITS_SOLD: '4',
+      GMV: '1800',
+      'NLC COST': '300',
+      'Selling Cost': '380',
+      'Offer Cost': '340',
+      'Production cost': '220',
+      'Profit/ Loss': '120',
+    }],
+    {
+      productCode: 'ITEM_CODE',
+      productName: 'PRODUCT_NAME',
+      date: 'ORDERED_DATE',
+      city: 'CITY',
+      units: 'UNITS_SOLD',
+      grossValue: 'GMV',
+      invoiceUnitCost: 'NLC COST',
+      sellingUnitCost: 'Selling Cost',
+      netUnitSales: 'Offer Cost',
+      gemUnitCost: 'Production cost',
+      purchaseUnitCost: 'Production cost',
+      sheetUnitProfitLoss: 'Profit/ Loss',
+    },
+  )
+  assert.equal(instaUpdated.rows[0].date, '2026-12-23')
+  assert.equal(instaUpdated.rows[0].invoiceCost, 1200)
+  assert.equal(instaUpdated.rows[0].netSales, 1360)
+  assert.equal(instaUpdated.rows[0].purchaseCost, 880)
+  assert.equal(instaUpdated.rows[0].offerValue, 160) // 380*4 - 340*4
+  assert.equal(instaUpdated.rows[0].sheetGemPnl, 480) // 120*4
+
+  const invRes = normalizeInventorySource(
+    { id: 'insta-inv', platform: 'Swiggy Instamart', dateFormat: 'day-first-auto' },
+    [
+      { Date: '23/12/2026', City: 'Bangalore', 'Facility Name': 'BLR POD 1', 'SKU Code': 'SKU1', 'SKU Description': 'Oil 1L', L2: 'Edible Oil', 'Warehouse QTY Available': '42', 'Days on Hand': '9', 'Open PO Quantity': '20', 'Potential GMV Loss': '500' },
+    ],
+    {
+      date: 'Date',
+      city: 'City',
+      cluster: 'Facility Name',
+      productCode: 'SKU Code',
+      productName: 'SKU Description',
+      category: 'L2',
+      stockQty: 'Warehouse QTY Available',
+      daysOnHand: 'Days on Hand',
+      openPoQty: 'Open PO Quantity',
+      potentialGmvLoss: 'Potential GMV Loss',
+    },
+  )
+  assert.equal(invRes.latestDate, '2026-12-23')
+  assert.equal(invRes.rows[0].stockQty, 42)
+  assert.equal(invRes.rows[0].openPoQty, 20)
+})

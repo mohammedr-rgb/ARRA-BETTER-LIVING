@@ -821,3 +821,73 @@ test('reconcileInstamartRollupRows preserves real YYYY-MM-01 daily rows added al
   assert.equal(res.health.reconciledRollups?.[0]?.droppedDups, 1)
   assert.equal(res.health.reconciledRollups?.[0]?.movedCount, 1)
 })
+
+test('parses updated Ads - Amazon Vendor schema (month-only labels, repeated headers, Total rows) and skips blank-Date Instamart rows', () => {
+  const amazonCfg = {
+    id: 'ads-amazon-vendor',
+    tab: 'Ads - Amazon Vendor',
+    platform: 'Amazon',
+    account_type: 'Vendor',
+    ad_type: 'AMAZON_VENDOR_ADS',
+    granularity: 'month',
+  }
+  const amazonGrid = [
+    ['Month', 'Campaign Name', 'Start Date', 'Budget Amount', 'Clicks', 'Impressions', 'Ad Revenue', 'Ad Spend', 'Total Orders', 'ACOS', 'ROAS', 'CVR %', 'CTR %', 'CPC', 'Top-of-search Impression', 'Purchase (NTB)', '% Purchases (NTB)', 'Sales (NTB)', '% Sales (NTB)', 'CPM', 'Viewable Impresson'],
+    ['September', 'GN 1L SP', '01-09-2026', '5000', '120', '24000', '18000', '3000', '45', '16.67%', '6.0', '37.5%', '0.50%', '25', '12%', '18', '40%', '7200', '40%', '125', '19000'],
+    ['Total', '', '', '5000', '120', '24000', '18000', '3000', '45', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['Month', 'Campaign Name', 'Start Date', 'Budget Amount', 'Clicks', 'Impressions', 'Ad Revenue', 'Ad Spend', 'Total Orders', 'ACOS', 'ROAS', 'CVR %', 'CTR %', 'CPC', 'Top-of-search Impression', 'Purchase (NTB)', '% Purchases (NTB)', 'Sales (NTB)', '% Sales (NTB)', 'CPM', 'Viewable Impresson'],
+    ['December', 'Mustard 1L SP', '01-12-2026', '6000', '90', '15000', '12000', '2000', '30', '16.67%', '6.0', '33.3%', '0.60%', '22.22', '18%', '10', '33%', '4000', '33%', '133', '11000'],
+  ]
+  const amz = normalizeAdsTabRows(amazonCfg, amazonGrid)
+  assert.equal(amz.health.unknownColumns.length, 0)
+  assert.equal(amz.rows.length, 2)
+  assert.equal(amz.rows[0].month, '2026-09')
+  assert.equal(amz.rows[0].spend, 3000)
+  assert.equal(amz.rows[0].ad_revenue, 18000)
+  assert.equal(amz.rows[0].orders, 45)
+  assert.equal(amz.rows[0].new_to_brand, 18)
+  assert.equal(amz.rows[1].month, '2026-12')
+
+  const v2Objs = amazonGrid.slice(1).map(row => Object.fromEntries(amazonGrid[0].map((h, i) => [h, row[i]])))
+  const v2Amz = normalizeAdsSource({
+    id: 'ads-amazon',
+    platform: 'Amazon Vendor',
+    subChannel: 'Amazon Vendor',
+    adType: 'AMAZON_SPONSORED',
+    granularity: 'month',
+    dateFormat: 'month-name-year',
+  }, v2Objs, {
+    month: 'Month',
+    monthFallback: 'Month-Year',
+    startDate: 'Start Date',
+    budget: 'Budget Amount',
+    campaignName: 'Campaign Name',
+    campaignNameFallback: 'Campaign name',
+    impressions: 'Impressions',
+    clicks: 'Clicks',
+    attributedGmv: 'Ad Revenue',
+    spend: 'Ad Spend',
+    spendFallback: 'Total cost',
+    conversions: 'Total Orders',
+  })
+  assert.equal(v2Amz.rows.length, 2)
+  assert.equal(v2Amz.totalSpend, 5000)
+  assert.equal(v2Amz.latestPeriod, '2026-12')
+
+  const instaDailyCfg = {
+    id: 'ads-instamart',
+    tab: 'Ads - Instamart',
+    platform: 'Swiggy Instamart',
+    account_type: 'Seller',
+    ad_type: 'INSTAMART_CAMPAIGNS',
+    granularity: 'day',
+  }
+  const instaGrid = [
+    ['Date', 'Month', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE', 'TOTAL_IMPRESSIONS', 'TOTAL_BUDGET_BURNT', 'TOTAL_CLICKS', 'TOTAL_GMV', 'TOTAL_CONVERSIONS'],
+    ['22/12/2026', 'December', 'c1', 'Ads 1', '01/12/2026', '31/12/2026', '2000', '1000', '20', '5000', '10'],
+    ['', 'December', 'c1', 'Ads 1', '01/12/2026', '31/12/2026', '2000', '1000', '20', '5000', '10'],
+  ]
+  const instaRes = normalizeAdsTabRows(instaDailyCfg, instaGrid)
+  assert.equal(instaRes.rows.length, 1)
+  assert.equal(instaRes.rows[0].date, '2026-12-22')
+})

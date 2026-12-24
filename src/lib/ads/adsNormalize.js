@@ -1,20 +1,6 @@
 import adsConfig from '../../../config/adsConfig.json' with { type: 'json' }
 import { parseCSVRaw, recordsToObjects } from '../utils.js'
-
-const MONTH_MAP = {
-  jan: 1, january: 1,
-  feb: 2, february: 2,
-  mar: 3, march: 3,
-  apr: 4, april: 4,
-  may: 5,
-  jun: 6, june: 6,
-  jul: 7, july: 7,
-  aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9,
-  oct: 10, october: 10,
-  nov: 11, november: 11,
-  dec: 12, december: 12,
-}
+import { MONTH_NAME_MAP, parseMonthNameNumber } from '../v2/salesPrimitives.js'
 
 const KNOWN_HEADERS_BY_SCHEMA = new Set([
   'Month', 'CAMPAIGN_ID', 'CAMPAIGN_NAME', 'GOAL', 'CAMPAIGN_START_DATE', 'CAMPAIGN_END_DATE',
@@ -32,6 +18,10 @@ const KNOWN_HEADERS_BY_SCHEMA = new Set([
   'Campaign start date', 'Campaign end date', 'Top-of-search bid adjustment',
   'Campaign budget amount (converted)', 'Campaign budget amount', 'Clicks',
   'CPC (converted)', 'CPC', 'Total cost (converted)', 'Total cost', 'Top-of-search impression share',
+  'Start Date', 'Budget Amount', 'Ad Revenue', 'Ad Spend', 'Total Orders',
+  'ACOS', 'ROAS', 'CVR %', 'CTR %', 'Top-of-search Impression',
+  'Purchase (NTB)', '% Purchases (NTB)', 'Sales (NTB)', '% Sales (NTB)',
+  'Viewable Impresson', 'Viewable Impression',
 ])
 
 /**
@@ -135,20 +125,40 @@ export function resolveCampaignPeriodMonth(startIso, endIso) {
 /**
  * Standardizes dates across DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, and Month-YYYY into ISO strings.
  */
-export function standardizeAdDate(raw, granularity = 'day') {
+export function standardizeAdDate(raw, granularity = 'day', { defaultYear = null } = {}) {
   const s = String(raw ?? '').trim()
   if (!s || /^n\/?a$/i.test(s)) {
     return { date: null, month: null, period: null, warning: 'Missing date/month' }
   }
 
+  // YYYY-MM explicit month
+  const ym = s.match(/^(\d{4})[-/](\d{1,2})$/)
+  if (ym && granularity === 'month') {
+    const yr = Number(ym[1])
+    const m = Number(ym[2])
+    if (m >= 1 && m <= 12 && yr >= 2000 && yr <= 2100) {
+      const month = `${yr}-${String(m).padStart(2, '0')}`
+      return { date: null, month, period: month, warning: null }
+    }
+  }
+
   // Month-YYYY / Mon-YYYY (Instamart & Amazon Vendor)
   const monYr = s.match(/^([A-Za-z]+)[-\s]+(\d{2,4})$/)
   if (monYr) {
-    const m = MONTH_MAP[monYr[1].toLowerCase()]
+    const m = MONTH_NAME_MAP[monYr[1].toLowerCase()]
     const yrRaw = Number(monYr[2])
     const yr = yrRaw < 100 ? 2000 + yrRaw : yrRaw
     if (m && yr >= 2000 && yr <= 2100) {
       const month = `${yr}-${String(m).padStart(2, '0')}`
+      return { date: null, month, period: month, warning: null }
+    }
+  }
+
+  // Month-only label (e.g. "October" in updated Ads - Amazon Vendor sheet)
+  if (granularity === 'month' && defaultYear && !/^\d+$/.test(s)) {
+    const m = parseMonthNameNumber(s)
+    if (m) {
+      const month = `${defaultYear}-${String(m).padStart(2, '0')}`
       return { date: null, month, period: month, warning: null }
     }
   }
@@ -212,9 +222,29 @@ function normalizeAdTypeLabel(tabCfg, obj) {
 function isTotalOrRepeatedHeader(obj, headers) {
   const vals = Object.values(obj).map(v => String(v ?? '').trim())
   if (!vals.some(Boolean)) return true
-  if (/^total$/i.test(vals[0] || '') || /^total$/i.test(vals[1] || '') || /^grand total$/i.test(vals[0] || '')) return true
+  if (/^(grand\s+)?total$/i.test(vals[0] || '') || /^(grand\s+)?total$/i.test(vals[1] || '')) return true
+  for (const key of ['Month', 'Month-Year', 'Campaign Name', 'Campaign name', 'CAMPAIGN_NAME']) {
+    if (/^(grand\s+)?total$/i.test(String(obj[key] ?? '').trim())) return true
+  }
   const matchesHeader = headers.filter(h => h && String(obj[h] ?? '').trim() === h).length
   return matchesHeader >= Math.min(3, headers.filter(Boolean).length)
+}
+
+function inferAmazonTabYear(objs) {
+  let maxYear = 0
+  for (const obj of objs) {
+    const explicit = standardizeAdDate(obj['Month'] ?? obj['Month-Year'], 'month')
+    if (explicit.month) {
+      const y = Number(explicit.month.slice(0, 4))
+      if (y > maxYear) maxYear = y
+    }
+    const startDt = standardizeAdDate(obj['Start Date'] ?? obj['Campaign start date'], 'day')
+    if (startDt.date) {
+      const y = Number(startDt.date.slice(0, 4))
+      if (y > maxYear) maxYear = y
+    }
+  }
+  return maxYear || new Date().getFullYear()
 }
 
 /**
@@ -252,6 +282,9 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
 
   const objs = recordsToObjects(headerRow, rawGrid.slice(1))
   health.rawRows = objs.length
+  const hasDailyDateColumn = headerRow.some(h => /^date$/i.test(h))
+  const isAmazonTab = tabCfg.tab === 'Ads - Amazon Vendor'
+  const amazonDefaultYear = isAmazonTab ? inferAmazonTabYear(objs) : null
 
   const seenExact = new Set()
   const rows = []
@@ -272,24 +305,31 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
     seenExact.add(dedupeKey)
 
     const isInstamart = tabCfg.tab === 'Ads - Instamart'
-    const isAmazon = tabCfg.tab === 'Ads - Amazon Vendor'
+    const isAmazon = isAmazonTab
     const isBlinkitListing = tabCfg.ad_type === 'PRODUCT_LISTING'
     const isBlinkitReco = tabCfg.ad_type === 'PRODUCT_RECOMMENDATION'
     const isBlinkitBooster = tabCfg.ad_type === 'BRAND_BOOSTER'
 
     const rawDateCell = obj['Date'] ?? obj['DATE'] ?? obj['date']
     const dailyParsed = rawDateCell ? standardizeAdDate(rawDateCell, 'day') : null
-    const rawPeriod = isInstamart ? obj['Month'] : (isAmazon ? obj['Month-Year'] : rawDateCell)
+    // Guard daily Instamart tab against blank-Date trailing duplicate rows
+    if (isInstamart && hasDailyDateColumn && !(dailyParsed && dailyParsed.date)) {
+      missingDateCount += 1
+      continue
+    }
+    const rawPeriod = isInstamart
+      ? obj['Month']
+      : (isAmazon ? (obj['Month'] ?? obj['Month-Year'] ?? rawDateCell) : rawDateCell)
     const startIso = isInstamart
       ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_START_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_START_DATE']))
-      : null
+      : (isAmazon ? standardizeAdDate(obj['Start Date'] ?? obj['Campaign start date'], 'day').date : null)
     const endIso = isInstamart
       ? (dailyParsed?.date ? (standardizeAdDate(obj['CAMPAIGN_END_DATE'], 'day').date || parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE'])) : parseMonthFirstIsoDate(obj['CAMPAIGN_END_DATE']))
-      : null
+      : (isAmazon ? standardizeAdDate(obj['Campaign end date'], 'day').date : null)
     let parsedDt = (dailyParsed && dailyParsed.date)
       ? dailyParsed
-      : standardizeAdDate(rawPeriod, tabCfg.granularity)
-    if (!parsedDt.period && isInstamart) {
+      : standardizeAdDate(rawPeriod, tabCfg.granularity, isAmazon ? { defaultYear: amazonDefaultYear } : undefined)
+    if (!parsedDt.period && (isInstamart || isAmazon)) {
       const resolvedMonth = resolveCampaignPeriodMonth(startIso, endIso)
       if (resolvedMonth) {
         parsedDt = { date: null, month: resolvedMonth, period: resolvedMonth, warning: null }
@@ -375,17 +415,32 @@ export function normalizeAdsTabRows(tabCfg, rawGrid = []) {
       budgetDaily = cleanAdNumber(obj['TOTAL_BUDGET'])
       pacingType = cleanAdStr(obj['BUDGET_TYPE'])
     } else if (isAmazon) {
+      const isNewAmazonSchema =
+        Object.prototype.hasOwnProperty.call(obj, 'Ad Spend') ||
+        Object.prototype.hasOwnProperty.call(obj, 'Ad Revenue') ||
+        Object.prototype.hasOwnProperty.call(obj, 'Budget Amount')
       campaignId = cleanAdStr(obj['Campaign ID'])
-      campaignName = cleanAdStr(obj['Campaign name'])
+      campaignName = cleanAdStr(obj['Campaign Name'] || obj['Campaign name'])
       campaignStatus = cleanAdStr(obj['Status']) || cleanAdStr(obj['State'])
       adGroup = cleanAdStr(obj['Targeting']) || null
+      impressions = cleanAdNumber(obj['Impressions'])
       clicks = cleanAdNumber(obj['Clicks'])
-      // Per workbook schema: Campaign budget amount = Total Spend, Total cost = Ad Revenue
-      spend = cleanAdNumber(obj['Campaign budget amount']) ?? cleanAdNumber(obj['Campaign budget amount (converted)'])
-      adRevenue = cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
-      budgetDaily = null
-      sheetCtr = cleanAdNumber(obj['CTR'])
-      tosImpShare = cleanAdStr(obj['Top-of-search impression share']) || null
+      if (isNewAmazonSchema) {
+        spend = cleanAdNumber(obj['Ad Spend']) ?? cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
+        adRevenue = cleanAdNumber(obj['Ad Revenue'])
+        orders = cleanAdNumber(obj['Total Orders'])
+        budgetDaily = cleanAdNumber(obj['Budget Amount'])
+        sheetCtr = cleanAdNumber(obj['CTR %']) ?? cleanAdNumber(obj['CTR'])
+        newToBrand = cleanAdNumber(obj['Purchase (NTB)'])
+        tosImpShare = cleanAdStr(obj['Top-of-search Impression']) || cleanAdStr(obj['Top-of-search impression share']) || null
+      } else {
+        // Legacy workbook schema: Campaign budget amount = Total Spend, Total cost = Ad Revenue
+        spend = cleanAdNumber(obj['Campaign budget amount']) ?? cleanAdNumber(obj['Campaign budget amount (converted)'])
+        adRevenue = cleanAdNumber(obj['Total cost']) ?? cleanAdNumber(obj['Total cost (converted)'])
+        budgetDaily = null
+        sheetCtr = cleanAdNumber(obj['CTR'])
+        tosImpShare = cleanAdStr(obj['Top-of-search impression share']) || null
+      }
     } else {
       campaignId = cleanAdStr(obj['Campaign ID'])
       campaignName = cleanAdStr(obj['Campaign Name'])

@@ -51,24 +51,30 @@ function getSpreadsheetId(url) {
 async function fetchSource(source, spreadsheetUrl) {
   const spreadsheetId = getSpreadsheetId(spreadsheetUrl)
   if (!spreadsheetId) return { id: source.id, rows: [], syncedAt: null, mode: 'missing', error: 'Configure a valid Sales workbook URL.' }
-  const cacheKey = `${spreadsheetId}:${source.tab}:${source.headerRow || 1}`
-  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(source.tab)}&t=${Date.now()}`
+  const cacheKey = `${spreadsheetId}:${source.gid || source.tab}:${source.headerRow || 1}`
+  const encodedId = encodeURIComponent(spreadsheetId)
+  const urls = [
+    ...(source.gid ? [`https://docs.google.com/spreadsheets/d/${encodedId}/export?format=csv&gid=${encodeURIComponent(source.gid)}`] : []),
+    `https://docs.google.com/spreadsheets/d/${encodedId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(source.tab)}&t=${Date.now()}`,
+  ]
   let lastError
   for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(url, { cache: 'no-store' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}; check workbook access and tab name.`)
-      const csv = await response.text()
-      if (/^\s*<!doctype html/i.test(csv) || /Sign in to continue/i.test(csv)) throw new Error('Google Sheets returned a sign-in page; confirm the workbook is shared for viewing.')
-      const rows = await parseInWorker(csv, source.headerRow)
-      if (!rows.length) throw new Error('This source tab returned no data rows.')
-      const syncedAt = new Date().toISOString()
-      await cachePut({ id: cacheKey, rows, syncedAt })
-      return { id: source.id, rows, syncedAt, mode: 'live', error: null }
-    } catch (error) {
-      lastError = error
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * (2 ** attempt)))
+    for (const url of urls) {
+      try {
+        const response = await fetch(url, { cache: 'no-store' })
+        if (!response.ok) throw new Error(`HTTP ${response.status}; check workbook access and tab name.`)
+        const csv = await response.text()
+        if (/^\s*<!doctype html/i.test(csv) || /Sign in to continue/i.test(csv)) throw new Error('Google Sheets returned a sign-in page; confirm the workbook is shared for viewing.')
+        const rows = await parseInWorker(csv, source.headerRow)
+        if (!rows.length) throw new Error('This source tab returned no data rows.')
+        const syncedAt = new Date().toISOString()
+        await cachePut({ id: cacheKey, rows, syncedAt })
+        return { id: source.id, rows, syncedAt, mode: 'live', error: null }
+      } catch (error) {
+        lastError = error
+      }
     }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * (2 ** attempt)))
   }
   const cached = await cacheGet(cacheKey)
   if (cached) return { id: source.id, rows: cached.rows, syncedAt: cached.syncedAt, mode: 'cached', error: lastError?.message || 'Live refresh failed.' }

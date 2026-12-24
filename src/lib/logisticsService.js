@@ -11,7 +11,7 @@ import { normalizeAlias, salesDate } from './v2/salesPrimitives.js'
 
 export const LOGISTICS_SPREADSHEET_ID = '14riCGmsLkuomzSETNSITLulbWyl7hono2U4NMRowpdI'
 export const MASTER_PO_GID = '1664329820'
-export const MASTER_PO_TAB = 'Master PO_Data'
+export const MASTER_PO_TAB = 'Master PO Data'
 export const LOGISTICS_COST_GID = MASTER_PO_GID
 export const LOGISTICS_COST_TAB = MASTER_PO_TAB
 

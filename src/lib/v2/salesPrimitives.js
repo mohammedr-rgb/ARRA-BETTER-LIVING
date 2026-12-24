@@ -1,3 +1,29 @@
+export const MONTH_NAME_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+}
+
+export function parseMonthNameNumber(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  if (/^\d{1,2}$/.test(text)) {
+    const n = Number(text)
+    return n >= 1 && n <= 12 ? n : null
+  }
+  const token = text.toLowerCase().split(/[\s,-/]+/)[0]
+  return MONTH_NAME_MAP[token] || null
+}
+
 export function salesNumber(value) {
   if (value == null || String(value).trim() === '' || /^(-|na|n\/a)$/i.test(String(value).trim())) return null
   const text = String(value).trim()
@@ -18,7 +44,7 @@ function validDate(year, month, day) {
     ? date.toISOString().slice(0, 10) : null
 }
 
-export function salesDate(value, format = 'day-first') {
+export function salesDate(value, format = 'day-first', options = {}) {
   if (value == null || String(value).trim() === '') return null
   if (typeof value === 'number' && value > 20000 && value < 80000) {
     return new Date(Date.UTC(1899, 11, 30) + value * 86400000).toISOString().slice(0, 10)
@@ -30,18 +56,30 @@ export function salesDate(value, format = 'day-first') {
   }
   const iso = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
   if (iso) return validDate(+iso[1], +iso[2], +iso[3])
-  const numeric = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/)
+  const numeric = text.match(/^(\d{1,2})([-/])(\d{1,2})[-/](\d{2,4})/)
   if (numeric) {
-    const a = +numeric[1], b = +numeric[2], year = +numeric[3] < 100 ? 2000 + +numeric[3] : +numeric[3]
-    if (format === 'month-first-auto') {
-      if (a > 12 && b <= 12) return validDate(year, b, a)
-      return validDate(year, a, b)
+    const a = +numeric[1], sep = numeric[2], b = +numeric[3], year = +numeric[4] < 100 ? 2000 + +numeric[4] : +numeric[4]
+    const effectiveFormat = format === 'mixed-blinkit'
+      ? (sep === '/' ? 'month-first-auto' : 'day-first-auto')
+      : format
+    const hintMonth = options?.monthHint ? parseMonthNameNumber(options.monthHint) : null
+    const primary = (effectiveFormat === 'month-first' || effectiveFormat === 'month-first-auto')
+      ? validDate(year, a, b)
+      : validDate(year, b, a)
+    const swapped = (effectiveFormat === 'month-first' || effectiveFormat === 'month-first-auto')
+      ? validDate(year, b, a)
+      : validDate(year, a, b)
+    if (hintMonth && a <= 12 && b <= 12 && a !== b) {
+      if (effectiveFormat === 'month-first' || effectiveFormat === 'month-first-auto') {
+        if (a !== hintMonth && b === hintMonth && swapped) return swapped
+      } else if (b !== hintMonth && a === hintMonth && swapped) {
+        return swapped
+      }
     }
-    if (format === 'day-first-auto') {
-      if (b > 12 && a <= 12) return validDate(year, a, b)
-      return validDate(year, b, a)
+    if (effectiveFormat === 'month-first-auto' || effectiveFormat === 'day-first-auto') {
+      return primary || swapped
     }
-    return format === 'month-first' ? validDate(year, a, b) : validDate(year, b, a)
+    return primary
   }
   const namedParts = text.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})$/i)
   if (namedParts) {

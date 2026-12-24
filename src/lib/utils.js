@@ -48,6 +48,21 @@ export const toNumKG = num
 
 const SHEET_ERROR_RE = /^#(REF!|N\/A|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!)$/
 
+const MASTER_PO_HEADER_ALIASES = [
+  ['Date (MM-DD-YYYY)', 'DATE(MM-DD-YYYY)'],
+  ['Facility Name', 'FacilityName'],
+  ['PO QTY', 'PO Qty'],
+  ['PO Value With Tax', 'PO Value with Tax'],
+  ['PO Released Date (MM-DD-YYYY)', 'PO Released Date(MM-DD-YYYY)'],
+  ['Appointment Date (MM-DD-YYYY)', 'Appointment Date(MM-DD-YYYY)'],
+  ['Actual Delivery Date (MM-DD-YYYY)', 'Actual Delivery Date(MM-DD-YYYY)'],
+  ['Expiry Date (MM-DD-YYYY)', 'Expiry Date(MM-DD-YYYY)'],
+  ['RTO Received Date (MM-DD-YYYY)', 'RTO Received Date(MM-DD-YYYY)'],
+  ['Rejected QTY', 'Rejected Qty'],
+  ['DN Amount', 'DN amount'],
+  ['GRN Details', 'GRN details'],
+]
+
 export function parseCSVRaw(text) {
   if (!text) return []
   const s = String(text).trim().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -85,6 +100,7 @@ export function recordsToObjects(headerRow, dataRows) {
     seenHeaders.set(clean, count)
     return count === 1 ? clean : `${clean} (${count})`
   })
+  const hasMasterPoKey = headers.includes('PO Number')
   return dataRows
     .filter(vals => vals.some(v => v !== ''))
     .map(vals => {
@@ -93,6 +109,12 @@ export function recordsToObjects(headerRow, dataRows) {
         const val = vals[idx] || ''
         r[h] = SHEET_ERROR_RE.test(val) ? '' : val
       })
+      if (hasMasterPoKey) {
+        for (const [canonical, legacy] of MASTER_PO_HEADER_ALIASES) {
+          if (r[canonical] !== undefined && r[legacy] === undefined) r[legacy] = r[canonical]
+          else if (r[legacy] !== undefined && r[canonical] === undefined) r[canonical] = r[legacy]
+        }
+      }
       return r
     })
 }
