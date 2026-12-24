@@ -728,3 +728,20 @@ test('handles mixed-blinkit dates with Month hints, updated Raw Sales - Insta co
   assert.equal(invRes.rows[0].stockQty, 42)
   assert.equal(invRes.rows[0].openPoQty, 20)
 })
+
+test('provides 14-day trailingDailyTrend on single-day Yesterday filters while keeping dailyTrend scoped', () => {
+  const dash = calculateQCommerceDashboard({
+    from: '2026-12-23',
+    to: '2026-12-23',
+    sales: [
+      { platform: 'Blinkit', sku: 'Blinkit:1', itemCode: '1', productName: 'Oil 1L', city: 'Bangalore', date: '2026-12-12', units: 4, grossValue: 1600, netSales: 1200 },
+      { platform: 'Amazon Vendor', sku: 'Amazon Vendor:B1', itemCode: 'B1', productName: 'Oil 1L', city: 'Bangalore', date: '2026-12-22', units: 10, grossValue: 4000, netSales: 3200 },
+      { platform: 'Swiggy Instamart', sku: 'Swiggy Instamart:2', itemCode: '2', productName: 'Oil 1L', city: 'Chennai', date: '2026-12-23', units: 8, grossValue: 3200, netSales: 2500 },
+    ],
+  })
+  assert.equal(dash.dailyTrend.length, 1)
+  assert.equal(dash.isTrailingTrend, true)
+  assert.equal(dash.trendSeries.length, 3)
+  assert.deepEqual(dash.trendSeries.map(d => d.date), ['2026-12-12', '2026-12-22', '2026-12-23'])
+  assert.ok(dash.trendWeekendLiftPct != null)
+})

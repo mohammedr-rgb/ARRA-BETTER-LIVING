@@ -357,9 +357,26 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
   }, [geoMode, dashboard.geoByCity, dashboard.geoByCluster])
 
   const activePlatformsInTrend = useMemo(() => {
-    const detected = platforms.length > 0 ? platforms : ['Blinkit', 'Amazon Vendor', 'Swiggy Instamart']
-    return platformFilter === 'All' ? detected : detected.filter(p => p === platformFilter)
+    const canonicalOrder = ['Blinkit', 'Amazon Vendor', 'Swiggy Instamart']
+    const detectedSet = new Set(platforms.length > 0 ? platforms : canonicalOrder)
+    const ordered = canonicalOrder.filter(p => detectedSet.has(p))
+    for (const p of platforms) {
+      if (!canonicalOrder.includes(p)) ordered.push(p)
+    }
+    return platformFilter === 'All' ? ordered : ordered.filter(p => p === platformFilter)
   }, [platforms, platformFilter])
+
+  const trendData = useMemo(
+    () => (dashboard.trendSeries?.length ? dashboard.trendSeries : dashboard.dailyTrend),
+    [dashboard.trendSeries, dashboard.dailyTrend],
+  )
+
+  const formatAxisMetric = (v) => {
+    if (trendMetric === 'orders') return number(v)
+    if (trendMetric === 'tonnage') return `${number(v)}kg`
+    if (Math.abs(v) >= 100000) return `₹${(v / 100000).toFixed(v % 100000 === 0 ? 0 : 1)}L`
+    return `₹${(v / 1000).toFixed(0)}k`
+  }
 
   const trendSeriesKey = (p) => {
     if (trendMetric === 'gmv') return `${p}Gmv`
@@ -1581,17 +1598,22 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
       )}
 
       {/* ZONES 2 & 3: MIDDLE ROW — CHANNEL & TREND VIEW (LEFT) + GEOGRAPHIC PERFORMANCE (RIGHT) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))', gap: 18, marginBottom: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: 18, marginBottom: 20 }}>
         {/* ZONE 2: MIDDLE LEFT — CHANNEL & TREND VIEW */}
-        <section className="chart-card" style={{ padding: 20 }}>
+        <section className="chart-card" style={{ padding: 20, minWidth: 0 }}>
           <div className="chart-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="chart-title">Channel &amp; Daily Sales Trend</div>
               <div className="chart-period">
-                Blinkit vs. Amazon Vendor vs. Swiggy Instamart
-                {dashboard.weekendLiftPct != null && (
-                  <span style={{ marginLeft: 8, color: dashboard.weekendLiftPct >= 0 ? '#4ade80' : '#fb923c', fontWeight: 700 }}>
-                    · Weekend {dashboard.weekendLiftPct >= 0 ? '+' : ''}{dashboard.weekendLiftPct.toFixed(1)}% vs weekday
+                {platformFilter === 'All' ? 'Blinkit vs. Amazon Vendor vs. Swiggy Instamart' : platformFilter}
+                {dashboard.isTrailingTrend && trendData.length > 1 && (
+                  <span style={{ marginLeft: 8, color: '#38bdf8', fontWeight: 700 }}>
+                    · Trailing {trendData.length}d ({trendData[0].label} – {trendData[trendData.length - 1].label})
+                  </span>
+                )}
+                {(dashboard.trendWeekendLiftPct ?? dashboard.weekendLiftPct) != null && (
+                  <span style={{ marginLeft: 8, color: (dashboard.trendWeekendLiftPct ?? dashboard.weekendLiftPct) >= 0 ? '#4ade80' : '#fb923c', fontWeight: 700 }}>
+                    · Weekend {(dashboard.trendWeekendLiftPct ?? dashboard.weekendLiftPct) >= 0 ? '+' : ''}{(dashboard.trendWeekendLiftPct ?? dashboard.weekendLiftPct).toFixed(1)}% vs weekday
                   </span>
                 )}
               </div>
@@ -1612,25 +1634,40 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                 onChange={setTrendChartType}
                 options={[
                   { value: 'area', label: 'Stacked Area' },
+                  { value: 'bar', label: 'Stacked Bar' },
                   { value: 'line', label: 'Lines' },
                 ]}
               />
             </div>
           </div>
 
-          {dashboard.dailyTrend.length === 0 ? (
+          {trendData.length === 0 ? (
             <ChartEmpty icon="📈" message={loading ? 'Loading daily channel trends…' : 'No sales data for the selected filters'} />
           ) : (
             <ResponsiveContainer width="100%" height={310}>
-              {trendChartType === 'area' ? (
-                <AreaChart data={dashboard.dailyTrend} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+              {(trendChartType === 'bar' || trendData.length === 1) ? (
+                <BarChart data={trendData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
                   <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
-                  <YAxis
-                    stroke="#64748b"
-                    tick={{ fontSize: 11 }}
-                    tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
-                  />
+                  <YAxis stroke="#64748b" width={54} tick={{ fontSize: 11 }} tickFormatter={formatAxisMetric} />
+                  <ReTooltip content={renderTrendTooltip} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  {activePlatformsInTrend.map(p => (
+                    <Bar
+                      key={p}
+                      dataKey={trendSeriesKey(p)}
+                      name={p}
+                      stackId="1"
+                      fill={PLATFORM_COLORS[p] || '#94a3b8'}
+                      radius={[2, 2, 0, 0]}
+                    />
+                  ))}
+                </BarChart>
+              ) : trendChartType === 'area' ? (
+                <AreaChart data={trendData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                  <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
+                  <YAxis stroke="#64748b" width={54} tick={{ fontSize: 11 }} tickFormatter={formatAxisMetric} />
                   <ReTooltip content={renderTrendTooltip} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   {activePlatformsInTrend.map(p => (
@@ -1640,22 +1677,20 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                       dataKey={trendSeriesKey(p)}
                       name={p}
                       stackId="1"
+                      baseValue={0}
                       stroke={PLATFORM_COLORS[p] || '#94a3b8'}
                       fill={PLATFORM_COLORS[p] || '#94a3b8'}
                       fillOpacity={0.28}
                       strokeWidth={2}
+                      dot={trendData.length <= 4 ? { r: 3 } : false}
                     />
                   ))}
                 </AreaChart>
               ) : (
-                <LineChart data={dashboard.dailyTrend} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                <LineChart data={trendData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
                   <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
-                  <YAxis
-                    stroke="#64748b"
-                    tick={{ fontSize: 11 }}
-                    tickFormatter={v => trendMetric === 'orders' ? number(v) : trendMetric === 'tonnage' ? `${number(v)}kg` : `₹${(v / 1000).toFixed(0)}k`}
-                  />
+                  <YAxis stroke="#64748b" width={54} tick={{ fontSize: 11 }} tickFormatter={formatAxisMetric} />
                   <ReTooltip content={renderTrendTooltip} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   {activePlatformsInTrend.map(p => (
@@ -1666,7 +1701,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                       name={p}
                       stroke={PLATFORM_COLORS[p] || '#94a3b8'}
                       strokeWidth={2.2}
-                      dot={false}
+                      dot={trendData.length <= 4 ? { r: 3 } : false}
                     />
                   ))}
                 </LineChart>
@@ -1676,7 +1711,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
         </section>
 
         {/* ZONE 3: MIDDLE RIGHT — GEOGRAPHIC PERFORMANCE & FOCUS CITIES */}
-        <section className="chart-card" style={{ padding: 20 }}>
+        <section className="chart-card" style={{ padding: 20, minWidth: 0 }}>
           <div className="chart-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="chart-title">Geographic Performance</div>
@@ -1955,13 +1990,18 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
           </div>
         </div>
 
-        {dashboard.dailyTrend.length > 0 && cityTrendCities.length > 0 && (
+        {trendData.length > 0 && cityTrendCities.length > 0 && (
           <div style={{ marginBottom: 18, background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: '14px 14px 6px' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#cbd5e1', marginBottom: 8 }}>
               Daily City Net Sales Trend — {cityTrendMode === 'focus' ? 'Focus & Loss-Making Cities' : 'Top Revenue Cities'}
+              {dashboard.isTrailingTrend && trendData.length > 1 && (
+                <span style={{ marginLeft: 8, color: '#38bdf8', fontWeight: 600 }}>
+                  (Trailing {trendData.length}d: {trendData[0].label} – {trendData[trendData.length - 1].label})
+                </span>
+              )}
             </div>
             <ResponsiveContainer width="100%" height={230}>
-              <LineChart data={dashboard.dailyTrend} margin={{ top: 6, right: 14, left: 0, bottom: 0 }}>
+              <LineChart data={trendData} margin={{ top: 6, right: 14, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="label" stroke="#64748b" tick={{ fontSize: 11 }} minTickGap={18} />
                 <YAxis stroke="#64748b" tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v / 1000).toFixed(0)}k`} />
@@ -1991,7 +2031,7 @@ export default function SalesRawAnalytics({ globalPlatform = 'All', masterPoRows
                     name={c}
                     stroke={CITY_LINE_COLORS[idx % CITY_LINE_COLORS.length]}
                     strokeWidth={2}
-                    dot={false}
+                    dot={trendData.length <= 4 ? { r: 3 } : false}
                   />
                 ))}
               </LineChart>

@@ -609,6 +609,60 @@ function formatShortIso(iso) {
   return `${String(d).padStart(2, '0')} ${SHORT_MONTHS[m - 1]}`
 }
 
+function addSalesRowToDailyMap(dailyMap, row, econ, gross, net, orders) {
+  let day = dailyMap.get(row.date)
+  if (!day) {
+    const [y, m, d] = row.date.split('-').map(Number)
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
+    day = {
+      date: row.date,
+      label: formatShortIso(row.date),
+      dayOfWeek: WEEKDAYS[dow],
+      isWeekend: dow === 0 || dow === 6,
+      Blinkit: 0,
+      'Amazon Vendor': 0,
+      'Swiggy Instamart': 0,
+      BlinkitGmv: 0,
+      'Amazon VendorGmv': 0,
+      'Swiggy InstamartGmv': 0,
+      BlinkitOrders: 0,
+      'Amazon VendorOrders': 0,
+      'Swiggy InstamartOrders': 0,
+      BlinkitTonnage: 0,
+      'Amazon VendorTonnage': 0,
+      'Swiggy InstamartTonnage': 0,
+      totalNet: 0,
+      totalGross: 0,
+      totalOrders: 0,
+      totalTonnage: 0,
+    }
+    dailyMap.set(row.date, day)
+  }
+  const plat = row.platform || 'Other'
+  day[plat] = (day[plat] || 0) + net
+  day[`${plat}Gmv`] = (day[`${plat}Gmv`] || 0) + gross
+  day[`${plat}Orders`] = (day[`${plat}Orders`] || 0) + orders
+  day[`${plat}Tonnage`] = (day[`${plat}Tonnage`] || 0) + econ.derivedTonnageKg
+  day.totalNet += net
+  day.totalGross += gross
+  day.totalOrders += orders
+  day.totalTonnage += econ.derivedTonnageKg
+  const cityKey = row.city || 'Unspecified'
+  day[`city:${cityKey}`] = (day[`city:${cityKey}`] || 0) + net
+  return day
+}
+
+function computeWeekendLift(trendRows) {
+  const weekendDays = trendRows.filter(d => d.isWeekend)
+  const weekdayDays = trendRows.filter(d => !d.isWeekend)
+  const weekendAvgNet = weekendDays.length ? weekendDays.reduce((s, d) => s + d.totalNet, 0) / weekendDays.length : null
+  const weekdayAvgNet = weekdayDays.length ? weekdayDays.reduce((s, d) => s + d.totalNet, 0) / weekdayDays.length : null
+  const weekendLiftPct = weekendAvgNet != null && weekdayAvgNet > 0
+    ? ((weekendAvgNet - weekdayAvgNet) / weekdayAvgNet) * 100
+    : null
+  return { weekendAvgNet, weekdayAvgNet, weekendLiftPct }
+}
+
 function pctDelta(current, previous) {
   if (!Number.isFinite(current) || !Number.isFinite(previous) || previous <= 0) return null
   return Math.round(((current - previous) / previous) * 1000) / 10
@@ -1269,46 +1323,7 @@ export function calculateQCommerceDashboard({
     totalBoxes += econ.derivedBoxes
 
     // Daily bucket
-    let day = dailyMap.get(row.date)
-    if (!day) {
-      const [y, m, d] = row.date.split('-').map(Number)
-      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
-      day = {
-        date: row.date,
-        label: formatShortIso(row.date),
-        dayOfWeek: WEEKDAYS[dow],
-        isWeekend: dow === 0 || dow === 6,
-        Blinkit: 0,
-        'Amazon Vendor': 0,
-        'Swiggy Instamart': 0,
-        BlinkitGmv: 0,
-        'Amazon VendorGmv': 0,
-        'Swiggy InstamartGmv': 0,
-        BlinkitOrders: 0,
-        'Amazon VendorOrders': 0,
-        'Swiggy InstamartOrders': 0,
-        BlinkitTonnage: 0,
-        'Amazon VendorTonnage': 0,
-        'Swiggy InstamartTonnage': 0,
-        totalNet: 0,
-        totalGross: 0,
-        totalOrders: 0,
-        totalTonnage: 0,
-      }
-      dailyMap.set(row.date, day)
-    }
-    if (day[row.platform] !== undefined) {
-      day[row.platform] += net
-      day[`${row.platform}Gmv`] += gross
-      day[`${row.platform}Orders`] += orders
-      day[`${row.platform}Tonnage`] += econ.derivedTonnageKg
-    } else {
-      day[row.platform] = (day[row.platform] || 0) + net
-    }
-    day.totalNet += net
-    day.totalGross += gross
-    day.totalOrders += orders
-    day.totalTonnage += econ.derivedTonnageKg
+    addSalesRowToDailyMap(dailyMap, row, econ, gross, net, orders)
 
     // Platform bucket
     let pAgg = platformMap.get(row.platform)
@@ -1436,7 +1451,6 @@ export function calculateQCommerceDashboard({
     cAgg.boxes += econ.derivedBoxes
     cAgg.platforms.add(row.platform)
     if (row.cluster) cAgg.clusters.add(row.cluster)
-    day[`city:${cityKey}`] = (day[`city:${cityKey}`] || 0) + net
 
     // Cluster / Dark-store bucket
     const clusterKey = row.platform === 'Amazon Vendor'
@@ -1553,13 +1567,30 @@ export function calculateQCommerceDashboard({
   }
 
   const dailyTrend = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date))
-  const weekendDays = dailyTrend.filter(d => d.isWeekend)
-  const weekdayDays = dailyTrend.filter(d => !d.isWeekend)
-  const weekendAvgNet = weekendDays.length ? weekendDays.reduce((s, d) => s + d.totalNet, 0) / weekendDays.length : null
-  const weekdayAvgNet = weekdayDays.length ? weekdayDays.reduce((s, d) => s + d.totalNet, 0) / weekdayDays.length : null
-  const weekendLiftPct = weekendAvgNet != null && weekdayAvgNet > 0
-    ? ((weekendAvgNet - weekdayAvgNet) / weekdayAvgNet) * 100
-    : null
+  const { weekendAvgNet, weekdayAvgNet, weekendLiftPct } = computeWeekendLift(dailyTrend)
+
+  // Provide a 14-day trailing daily trend ending on effectiveTo when the active filter is a single day
+  let trendSeries = dailyTrend
+  let isTrailingTrend = false
+  let trendWeekendLiftPct = weekendLiftPct
+  if (dailyTrend.length <= 1 && effectiveTo) {
+    const trailFrom = shiftIsoDate(effectiveTo, -13)
+    const trailMap = new Map()
+    for (const row of baseSales) {
+      if (row.date < trailFrom || row.date > effectiveTo) continue
+      const gross = row.grossValue ?? row.netSales ?? 0
+      const net = row.netSales ?? 0
+      const orders = row.orders != null ? row.orders : (row.units ?? 0)
+      const econ = resolveSaleSheetEconomics(row)
+      addSalesRowToDailyMap(trailMap, row, econ, gross, net, orders)
+    }
+    const trailing = [...trailMap.values()].sort((a, b) => a.date.localeCompare(b.date))
+    if (trailing.length > dailyTrend.length) {
+      trendSeries = trailing
+      isTrailingTrend = true
+      trendWeekendLiftPct = computeWeekendLift(trailing).weekendLiftPct
+    }
+  }
 
   // Aggregate Ads spend across active window, platforms & Blinkit Seller (N.t.h) vs Blinkit Vendor (Other)
   const adsByPlatform = new Map()
@@ -2150,6 +2181,9 @@ export function calculateQCommerceDashboard({
     adsBreakdown,
     adsByBrand,
     dailyTrend,
+    trendSeries,
+    isTrailingTrend,
+    trendWeekendLiftPct,
     weekendAvgNet,
     weekdayAvgNet,
     weekendLiftPct,
