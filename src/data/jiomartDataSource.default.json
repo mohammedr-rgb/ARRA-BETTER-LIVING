@@ -3,9 +3,11 @@
   "datasets": {
     "orders": {
       "tab": "Main Data",
+      "gid": "0",
       "headerRow": 1,
       "firstDataRow": 2,
       "mapping": {
+        "orderDate": "Main Data",
         "orderId": "Shipment Number",
         "sku": "Sku",
         "productName": "Shipment_item",
@@ -19,6 +21,7 @@
     },
     "payments": {
       "tab": "Payment Data",
+      "gid": "115123353",
       "headerRow": 1,
       "firstDataRow": 2,
       "mapping": {
@@ -31,6 +34,7 @@
     },
     "costs": {
       "tab": "Price working",
+      "gid": "1856174496",
       "headerRow": 1,
       "firstDataRow": 2,
       "mapping": {

@@ -25,7 +25,32 @@ test('uses the supplied saved-source defaults when browser storage contains only
     assert.equal(config.datasets.payments.tab, 'Payment Data')
     assert.equal(config.datasets.costs.tab, 'Price working')
     assert.equal(config.datasets.costs.mapping.sku, 'Item Code')
+    assert.equal(config.datasets.orders.mapping.orderDate, 'Main Data')
+    assert.equal(config.datasets.orders.gid, '0')
     assert.equal(config.datasets.orders.mapping.netSalesAmount, 'Net Amount (Invoice value minus TCS,TDS and SI)')
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  }
+})
+
+test('upgrades saved localStorage JioMart config when orderDate or gid is missing', () => {
+  const previousStorage = globalThis.localStorage
+  const legacySaved = {
+    spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/1vocnshtKn8ezovFFsPr-bOkf7vqDIuhX9RXU3YWI2yQ/edit',
+    datasets: {
+      orders: { tab: 'Main Data', mapping: { orderId: 'Shipment Number' } },
+      payments: { tab: 'Payment Data', mapping: { orderItemId: 'Shipment Number' } },
+      costs: { tab: 'Price working', mapping: { sku: 'Item Code' } },
+    },
+  }
+  globalThis.localStorage = { getItem: key => (key === JIOMART_CONFIG_KEY ? JSON.stringify(legacySaved) : null) }
+  try {
+    const config = loadJioMartConfig()
+    assert.equal(config.datasets.orders.mapping.orderDate, 'Main Data')
+    assert.equal(config.datasets.orders.gid, '0')
+    assert.equal(config.datasets.payments.gid, '115123353')
+    assert.equal(config.datasets.costs.gid, '1856174496')
   } finally {
     if (previousStorage === undefined) delete globalThis.localStorage
     else globalThis.localStorage = previousStorage

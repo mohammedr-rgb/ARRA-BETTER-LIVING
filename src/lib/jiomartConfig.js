@@ -20,10 +20,20 @@ export function loadJioMartConfig() {
     return {
       ...structuredClone(EMPTY_JIOMART_CONFIG),
       ...saved,
-      datasets: Object.fromEntries(JIOMART_DATASETS.map(({ id }) => [id, {
-        ...EMPTY_JIOMART_CONFIG.datasets[id], ...saved.datasets?.[id],
-        mapping: { ...EMPTY_JIOMART_CONFIG.datasets[id].mapping, ...saved.datasets?.[id]?.mapping },
-      }])),
+      datasets: Object.fromEntries(JIOMART_DATASETS.map(({ id }) => {
+        const defDs = EMPTY_JIOMART_CONFIG.datasets[id]
+        const savedDs = saved.datasets?.[id] || {}
+        const mergedMapping = { ...defDs.mapping, ...savedDs.mapping }
+        if (id === 'orders' && !String(mergedMapping.orderDate || '').trim() && defDs.mapping?.orderDate) {
+          mergedMapping.orderDate = defDs.mapping.orderDate
+        }
+        return [id, {
+          ...defDs,
+          ...savedDs,
+          gid: savedDs.gid || defDs.gid,
+          mapping: mergedMapping,
+        }]
+      })),
     }
   } catch {
     return structuredClone(EMPTY_JIOMART_CONFIG)
